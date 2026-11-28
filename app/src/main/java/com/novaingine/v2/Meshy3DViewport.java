@@ -42,7 +42,7 @@ public final class Meshy3DViewport extends View {
     private Meshy3DCore.SelectMode selectionMode = Meshy3DCore.SelectMode.FACE;
     private boolean meshVisible = true;
     private boolean showFloorGrid = true;
-    private boolean showTopology = true;
+    private boolean showTopology = false;
     private int meshTint = 0xFF9DAAB7;
     private float metallic = 0.0f;
     private float roughness = 0.65f;
@@ -1542,9 +1542,7 @@ public final class Meshy3DViewport extends View {
                 paint.setStyle(Paint.Style.FILL);
                 continue;
             }
-            int side = Math.min(FACE_COLORS.length-1,f / (MESH_SUBDIVISIONS * MESH_SUBDIVISIONS));
-            int base = FACE_COLORS[side];
-            int shaded = meshEditMode && document.isFaceSelected(f) ? 0xFFFFA52B : blendColor(base, meshTint, 0.48f);
+            int shaded = meshEditMode && document.isFaceSelected(f) ? 0xFFFFA52B : meshTint;
             if(!meshEditMode && f<renderData.activeFaces.length && renderData.activeFaces[f]) shaded=blendColor(shaded,0xFFFFB34D,0.20f);
             if(hasActiveTexture)shaded=blendColor(shaded,document.sampleFaceTextureColor(f),0.72f);
             if(meshEditMode&&sculpting&&vertexMask.length==vertices.length){
@@ -1560,7 +1558,7 @@ public final class Meshy3DViewport extends View {
                 shaded=shadeViewportColor(shaded,nx,ny,nz,sceneLight);
             }
             paint.setStyle(Paint.Style.FILL); paint.setColor(shaded); canvas.drawPath(path,paint);
-            if (showTopology) {
+            if (showTopology && meshEditMode) {
                 paint.setStyle(Paint.Style.STROKE); paint.setColor(0xAA303840);
                 paint.setStrokeWidth(0.65f); canvas.drawPath(path,paint);
             }
