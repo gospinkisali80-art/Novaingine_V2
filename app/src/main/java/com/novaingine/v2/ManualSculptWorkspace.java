@@ -241,6 +241,21 @@ public final class ManualSculptWorkspace extends FrameLayout {
             new AIEditorAssistant(activity, engineSurface, this).show();
         });
         titleRow.addView(aiHeader, new LinearLayout.LayoutParams(dp(42), LayoutParams.MATCH_PARENT));
+        TextView novaingineButton = new TextView(activity);
+        novaingineButton.setText("NOVA");
+        novaingineButton.setTextColor(0xFF9CCBFF);
+        novaingineButton.setTextSize(10);
+        novaingineButton.setGravity(Gravity.CENTER);
+        novaingineButton.setPadding(dp(5), 0, dp(5), 0);
+        novaingineButton.setContentDescription("Save and return to Novaingine");
+        novaingineButton.setOnClickListener(v -> {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).returnFromMeshyToNovaingine();
+            } else if (onExit != null) {
+                onExit.run();
+            }
+        });
+        titleRow.addView(novaingineButton, new LinearLayout.LayoutParams(dp(48), LayoutParams.MATCH_PARENT));
         TextView topMore = new TextView(activity);
         topMore.setText("⋮");
         topMore.setTextColor(0xFFE5EAF0);
@@ -319,7 +334,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         viewportHeaderScroll.addView(viewportHeader, new HorizontalScrollView.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        String[] leftHeaderItems = {"▣", "Object Mode", "View", "Select", "Add", "Object"};
+        String[] leftHeaderItems = {"▣", "Object Mode", "View", "Select", "Add", "Object", "Color"};
         for (int i = 0; i < leftHeaderItems.length; i++) {
             TextView item = new TextView(activity);
             item.setText(leftHeaderItems[i]);
@@ -338,6 +353,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 item.setOnClickListener(v -> showPrimitiveDialog());
             } else if (i == 5) {
                 item.setOnClickListener(v -> showViewportObjectMenu());
+            } else if (i == 6) {
+                item.setOnClickListener(v -> showObjectViewportDisplayDialog());
             }
             viewportHeader.addView(item, new LinearLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
