@@ -78,6 +78,7 @@ public final class MainActivity extends Activity
     private File activeProjectScene;
     private File activeMeshyDocument;
     private File activeMeshyProjectDirectory;
+    private Uri activeMeshyDocumentUri;
     private final Runnable autoSaveTask = new Runnable() {
         @Override public void run() {
             boolean hasActiveWork = false;
@@ -85,6 +86,7 @@ public final class MainActivity extends Activity
                 hasActiveWork = true;
                 try {
                     writeMeshyDocumentFile(activeMeshyDocument, false);
+                    if (activeMeshyDocumentUri != null) writeMeshyDocumentUri(activeMeshyDocumentUri);
                     if (statisticsText != null) statisticsText.setText("MESHY3D  |  AUTO-SAVED");
                 } catch (Exception error) {
                     if (statisticsText != null) statisticsText.setText("MESHY3D  |  AUTO-SAVE RETRY");
@@ -140,6 +142,13 @@ public final class MainActivity extends Activity
 
         normalToolbarHeight = dp(48);
         normalInputHeight = dp(190);
+
+        String savedMeshyUri = getSharedPreferences("meshy3d_editor", MODE_PRIVATE)
+                .getString("active_document_uri", null);
+        if (savedMeshyUri != null) {
+            try { activeMeshyDocumentUri = Uri.parse(savedMeshyUri); }
+            catch (Exception ignored) { activeMeshyDocumentUri = null; }
+        }
 
         createViewport();
         createToolbar();
@@ -848,6 +857,8 @@ public final class MainActivity extends Activity
                     confirmMeshySwitch("quitting Meshy3D", () -> {
                         activeMeshyDocument = null;
                         activeMeshyProjectDirectory = null;
+                        activeMeshyDocumentUri = null;
+                        getSharedPreferences("meshy3d_editor", MODE_PRIVATE).edit().remove("active_document_uri").apply();
                         finish();
                     });
                 } else finish();
@@ -1800,9 +1811,21 @@ public final class MainActivity extends Activity
                     if (output == null) throw new IllegalStateException("Could not open the selected project file.");
                     output.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     output.flush();
-                    runOnUiThread(() -> android.widget.Toast.makeText(this,
-                            "Editable Meshy3D project saved to your selected Files location.",
-                            android.widget.Toast.LENGTH_LONG).show());
+                    int permissionFlags = data.getFlags()
+                            & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    try {
+                        getContentResolver().takePersistableUriPermission(uri, permissionFlags);
+                    } catch (Exception ignored) {
+                        // Some document providers do not offer persistable grants.
+                    }
+                    runOnUiThread(() -> {
+                        activeMeshyDocumentUri = uri;
+                        getSharedPreferences("meshy3d_editor", MODE_PRIVATE).edit()
+                                .putString("active_document_uri", uri.toString()).apply();
+                        android.widget.Toast.makeText(this,
+                                "Saved. File > Save and autosave now update this Files document.",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    });
                 } catch (Exception error) {
                     runOnUiThread(() -> android.widget.Toast.makeText(this,
                             "Save Project As failed: " + error.getMessage(),
@@ -2663,6 +2686,23 @@ public final class MainActivity extends Activity
         }
     }
 
+    private void writeMeshyDocumentUri(Uri uri) throws Exception {
+        if (uri == null) throw new IllegalArgumentException("No active Files document.");
+        org.json.JSONObject snapshot = buildMeshyDocumentSnapshot();
+        try (java.io.OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+            if (output == null) throw new IllegalStateException("Cannot open the active Files document for writing.");
+            output.write((snapshot.toString(2) + "\\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.flush();
+        }
+    }
+
+    public void returnFromMeshyToNovaingine() {
+        if (manualSculptWorkspace == null) return;
+        if (!saveMeshyDocument()) return;
+        closeManualSculpting();
+        Toast.makeText(this, "Returned to Novaingine. Your Meshy3D project was saved.", Toast.LENGTH_SHORT).show();
+    }
+
     private void saveMeshyDocumentAs() {
         if (manualSculptWorkspace == null) {
             android.widget.Toast.makeText(this, "Open Meshy3D before using Save As.",
@@ -2934,8 +2974,12 @@ public final class MainActivity extends Activity
         }
         try{
             writeMeshyDocumentFile(activeMeshyDocument,true);
+            if (activeMeshyDocumentUri != null) writeMeshyDocumentUri(activeMeshyDocumentUri);
             recordRecentMeshyDocument(activeMeshyDocument);
-            android.widget.Toast.makeText(this,"Meshy3D mesh and workspace saved; previous save backed up.",android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast.makeText(this, activeMeshyDocumentUri == null
+                    ? "Meshy3D project saved."
+                    : "Meshy3D project saved to the current Files document.",
+                    android.widget.Toast.LENGTH_SHORT).show();
             return true;
         }catch(Exception error){
             android.widget.Toast.makeText(this,"Meshy3D save failed: "+error.getMessage(),android.widget.Toast.LENGTH_LONG).show();
