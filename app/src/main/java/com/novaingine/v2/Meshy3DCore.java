@@ -84,7 +84,7 @@ public final class Meshy3DCore {
     private int baseColor=0xFF9DAAB7;
     private long revision;
 
-    public Meshy3DCore(){createDenseCube(24);}
+    public Meshy3DCore(){createDenseCube(1);}
     public long getRevision(){return revision;}
     public int getVertexCount(){return vertices.size();}
     public int getEdgeCount(){return edges.size();}
