@@ -2700,7 +2700,7 @@ public final class MainActivity extends Activity
         if (manualSculptWorkspace == null) return;
         if (!saveMeshyDocument()) return;
         closeManualSculpting();
-        Toast.makeText(this, "Returned to Novaingine. Your Meshy3D project was saved.", Toast.LENGTH_SHORT).show();
+        android.widget.Toast.makeText(this, "Returned to Novaingine. Your Meshy3D project was saved.", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void saveMeshyDocumentAs() {
