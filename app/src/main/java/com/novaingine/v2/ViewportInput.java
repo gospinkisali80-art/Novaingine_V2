@@ -27,6 +27,11 @@ public final class ViewportInput extends View {
     private boolean movingUp;
     private boolean movingDown;
     private boolean viewportTouchActive;
+    private boolean transformGizmoDragging;
+    private int transformGizmoAxis = -1;
+    private float transformGizmoLastX, transformGizmoLastY;
+    private float[] transformGizmoStart;
+    private float[] transformGizmoAxisScreen;
 
     private final RectF upButton = new RectF();
     private final RectF downButton = new RectF();
@@ -69,6 +74,111 @@ public final class ViewportInput extends View {
         drawStick(canvas, leftCenterX, leftKnobX, leftKnobY, moveActive, "MOVE");
         drawStick(canvas, rightCenterX, rightKnobX, rightKnobY, lookActive, "LOOK");
         drawVerticalButtons(canvas);
+        drawMoveGizmo(canvas);
+    }
+
+    private float[] projectedGizmo() {
+        try {
+            float[] points = engineSurface.projectSelectedGizmo();
+            if (points == null || points.length < 16) return null;
+            for (int i = 0; i < 4; i++) {
+                if (!Float.isFinite(points[i * 4]) || !Float.isFinite(points[i * 4 + 1])
+                        || points[i * 4 + 3] <= 0.0001f) return null;
+            }
+            return points;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private float screenX(float ndc) { return (ndc + 1.0f) * getWidth() * 0.5f; }
+    private float screenY(float ndc) { return (1.0f - ndc) * getHeight() * 0.5f; }
+
+    private void drawMoveGizmo(Canvas canvas) {
+        float[] p = projectedGizmo();
+        if (p == null) return;
+        float ox = screenX(p[0]), oy = screenY(p[1]);
+        int[] colors = {0xFFFF5555, 0xFF63D879, 0xFF579BFF};
+        for (int axis = 0; axis < 3; axis++) {
+            int o = (axis + 1) * 4;
+            float ex = screenX(p[o]), ey = screenY(p[o + 1]);
+            float dx = ex - ox, dy = ey - oy;
+            float length = (float) Math.hypot(dx, dy);
+            if (length < 5f || length > Math.max(getWidth(), getHeight()) * 0.8f) continue;
+            float scale = Math.min(1f, 76f * density / length);
+            ex = ox + dx * scale; ey = oy + dy * scale;
+            paint.setColor(colors[axis]);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4f * density);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawLine(ox, oy, ex, ey, paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(ex, ey, 6f * density, paint);
+        }
+    }
+
+    private int hitMoveGizmo(float x, float y) {
+        float[] p = projectedGizmo();
+        if (p == null) return -1;
+        float ox = screenX(p[0]), oy = screenY(p[1]);
+        float best = 18f * density;
+        int selected = -1;
+        transformGizmoAxisScreen = new float[6];
+        for (int axis = 0; axis < 3; axis++) {
+            int o = (axis + 1) * 4;
+            float ex = screenX(p[o]), ey = screenY(p[o + 1]);
+            float dx = ex - ox, dy = ey - oy;
+            float length = (float) Math.hypot(dx, dy);
+            if (length < 5f || length > Math.max(getWidth(), getHeight()) * 0.8f) continue;
+            float scale = Math.min(1f, 76f * density / length);
+            ex = ox + dx * scale; ey = oy + dy * scale;
+            transformGizmoAxisScreen[axis * 2] = ex - ox;
+            transformGizmoAxisScreen[axis * 2 + 1] = ey - oy;
+            float t = ((x - ox) * (ex - ox) + (y - oy) * (ey - oy))
+                    / Math.max(1f, (ex - ox) * (ex - ox) + (ey - oy) * (ey - oy));
+            t = Math.max(0f, Math.min(1f, t));
+            float distance = (float) Math.hypot(x - (ox + (ex - ox) * t), y - (oy + (ey - oy) * t));
+            if (distance < best) { best = distance; selected = axis; }
+        }
+        return selected;
+    }
+
+    private boolean beginMoveGizmo(float x, float y) {
+        int axis = hitMoveGizmo(x, y);
+        if (axis < 0) return false;
+        float[] current = engineSurface.getSelectedTransform();
+        if (current == null || current.length < 9) return false;
+        transformGizmoStart = current.clone();
+        transformGizmoAxis = axis;
+        transformGizmoLastX = x;
+        transformGizmoLastY = y;
+        transformGizmoDragging = true;
+        engineSurface.beginTransformEdit();
+        return true;
+    }
+
+    private void updateMoveGizmo(float x, float y) {
+        if (!transformGizmoDragging || transformGizmoStart == null || transformGizmoAxis < 0) return;
+        float ax = transformGizmoAxisScreen[transformGizmoAxis * 2];
+        float ay = transformGizmoAxisScreen[transformGizmoAxis * 2 + 1];
+        float lengthSquared = ax * ax + ay * ay;
+        if (lengthSquared < 1f) return;
+        float delta = ((x - transformGizmoLastX) * ax + (y - transformGizmoLastY) * ay)
+                / lengthSquared;
+        float[] next = transformGizmoStart.clone();
+        next[transformGizmoAxis] += delta;
+        transformGizmoStart = next;
+        transformGizmoLastX = x;
+        transformGizmoLastY = y;
+        engineSurface.updateSelectedTransform(next);
+        invalidate();
+    }
+
+    private void endMoveGizmo() {
+        transformGizmoDragging = false;
+        transformGizmoAxis = -1;
+        transformGizmoStart = null;
+        transformGizmoAxisScreen = null;
     }
 
     private void drawStick(Canvas canvas, float centerX, float knobX,
@@ -205,6 +315,10 @@ public final class ViewportInput extends View {
                 boolean controlTouch = insideStick(x, y, leftCenterX)
                         || insideStick(x, y, rightCenterX)
                         || upButton.contains(x, y) || downButton.contains(x, y);
+                if (action == MotionEvent.ACTION_DOWN && !controlTouch && beginMoveGizmo(x, y)) {
+                    viewportTouchActive = false;
+                    return true;
+                }
                 if (action == MotionEvent.ACTION_DOWN) viewportTouchActive = !controlTouch;
                 if (viewportTouchActive) engineSurface.handleSculptTouchFromView(event, this);
                 if (viewportTouchActive && !controlTouch) engineSurface.dispatchTouchEvent(event);
@@ -228,6 +342,10 @@ public final class ViewportInput extends View {
                 return true;
 
             case MotionEvent.ACTION_MOVE:
+                if (transformGizmoDragging) {
+                    updateMoveGizmo(event.getX(), event.getY());
+                    return true;
+                }
                 if (viewportTouchActive) {
                     engineSurface.handleSculptTouchFromView(event, this);
                     engineSurface.dispatchTouchEvent(event);
@@ -244,6 +362,11 @@ public final class ViewportInput extends View {
 
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
+                if (transformGizmoDragging) {
+                    updateMoveGizmo(x, y);
+                    endMoveGizmo();
+                    return true;
+                }
                 if (viewportTouchActive) {
                     engineSurface.handleSculptTouchFromView(event, this);
                     engineSurface.dispatchTouchEvent(event);
@@ -262,6 +385,10 @@ public final class ViewportInput extends View {
                 return true;
 
             case MotionEvent.ACTION_CANCEL:
+                if (transformGizmoDragging) {
+                    endMoveGizmo();
+                    return true;
+                }
                 if (viewportTouchActive) {
                     engineSurface.handleSculptTouchFromView(event, this);
                     engineSurface.dispatchTouchEvent(event);
