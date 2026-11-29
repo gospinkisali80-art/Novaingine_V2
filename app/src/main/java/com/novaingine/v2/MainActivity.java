@@ -718,6 +718,7 @@ public final class MainActivity extends Activity
     private static final int REQUEST_SAVE_MESHY_DOCUMENT_AS = 7425;
     private static final int REQUEST_IMPORT_MESHY_TEXTURE = 7426;
     private static final int REQUEST_SAVE_MESHY_TEXTURE = 7427;
+    private static final int REQUEST_OPEN_MESHY_DOCUMENT = 7428;
 
     private android.graphics.Bitmap pendingMeshyImage;
     private String pendingMeshyExportJson;
@@ -802,9 +803,10 @@ public final class MainActivity extends Activity
                 break;
             case "Open":
                 new AlertDialog.Builder(this).setTitle("Open")
-                        .setItems(new String[]{"Open Meshy3D project…", "Open recent Meshy3D project…"}, (d, w) -> {
+                        .setItems(new String[]{"Open saved Meshy3D project…", "Open recent Meshy3D project…", "Browse device files…"}, (d, w) -> {
                             if (w == 0) chooseMeshyProject();
-                            else chooseRecentMeshyProject();
+                            else if (w == 1) chooseRecentMeshyProject();
+                            else openMeshyDocumentFromPicker();
                         }).setNegativeButton("Cancel", null).show();
                 break;
             case "Open Recent":
@@ -1772,6 +1774,50 @@ public final class MainActivity extends Activity
         if (requestCode == REQUEST_SAVE_MESHY_DOCUMENT_AS && resultCode != RESULT_OK) pendingMeshyExportJson = null;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if(requestCode==REQUEST_OPEN_MESHY_DOCUMENT){
+            File imported=null;
+            try{
+                String displayName="Meshy3D-Opened";
+                try(android.database.Cursor cursor=getContentResolver().query(uri,
+                        new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+                    if(cursor!=null&&cursor.moveToFirst()){
+                        int column=cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        if(column>=0){String value=cursor.getString(column);if(value!=null&&!value.trim().isEmpty())displayName=value;}
+                    }
+                }
+                String safeName=displayName.replaceAll("[^A-Za-z0-9._ -]","_");
+                if(!safeName.toLowerCase(java.util.Locale.ROOT).endsWith(".meshy3d"))
+                    safeName=safeName.replaceFirst("\\.[^.]*$","")+".meshy3d";
+                File directory=new File(getFilesDir(),"Meshy3DProjects/Imported");
+                if(!directory.exists()&&!directory.mkdirs())throw new IllegalStateException("Cannot create the Meshy3D imported-files folder.");
+                imported=new File(directory,safeName);
+                if(imported.exists())imported=new File(directory,
+                        safeName.replaceFirst("\\.meshy3d$","")+"-"+System.currentTimeMillis()+".meshy3d");
+                try(InputStream input=getContentResolver().openInputStream(uri);
+                    FileOutputStream output=new FileOutputStream(imported)){
+                    if(input==null)throw new IllegalStateException("Could not open the selected document.");
+                    byte[] buffer=new byte[8192];int count;long total=0;
+                    while((count=input.read(buffer))!=-1){
+                        total+=count;if(total>64L*1024L*1024L)throw new IllegalStateException("Meshy3D document exceeds the 64 MB mobile file limit.");
+                        output.write(buffer,0,count);
+                    }
+                    output.flush();output.getFD().sync();
+                }
+                // Validate JSON before replacing the currently opened project.
+                try(java.io.FileInputStream input=new java.io.FileInputStream(imported)){
+                    java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+                    byte[] buffer=new byte[8192];int count;
+                    while((count=input.read(buffer))!=-1)bytes.write(buffer,0,count);
+                    new org.json.JSONObject(new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+                }
+                openMeshyDocument(imported);
+            }catch(Exception error){
+                if(imported!=null&&imported.exists())imported.delete();
+                android.widget.Toast.makeText(this,"Could not open Meshy3D file: "+error.getMessage(),
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if(requestCode==REQUEST_IMPORT_MESHY_TEXTURE){
             try(java.io.InputStream input=getContentResolver().openInputStream(uri)){
                 if(input==null)throw new IllegalStateException("Could not open the selected image.");
@@ -2623,14 +2669,22 @@ public final class MainActivity extends Activity
                 }).setNegativeButton("CANCEL", null).show();
     }
 
+    private void collectMeshyDocuments(File directory,java.util.List<File> output,int depth) {
+        if(directory==null||!directory.isDirectory()||depth>8)return;
+        File[] children=directory.listFiles();
+        if(children==null)return;
+        for(File child:children){
+            if(child.isFile()&&child.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".meshy3d"))
+                output.add(child);
+            else if(child.isDirectory()&&!child.getName().startsWith("."))
+                collectMeshyDocuments(child,output,depth+1);
+        }
+    }
+
     private void chooseMeshyProject() {
         File root = new File(getFilesDir(), "Meshy3DProjects");
-        File[] dirs = root.listFiles();
         java.util.ArrayList<File> docs = new java.util.ArrayList<>();
-        if (dirs != null) for (File dir : dirs) if (dir.isDirectory()) {
-            File[] files = dir.listFiles((d, name) -> name.endsWith(".meshy3d"));
-            if (files != null) for (File file : files) docs.add(file);
-        }
+        collectMeshyDocuments(root,docs,0);
         if (docs.isEmpty()) {
             new AlertDialog.Builder(this).setTitle("Open Meshy3D")
                     .setMessage("No Meshy3D documents found. Use File > New to create one.")
@@ -3043,6 +3097,15 @@ public final class MainActivity extends Activity
                     if (which == 0) importMeshyDocumentFromPicker();
                     else importMeshyGlbFromPicker();
                 }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void openMeshyDocumentFromPicker() {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","application/octet-stream"});
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(intent,REQUEST_OPEN_MESHY_DOCUMENT);
     }
 
     private void importMeshyDocumentFromPicker() {
