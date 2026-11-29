@@ -89,6 +89,7 @@ public final class Meshy3DViewport extends View {
         boolean[] activeFaces;
         boolean[] wireFaces;
         int[] displayColors;
+        int[] materialColors;
     }
 
     private static final class SceneRenderData {
@@ -772,13 +773,15 @@ public final class Meshy3DViewport extends View {
             data.activeFaces=new boolean[faces.length];
             data.wireFaces=new boolean[faces.length];
             data.displayColors=new int[faces.length];
+            data.materialColors=new int[faces.length];
+            java.util.Arrays.fill(data.materialColors,meshTint);
             java.util.Arrays.fill(data.activeFaces,true);
             return data;
         }
         java.util.ArrayList<float[]> allVertices=new java.util.ArrayList<>();
         java.util.ArrayList<int[]> allFaces=new java.util.ArrayList<>();
         java.util.ArrayList<Boolean> active=new java.util.ArrayList<>(),wire=new java.util.ArrayList<>();
-        java.util.ArrayList<Integer> colors=new java.util.ArrayList<>();
+        java.util.ArrayList<Integer> colors=new java.util.ArrayList<>(),materials=new java.util.ArrayList<>();
         modifierEvaluationWarning=null;
         for(Meshy3DObjectScene.Object3D object:objectScene.getObjects()) {
             if(!objectScene.isVisibleInViewport(object)||!object.renderVisible
@@ -819,6 +822,7 @@ public final class Meshy3DViewport extends View {
                 active.add(object.id.equals(objectSceneActiveId));
                 wire.add(wireOnly);
                 colors.add(object.viewportDisplayColor);
+                materials.add(renderMesh.getBaseColor()|0xFF000000);
             }
         }
         data.vertices=allVertices.toArray(new float[0][]);
@@ -826,6 +830,8 @@ public final class Meshy3DViewport extends View {
         data.activeFaces=new boolean[active.size()];
         data.wireFaces=new boolean[wire.size()];
         data.displayColors=new int[colors.size()];
+        data.materialColors=new int[materials.size()];
+        for(int i=0;i<materials.size();i++)data.materialColors[i]=materials.get(i);
         for(int i=0;i<active.size();i++){
             data.activeFaces[i]=active.get(i);
             data.wireFaces[i]=wire.get(i);
@@ -1584,7 +1590,10 @@ public final class Meshy3DViewport extends View {
                 paint.setStyle(Paint.Style.FILL);
                 continue;
             }
-            int shaded = meshEditMode && document.isFaceSelected(f) ? 0xFFFFA52B : meshTint;
+            int baseMaterialColor=meshEditMode?meshTint:
+                    (renderData.materialColors!=null&&f<renderData.materialColors.length
+                            ?renderData.materialColors[f]:meshTint);
+            int shaded = meshEditMode && document.isFaceSelected(f) ? 0xFFFFA52B : baseMaterialColor;
             if(!meshEditMode && f<renderData.activeFaces.length && renderData.activeFaces[f]) shaded=blendColor(shaded,0xFFFFB34D,0.20f);
             if(hasActiveTexture)shaded=blendColor(shaded,document.sampleFaceTextureColor(f),0.72f);
             if(meshEditMode&&sculpting&&vertexMask.length==vertices.length){
