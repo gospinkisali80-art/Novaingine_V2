@@ -82,10 +82,11 @@ public final class MainActivity extends Activity
     private final Runnable autoSaveTask = new Runnable() {
         @Override public void run() {
             boolean hasActiveWork = false;
-            if (manualSculptWorkspace != null && activeMeshyDocument != null) {
+            if (manualSculptWorkspace != null) {
                 hasActiveWork = true;
                 try {
-                    writeMeshyDocumentFile(activeMeshyDocument, false);
+                    File workingFile = ensureMeshyWorkingFile();
+                    writeMeshyDocumentFile(workingFile, false);
                     if (activeMeshyDocumentUri != null) writeMeshyDocumentUri(activeMeshyDocumentUri);
                     if (statisticsText != null) statisticsText.setText("MESHY3D  |  AUTO-SAVED");
                 } catch (Exception error) {
@@ -2474,17 +2475,16 @@ public final class MainActivity extends Activity
     }
 
     private void startNewMeshyProject() {
-        if (manualSculptWorkspace != null) {
-            confirmMeshySwitch("creating a new Meshy3D project", () -> {
-                activeMeshyDocument = null;
-                activeMeshyProjectDirectory = null;
-                createNewMeshyProject();
-            });
-        } else {
+        Runnable create = () -> {
             activeMeshyDocument = null;
             activeMeshyProjectDirectory = null;
+            activeMeshyDocumentUri = null;
+            getSharedPreferences("meshy3d_editor", MODE_PRIVATE).edit()
+                    .remove("active_document_uri").apply();
             createNewMeshyProject();
-        }
+        };
+        if (manualSculptWorkspace != null) confirmMeshySwitch("creating a new Meshy3D project", create);
+        else create.run();
     }
 
     private void confirmMeshySwitch(String action, Runnable proceed) {
@@ -2499,17 +2499,13 @@ public final class MainActivity extends Activity
                     closeManualSculpting();
                     if (proceed != null) proceed.run();
                 })
-                .setNeutralButton("Cancel", null);
-        if (activeMeshyDocument != null) {
-            dialog.setPositiveButton("Save", (d, w) -> {
-                if (saveMeshyDocument()) {
-                    closeManualSculpting();
-                    if (proceed != null) proceed.run();
-                }
-            });
-        } else {
-            dialog.setMessage("This session has no saved Meshy3D document. Discard it and continue?");
-        }
+                .setNeutralButton("Cancel", null)
+                .setPositiveButton("Save", (d, w) -> {
+                    if (saveMeshyDocument()) {
+                        closeManualSculpting();
+                        if (proceed != null) proceed.run();
+                    }
+                });
         dialog.show();
     }
 
@@ -2634,6 +2630,9 @@ public final class MainActivity extends Activity
         }
         activeMeshyDocument=document;
         activeMeshyProjectDirectory=document.getParentFile();
+        activeMeshyDocumentUri=null;
+        getSharedPreferences("meshy3d_editor", MODE_PRIVATE).edit()
+                .remove("active_document_uri").apply();
         if(engineSurface!=null)engineSurface.setVisibility(View.GONE);
         if(editorToolbar!=null)editorToolbar.setVisibility(View.GONE);
         if(viewportInput!=null)viewportInput.setVisibility(View.GONE);
@@ -2967,21 +2966,32 @@ public final class MainActivity extends Activity
         }
     }
 
+    private File ensureMeshyWorkingFile() throws Exception {
+        if (activeMeshyDocument != null) return activeMeshyDocument;
+        File directory = new File(getFilesDir(), "Meshy3DProjects/Working");
+        if (!directory.exists() && !directory.mkdirs())
+            throw new IllegalStateException("Cannot create the Meshy3D working folder.");
+        activeMeshyDocument = new File(directory, "Current.meshy3d");
+        activeMeshyProjectDirectory = directory;
+        return activeMeshyDocument;
+    }
+
     private boolean saveMeshyDocument() {
-        if(activeMeshyDocument==null || manualSculptWorkspace==null){
-            android.widget.Toast.makeText(this,"Create or open a Meshy3D project first.",android.widget.Toast.LENGTH_SHORT).show();
+        if (manualSculptWorkspace == null) {
+            android.widget.Toast.makeText(this,"Open Meshy3D before saving.",android.widget.Toast.LENGTH_SHORT).show();
             return false;
         }
-        try{
-            writeMeshyDocumentFile(activeMeshyDocument,true);
+        try {
+            File workingFile = ensureMeshyWorkingFile();
+            writeMeshyDocumentFile(workingFile, true);
             if (activeMeshyDocumentUri != null) writeMeshyDocumentUri(activeMeshyDocumentUri);
-            recordRecentMeshyDocument(activeMeshyDocument);
+            recordRecentMeshyDocument(workingFile);
             android.widget.Toast.makeText(this, activeMeshyDocumentUri == null
                     ? "Meshy3D project saved."
                     : "Meshy3D project saved to the current Files document.",
                     android.widget.Toast.LENGTH_SHORT).show();
             return true;
-        }catch(Exception error){
+        } catch (Exception error) {
             android.widget.Toast.makeText(this,"Meshy3D save failed: "+error.getMessage(),android.widget.Toast.LENGTH_LONG).show();
             return false;
         }
