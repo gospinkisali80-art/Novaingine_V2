@@ -132,6 +132,10 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private boolean timelineReverse;
     private long timelineStartMs;
     private int currentTimelineFrame=1;
+    private int timelineStartFrame=1;
+    private int timelineEndFrame=250;
+    private int timelineFramesPerSecond=30;
+    private SeekBar timelineFrameSeek;
     private int renderOutputWidth=1280;
     private int renderOutputHeight=720;
     private int renderResolutionPercent=100;
@@ -1433,21 +1437,66 @@ public final class ManualSculptWorkspace extends FrameLayout {
         }
     }
 
+    private void setTimelineFrame(int frame) {
+        currentTimelineFrame=Math.max(timelineStartFrame,Math.min(timelineEndFrame,frame));
+        if(timelineFrameSeek!=null && timelineFrameSeek.getProgress()!=currentTimelineFrame-1)
+            timelineFrameSeek.setProgress(currentTimelineFrame-1);
+        meshyViewport.applyAnimationFrame(currentTimelineFrame);
+        if(status!=null)status.setText("Animation | Frame "+currentTimelineFrame);
+    }
+
+    private void startTimelinePlayback() {
+        if(timelinePlaying)return;
+        if(meshyViewport.getMeshKeyframeCount()==0){
+            Toast.makeText(activity,"Insert at least two keyframes to preview animation.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        timelinePlaying=true;
+        timelineStartMs=SystemClock.uptimeMillis();
+        if(timelineTick!=null)timelineHandler.removeCallbacks(timelineTick);
+        timelineTick=new Runnable(){
+            @Override public void run(){
+                if(!timelinePlaying)return;
+                int next=currentTimelineFrame+(timelineReverse?-1:1);
+                if(next>timelineEndFrame)next=timelineStartFrame;
+                if(next<timelineStartFrame)next=timelineEndFrame;
+                currentTimelineFrame=next;
+                // Apply the interpolated mesh and object transforms every playback tick.
+                meshyViewport.applyAnimationFrame(next);
+                if(timelineFrameSeek!=null && timelineFrameSeek.getProgress()!=next-1)
+                    timelineFrameSeek.setProgress(next-1);
+                if(status!=null)status.setText("Animation | Playing frame "+next);
+                long interval=Math.max(8L,1000L/Math.max(1,timelineFramesPerSecond));
+                timelineHandler.postDelayed(this,interval);
+            }
+        };
+        timelineHandler.post(timelineTick);
+    }
+
+    private void stopTimelinePlayback() {
+        timelinePlaying=false;
+        if(timelineTick!=null)timelineHandler.removeCallbacks(timelineTick);
+        if(status!=null)status.setText("Animation | Paused at frame "+currentTimelineFrame);
+    }
+
     private void showAnimationTimeline() {
         LinearLayout panel=new LinearLayout(activity);panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(14),dp(10),dp(14),dp(8));
         TextView frameLabel=new TextView(activity);
         frameLabel.setTextColor(Color.WHITE);
-        SeekBar frame=new SeekBar(activity);frame.setMax(249);
-        frame.setProgress(Math.max(0,Math.min(249,currentTimelineFrame-1)));
+        SeekBar frame=new SeekBar(activity);frame.setMax(Math.max(1,timelineEndFrame-timelineStartFrame));
+        timelineFrameSeek=frame;
+        frame.setProgress(Math.max(0,Math.min(frame.getMax(),currentTimelineFrame-timelineStartFrame)));
         Runnable refreshLabel=()->{
             String[] interpolation={"Smooth","Linear","Constant"};
-            frameLabel.setText("Frame "+currentTimelineFrame+"  •  "+meshyViewport.getMeshKeyframeCount()
-                    +" keyframes  •  "+interpolation[meshyViewport.getAnimationInterpolationMode()]);
+            frameLabel.setText("Frame "+currentTimelineFrame+" / "+timelineEndFrame+"  •  "+
+                    meshyViewport.getMeshKeyframeCount()+" keyframes  •  "+
+                    interpolation[meshyViewport.getAnimationInterpolationMode()]);
         };
         frame.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int p,boolean user){
-                currentTimelineFrame=p+1;refreshLabel.run();
+                currentTimelineFrame=timelineStartFrame+p;
+                refreshLabel.run();
                 meshyViewport.applyAnimationFrame(currentTimelineFrame);
             }
             public void onStartTrackingTouch(SeekBar b){}
@@ -1463,17 +1512,13 @@ public final class ManualSculptWorkspace extends FrameLayout {
         TextView insert=dockItem("Insert Keyframe",false),remove=dockItem("Delete Keyframe",false);
         TextView duplicate=dockItem("Duplicate",false);
         TextView interpolation=dockItem("Smooth",false),reverse=dockItem("Reverse",false);
-        TextView play=dockItem("Play",false);
+        TextView play=dockItem(timelinePlaying?"Pause":"Play",false);
         for(TextView control:new TextView[]{first,last,insert,remove,duplicate,interpolation,reverse,play})
             row.addView(control);
         actions.addView(row);panel.addView(actions);
 
-        first.setOnClickListener(v->{
-            currentTimelineFrame=1;frame.setProgress(0);meshyViewport.applyAnimationFrame(1);refreshLabel.run();
-        });
-        last.setOnClickListener(v->{
-            currentTimelineFrame=250;frame.setProgress(249);meshyViewport.applyAnimationFrame(250);refreshLabel.run();
-        });
+        first.setOnClickListener(v->{setTimelineFrame(timelineStartFrame);refreshLabel.run();});
+        last.setOnClickListener(v->{setTimelineFrame(timelineEndFrame);refreshLabel.run();});
         insert.setOnClickListener(v->{
             checkpointMeshEdit();meshyViewport.storeMeshKeyframe(currentTimelineFrame);
             refreshLabel.run();status.setText("Animation | Keyframe stored for scene objects and mesh");
@@ -1483,7 +1528,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
             refreshLabel.run();status.setText("Animation | Keyframe removed");
         });
         duplicate.setOnClickListener(v->{
-            int target=currentTimelineFrame>=250?1:currentTimelineFrame+1;
+            int target=currentTimelineFrame>=timelineEndFrame?timelineStartFrame:currentTimelineFrame+1;
             checkpointMeshEdit();
             boolean copied=meshyViewport.duplicateMeshKeyframe(currentTimelineFrame,target);
             status.setText(copied?"Animation | Duplicated keyframe to "+target
@@ -1504,22 +1549,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
             reverse.setText(timelineReverse?"Reverse ✓":"Reverse");
         });
         play.setOnClickListener(v->{
-            timelinePlaying=!timelinePlaying;
-            play.setText(timelinePlaying?"Pause":"Play");
-            if(timelinePlaying){
-                if(timelineTick!=null)timelineHandler.removeCallbacks(timelineTick);
-                timelineTick=new Runnable(){@Override public void run(){
-                    if(!timelinePlaying)return;
-                    int next=currentTimelineFrame+(timelineReverse?-1:1);
-                    if(next>250)next=1;
-                    if(next<1)next=250;
-                    currentTimelineFrame=next;
-                    frame.setProgress(next-1);
-                    refreshLabel.run();
-                    timelineHandler.postDelayed(this,33L);
-                }};
-                timelineHandler.post(timelineTick);
-            }else if(timelineTick!=null)timelineHandler.removeCallbacks(timelineTick);
+            if(timelinePlaying){stopTimelinePlayback();play.setText("Play");}
+            else {startTimelinePlayback();play.setText(timelinePlaying?"Pause":"Play");}
         });
 
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity)
@@ -1527,8 +1558,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 .setView(panel).setPositiveButton("Done",null)
                 .setNegativeButton("Close",null).create();
         dialog.setOnDismissListener(d->{
-            timelinePlaying=false;
-            if(timelineTick!=null)timelineHandler.removeCallbacks(timelineTick);
+            stopTimelinePlayback();
+            if(timelineFrameSeek==frame)timelineFrameSeek=null;
         });
         dialog.show();
     }
