@@ -21,6 +21,7 @@ final class Meshy3DGlbExporter {
         JSONArray bufferViews = new JSONArray();
         JSONArray accessors = new JSONArray();
         JSONArray meshes = new JSONArray();
+        JSONArray materials = new JSONArray();
         JSONArray nodes = new JSONArray();
         JSONArray sceneNodes = new JSONArray();
 
@@ -72,12 +73,26 @@ final class Meshy3DGlbExporter {
                     .put("min",new JSONArray().put(0))
                     .put("max",new JSONArray().put(maxIndex(indices))));
 
-            int meshIndex = meshes.length();
+            int materialIndex = materials.length();
+            int argb = object.baseColor;
+            JSONArray baseColor = new JSONArray()
+                    .put(((argb >>> 16) & 255) / 255.0)
+                    .put(((argb >>> 8) & 255) / 255.0)
+                    .put((argb & 255) / 255.0)
+                    .put(((argb >>> 24) & 255) / 255.0);
+            JSONObject pbr = new JSONObject()
+                    .put("baseColorFactor",baseColor)
+                    .put("metallicFactor",object.metallic)
+                    .put("roughnessFactor",object.roughness);
             String meshName = safeName(object.name);
+            materials.put(new JSONObject().put("name",meshName+"_Material")
+                    .put("pbrMetallicRoughness",pbr));
+            int meshIndex = meshes.length();
+            JSONObject primitive = new JSONObject()
+                    .put("attributes",new JSONObject().put("POSITION",positionAccessor).put("NORMAL",normalAccessor))
+                    .put("indices",indexAccessor).put("material",materialIndex).put("mode",4);
             meshes.put(new JSONObject().put("name",meshName)
-                    .put("primitives",new JSONArray().put(new JSONObject()
-                            .put("attributes",new JSONObject().put("POSITION",positionAccessor).put("NORMAL",normalAccessor))
-                            .put("indices",indexAccessor).put("mode",4))));
+                    .put("primitives",new JSONArray().put(primitive)));
             nodes.put(new JSONObject().put("name",meshName).put("mesh",meshIndex));
             sceneNodes.put(nodes.length()-1);
             if (binary.size() > MAX_BINARY_BYTES)
@@ -90,7 +105,7 @@ final class Meshy3DGlbExporter {
                 .put("asset",new JSONObject().put("version","2.0").put("generator","Meshy3D"))
                 .put("scene",0)
                 .put("scenes",new JSONArray().put(new JSONObject().put("nodes",sceneNodes)))
-                .put("nodes",nodes).put("meshes",meshes)
+                .put("nodes",nodes).put("meshes",meshes).put("materials",materials)
                 .put("buffers",new JSONArray().put(new JSONObject().put("byteLength",bin.length)))
                 .put("bufferViews",bufferViews).put("accessors",accessors);
         byte[] json = root.toString().getBytes(StandardCharsets.UTF_8);
