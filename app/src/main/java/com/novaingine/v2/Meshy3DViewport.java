@@ -774,7 +774,10 @@ public final class Meshy3DViewport extends View {
             data.wireFaces=new boolean[faces.length];
             data.displayColors=new int[faces.length];
             data.materialColors=new int[faces.length];
-            java.util.Arrays.fill(data.materialColors,meshTint);
+            for(int face=0;face<faces.length;face++){
+                int override=document.getFaceMaterialColor(face);
+                data.materialColors[face]=override!=0?override:meshTint;
+            }
             java.util.Arrays.fill(data.activeFaces,true);
             return data;
         }
@@ -815,14 +818,16 @@ public final class Meshy3DViewport extends View {
             int offset=allVertices.size();
             for(float[] source:meshVertices)
                 allVertices.add(objectScene.transformPoint(object.id,source[0],source[1],source[2]));
-            for(int[] face:meshFaces) {
+            for(int faceIndex=0;faceIndex<meshFaces.length;faceIndex++) {
+                int[] face=meshFaces[faceIndex];
                 int[] mapped=face.clone();
                 for(int i=0;i<mapped.length;i++)mapped[i]+=offset;
                 allFaces.add(mapped);
                 active.add(object.id.equals(objectSceneActiveId));
                 wire.add(wireOnly);
                 colors.add(object.viewportDisplayColor);
-                materials.add(renderMesh.getBaseColor()|0xFF000000);
+                int override=renderMesh.getFaceMaterialColor(faceIndex);
+                materials.add(override!=0?override:(renderMesh.getBaseColor()|0xFF000000));
             }
         }
         data.vertices=allVertices.toArray(new float[0][]);
@@ -2442,6 +2447,16 @@ public final class Meshy3DViewport extends View {
     public void setShowTopology(boolean visible){showTopology=visible;invalidate();}
     public void toggleTopology(){showTopology=!showTopology;invalidate();}
     public void setMeshTint(int color){meshTint=color|0xFF000000;document.setMaterial(meshTint,metallic,roughness);invalidate();}
+    public int applyColorToSelectedFaces(int color){
+        if(!meshEditMode||selectionMode!=Meshy3DCore.SelectMode.FACE)return 0;
+        int applied=document.setSelectedFacesMaterialColor(color|0xFF000000);
+        if(applied>0)invalidate();
+        return applied;
+    }
+    public boolean hasSelectedFaces(){
+        return meshEditMode&&selectionMode==Meshy3DCore.SelectMode.FACE
+                &&document.getSelectedCount()>0;
+    }
     public void setMaterialParameters(float metallicValue,float roughnessValue){
         metallic=Math.max(0f,Math.min(1f,metallicValue));roughness=Math.max(0.02f,Math.min(1f,roughnessValue));document.setMaterial(meshTint,metallic,roughness);invalidate();
     }
