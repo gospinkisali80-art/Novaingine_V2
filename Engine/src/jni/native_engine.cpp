@@ -1685,7 +1685,11 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             transform.position=nova::Vec3(centerX,centerY,centerZ);
             uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
             nova::SceneObject* object=gScene.find(id);
-            if (!object || !gRenderer.uploadMesh(id,mesh)) { gScene.removeObject(id); continue; }
+            if (!object || !gRenderer.uploadMesh(id,mesh)) {
+                gRenderer.releaseMesh(id);
+                gScene.removeObject(id);
+                continue;
+            }
             gCustomMeshes[id] = mesh;
             object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
             object->material.roughness=roughness;
@@ -1700,7 +1704,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         }
     }
     cgltf_free(data);
-    if (!imported) { gRenderer.releaseAllMeshes(); return 0; }
+    if (!imported) return 0;
     if(firstImportedId!=0)gScene.select(firstImportedId);
     const nova::Vec3 target(
         (sceneMin[0]+sceneMax[0])*0.5f,
@@ -1736,12 +1740,12 @@ Java_com_novaingine_v2_NativeBridge_nativeClearMeshyImported(
 
     recordUndo(true);
     for (uint32_t id : removeIds) {
+        gRenderer.releaseMesh(id);
         gScene.removeObject(id);
         gCustomMeshes.erase(id);
         gSculptMasks.erase(id);
     }
     gScene.deselect();
-    gRenderer.releaseAllMeshes();
     return static_cast<jint>(removeIds.size());
 }
 
