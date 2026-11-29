@@ -27,6 +27,10 @@ public final class ViewportInput extends View {
     private boolean movingUp;
     private boolean movingDown;
     private boolean viewportTouchActive;
+    private boolean showMoveGizmo = true;
+    private boolean selectionTapCandidate;
+    private int selectionPointerId = -1;
+    private float selectionDownX, selectionDownY;
     private boolean transformGizmoDragging;
     private int transformGizmoAxis = -1;
     private float transformGizmoLastX, transformGizmoLastY;
@@ -78,6 +82,7 @@ public final class ViewportInput extends View {
     }
 
     private float[] projectedGizmo() {
+        if (!showMoveGizmo) return null;
         try {
             float[] points = engineSurface.projectSelectedGizmo();
             if (points == null || points.length < 16) return null;
@@ -316,10 +321,31 @@ public final class ViewportInput extends View {
                         || insideStick(x, y, rightCenterX)
                         || upButton.contains(x, y) || downButton.contains(x, y);
                 if (action == MotionEvent.ACTION_DOWN && !controlTouch && beginMoveGizmo(x, y)) {
+                    showMoveGizmo = true;
+                    selectionTapCandidate = false;
+                    selectionPointerId = -1;
+                    invalidate();
                     viewportTouchActive = false;
                     return true;
                 }
-                if (action == MotionEvent.ACTION_DOWN) viewportTouchActive = !controlTouch;
+                if (action == MotionEvent.ACTION_DOWN) {
+                    viewportTouchActive = !controlTouch;
+                    selectionTapCandidate = !controlTouch;
+                    selectionPointerId = selectionTapCandidate ? pointerId : -1;
+                    selectionDownX = x;
+                    selectionDownY = y;
+                    if (!controlTouch) {
+                        showMoveGizmo = false;
+                        invalidate();
+                    }
+                } else {
+                    selectionTapCandidate = false;
+                    selectionPointerId = -1;
+                    if (!controlTouch) {
+                        showMoveGizmo = false;
+                        invalidate();
+                    }
+                }
                 if (viewportTouchActive) engineSurface.handleSculptTouchFromView(event, this);
                 if (viewportTouchActive && !controlTouch) engineSurface.dispatchTouchEvent(event);
                 if (movePointerId == -1 && insideStick(x, y, leftCenterX)) {
@@ -346,6 +372,15 @@ public final class ViewportInput extends View {
                     updateMoveGizmo(event.getX(), event.getY());
                     return true;
                 }
+                if (selectionTapCandidate) {
+                    int selectionIndex = event.findPointerIndex(selectionPointerId);
+                    if (selectionIndex < 0 || Math.hypot(
+                            event.getX(selectionIndex) - selectionDownX,
+                            event.getY(selectionIndex) - selectionDownY) > 12.0f * density) {
+                        selectionTapCandidate = false;
+                        selectionPointerId = -1;
+                    }
+                }
                 if (viewportTouchActive) {
                     engineSurface.handleSculptTouchFromView(event, this);
                     engineSurface.dispatchTouchEvent(event);
@@ -371,6 +406,15 @@ public final class ViewportInput extends View {
                     engineSurface.handleSculptTouchFromView(event, this);
                     engineSurface.dispatchTouchEvent(event);
                 }
+                if (action == MotionEvent.ACTION_UP && selectionTapCandidate
+                        && selectionPointerId == pointerId) {
+                    engineSurface.selectAt(x, y, selected -> {
+                        showMoveGizmo = selected;
+                        invalidate();
+                    });
+                }
+                selectionTapCandidate = false;
+                selectionPointerId = -1;
                 releasePointer(pointerId, x, y);
                 if (action == MotionEvent.ACTION_UP) {
                     if (movePointerId != -1) resetMoveStick();
@@ -394,6 +438,8 @@ public final class ViewportInput extends View {
                     engineSurface.dispatchTouchEvent(event);
                 }
                 viewportTouchActive = false;
+                selectionTapCandidate = false;
+                selectionPointerId = -1;
                 resetMoveStick();
                 resetLookStick();
                 upPointerId = -1;

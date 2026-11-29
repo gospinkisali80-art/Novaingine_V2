@@ -463,10 +463,19 @@ public final class EngineSurface extends GLSurfaceView
     }
 
     public void selectAt(float x, float y) {
+        selectAt(x, y, null);
+    }
 
-        queueEvent(() ->
-                NativeBridge.nativeSelect(x, y)
-        );
+    public void selectAt(float x, float y, java.util.function.Consumer<Boolean> callback) {
+        queueEvent(() -> {
+            boolean selected = NativeBridge.nativeSelect(x, y);
+            if (callback != null) post(() -> callback.accept(selected));
+        });
+    }
+
+    public void frameAll() {
+        queueEvent(NativeBridge::nativeFrameAll);
+        requestRender();
     }
 
     public void focusAt(float x, float y) {

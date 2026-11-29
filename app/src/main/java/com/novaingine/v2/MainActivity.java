@@ -413,6 +413,14 @@ public final class MainActivity extends Activity
         });
         addDrawerItem("Snapping: " + (drawerSnapEnabled ? "ON" : "OFF"), "Toggle snapping; configure grid, rotation and scale increments", this::showDrawerSnapSettings);
         addDrawerItem("Camera Speed", "Adjust viewport navigation speed", this::showDrawerCameraSpeed);
+        addDrawerItem("Focus Selected Actor", "Move the editor camera to the selected object", () -> {
+            engineSurface.focusAt(-1.0f, -1.0f);
+            closeToolsDrawer();
+        });
+        addDrawerItem("Frame All Actors", "Fit all visible scene objects into the viewport", () -> {
+            engineSurface.frameAll();
+            closeToolsDrawer();
+        });
         addDrawerSection("SCENE");
         addDrawerItem("World Outliner", "Browse and select scene objects", this::showWorldOutliner);
         addDrawerItem("Details Inspector", "Edit position, rotation and scale", this::showDetailsInspector);

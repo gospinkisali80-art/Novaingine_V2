@@ -1,4 +1,5 @@
 #include "SceneFactory.h"
+#include <string>
 
 namespace nova {
 
@@ -83,19 +84,86 @@ void addMannequin(Scene& scene, Vec3 origin, const std::string& prefix) {
 
 void SceneFactory::buildDefaultScene(Scene& scene) {
     scene.clear();
-    Transform transform;
-    transform.position = Vec3(0.0f, 1.0f, 0.0f);
-    transform.scale = Vec3(1.0f, 1.0f, 1.0f);
-    const Color cubeColor = makeColor(0.62f, 0.64f, 0.67f);
-    const uint32_t cubeId = scene.addObject("Cube", PrimitiveType::Cube, transform, cubeColor);
-    SceneObject* cube = scene.find(cubeId);
-    if (cube != nullptr) {
-        cube->material.baseColor = Vec3(cubeColor.r, cubeColor.g, cubeColor.b);
-        cube->material.roughness = 0.72f;
-        cube->material.metallic = 0.0f;
-        cube->castsShadow = true;
+
+    const Color concrete = makeColor(0.31f, 0.33f, 0.36f);
+    const Color wallColor = makeColor(0.43f, 0.46f, 0.50f);
+    const Color tileJoint = makeColor(0.24f, 0.26f, 0.29f);
+    const Color yellow = makeColor(0.98f, 0.63f, 0.055f);
+    const Color gold = makeColor(0.98f, 0.77f, 0.12f);
+    const Color blue = makeColor(0.12f, 0.34f, 0.62f);
+    const Color dark = makeColor(0.10f, 0.13f, 0.17f);
+    const Color light = makeColor(0.68f, 0.71f, 0.75f);
+
+    // Concrete test arena and raised perimeter walls.
+    addObject(scene, "Arena Floor", PrimitiveType::Cube,
+        {0.0f, -0.28f, 0.0f}, {16.0f, 0.28f, 16.0f}, concrete);
+    addObject(scene, "North Wall", PrimitiveType::Cube,
+        {0.0f, 1.35f, -15.7f}, {16.0f, 1.35f, 0.30f}, wallColor);
+    addObject(scene, "South Wall", PrimitiveType::Cube,
+        {0.0f, 1.35f, 15.7f}, {16.0f, 1.35f, 0.30f}, wallColor);
+    addObject(scene, "West Wall", PrimitiveType::Cube,
+        {-15.7f, 1.35f, 0.0f}, {0.30f, 1.35f, 16.0f}, wallColor);
+    addObject(scene, "East Wall", PrimitiveType::Cube,
+        {15.7f, 1.35f, 0.0f}, {0.30f, 1.35f, 16.0f}, wallColor);
+
+    // Subtle concrete slab joints are part of the example environment, not the editor grid.
+    for (int i = -2; i <= 2; ++i) {
+        const float offset = static_cast<float>(i) * 5.0f;
+        addObject(scene, "Floor Joint X " + std::to_string(i + 3),
+            PrimitiveType::Cube, {0.0f, 0.008f, offset},
+            {15.7f, 0.008f, 0.018f}, tileJoint);
+        addObject(scene, "Floor Joint Z " + std::to_string(i + 3),
+            PrimitiveType::Cube, {offset, 0.008f, 0.0f},
+            {0.018f, 0.008f, 15.7f}, tileJoint);
     }
-    scene.select(cubeId);
+
+    // Central presentation plinth and circular pedestal.
+    addObject(scene, "Central Yellow Platform", PrimitiveType::Cube,
+        {0.0f, 0.36f, 0.0f}, {3.3f, 0.36f, 3.3f}, yellow);
+    addObject(scene, "Central Round Pedestal", PrimitiveType::Cylinder,
+        {0.0f, 0.94f, 0.0f}, {1.85f, 0.20f, 1.85f}, gold);
+
+    // Yellow modular obstacles for testing scale, collision, lighting and shadows.
+    addObject(scene, "Yellow Block A", PrimitiveType::Cube,
+        {-7.0f, 0.80f, -6.0f}, {1.45f, 0.80f, 1.45f}, yellow);
+    addObject(scene, "Yellow Block B", PrimitiveType::Cube,
+        {7.0f, 0.55f, -6.0f}, {1.15f, 0.55f, 1.15f}, gold);
+    addObject(scene, "Yellow Cylinder", PrimitiveType::Cylinder,
+        {-7.0f, 0.90f, 6.0f}, {0.90f, 0.90f, 0.90f}, gold);
+    addObject(scene, "Yellow Sphere", PrimitiveType::Sphere,
+        {7.0f, 1.05f, 6.0f}, {1.05f, 1.05f, 1.05f}, yellow);
+    addObject(scene, "Yellow Ramp", PrimitiveType::Ramp,
+        {-3.8f, 0.70f, -8.5f}, {2.2f, 0.70f, 1.6f}, yellow);
+    addObject(scene, "Yellow Wedge", PrimitiveType::Wedge,
+        {4.0f, 0.72f, 8.0f}, {1.8f, 0.72f, 1.8f}, gold,
+        {0.0f, 24.0f, 0.0f});
+
+    // Raised steps, beam and contrasting reference shapes.
+    addObject(scene, "Platform Step 1", PrimitiveType::Cube,
+        {-10.0f, 0.20f, 0.0f}, {1.6f, 0.20f, 2.2f}, yellow);
+    addObject(scene, "Platform Step 2", PrimitiveType::Cube,
+        {-10.0f, 0.55f, 0.0f}, {1.2f, 0.35f, 1.7f}, gold);
+    addObject(scene, "Blue Reference Cube", PrimitiveType::Cube,
+        {0.0f, 1.10f, -10.0f}, {0.75f, 0.75f, 0.75f}, blue);
+    addObject(scene, "Concrete Reference Sphere", PrimitiveType::Sphere,
+        {10.0f, 0.85f, 0.0f}, {0.85f, 0.85f, 0.85f}, light);
+    addObject(scene, "Dark Reference Cylinder", PrimitiveType::Cylinder,
+        {0.0f, 0.90f, 10.0f}, {0.75f, 0.90f, 0.75f}, dark);
+
+    // Four corner posts make the arena scale and boundary easy to read.
+    addObject(scene, "Yellow Corner Post NW", PrimitiveType::Cube,
+        {-13.7f, 1.5f, -13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
+    addObject(scene, "Yellow Corner Post NE", PrimitiveType::Cube,
+        {13.7f, 1.5f, -13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
+    addObject(scene, "Yellow Corner Post SW", PrimitiveType::Cube,
+        {-13.7f, 1.5f, 13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
+    addObject(scene, "Yellow Corner Post SE", PrimitiveType::Cube,
+        {13.7f, 1.5f, 13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
+
+    addMannequin(scene, {10.0f, 0.0f, -10.0f}, "Arena Mannequin");
+
+    // The example opens as a clean, unselected scene so the arena is unobstructed.
+    scene.deselect();
 }
 
 }

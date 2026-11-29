@@ -51,7 +51,7 @@ public final class NativeBridge {
             float screenY
     );
 
-    public static native void nativeSelect(
+    public static native boolean nativeSelect(
             float screenX,
             float screenY
     );
@@ -154,6 +154,7 @@ public final class NativeBridge {
 
     public static native void nativeCreateEmptyScene();
     public static native void nativeResetScene();
+    public static native void nativeFrameAll();
     public static native boolean nativeUndo();
     public static native boolean nativeRedo();
 }

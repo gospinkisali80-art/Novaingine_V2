@@ -435,6 +435,51 @@ void focusSelectedObject() {
     setCameraDirection(target - gCamera.position);
 }
 
+
+void frameAllObjects() {
+    const auto& objects = gScene.getObjects();
+    nova::Vec3 minimum(
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max());
+    nova::Vec3 maximum(
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest());
+    bool found = false;
+
+    for (const nova::SceneObject& object : objects) {
+        if (!object.visible) continue;
+        const float sx = std::fabs(object.transform.scale.x);
+        const float sy = std::fabs(object.transform.scale.y);
+        const float sz = std::fabs(object.transform.scale.z);
+        // The large neutral floor in a new project should not force the camera
+        // to frame a 200-unit ground slab instead of the editable actors.
+        if (object.name == "Ground" && std::max({sx, sy, sz}) > 40.0f) continue;
+
+        minimum.x = std::min(minimum.x, object.transform.position.x - sx);
+        minimum.y = std::min(minimum.y, object.transform.position.y - sy);
+        minimum.z = std::min(minimum.z, object.transform.position.z - sz);
+        maximum.x = std::max(maximum.x, object.transform.position.x + sx);
+        maximum.y = std::max(maximum.y, object.transform.position.y + sy);
+        maximum.z = std::max(maximum.z, object.transform.position.z + sz);
+        found = true;
+    }
+
+    if (!found) {
+        gCamera.reset();
+        return;
+    }
+
+    const nova::Vec3 center = (minimum + maximum) * 0.5f;
+    const nova::Vec3 half = (maximum - minimum) * 0.5f;
+    const float sceneRadius = std::max({half.x, half.y, half.z, 1.0f});
+    const float distance = sceneRadius * 3.35f + 4.0f;
+    const nova::Vec3 viewDirection = nova::normalize(nova::Vec3(0.72f, 0.50f, 1.0f));
+    gCamera.position = center + viewDirection * distance;
+    setCameraDirection(center - gCamera.position);
+}
+
 void setCameraPreset(int view) {
     const float distance = 32.0f;
 
@@ -594,9 +639,8 @@ Java_com_novaingine_v2_NativeBridge_nativeInit(
 
     nova::SceneFactory::buildDefaultScene(gScene);
 
-    // Frame the default cube in the centre of the Meshy3D viewport.
-    gCamera.position = nova::Vec3(0.0f, 2.35f, 8.0f);
-    setCameraDirection(nova::Vec3(0.0f, 1.0f, 0.0f) - gCamera.position);
+    // Frame the complete example scene for the first viewport render.
+    frameAllObjects();
 
     if (!gRenderer.initialize()) {
         NOVA_LOG("Renderer initialization failed");
@@ -850,7 +894,7 @@ Java_com_novaingine_v2_NativeBridge_nativeFocus(
     focusSelectedObject();
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSelect(
     JNIEnv*,
     jclass,
@@ -858,15 +902,22 @@ Java_com_novaingine_v2_NativeBridge_nativeSelect(
     jfloat screenY
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized) return JNI_FALSE;
 
-    if (!gInitialized) {
-        return;
-    }
-
-    selectObjectAt(
+    return selectObjectAt(
         static_cast<float>(screenX),
         static_cast<float>(screenY)
-    );
+    ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeFrameAll(
+    JNIEnv*,
+    jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized) return;
+    frameAllObjects();
 }
 
 JNIEXPORT void JNICALL
@@ -2787,7 +2838,7 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     gCustomMeshes.clear();
     gSculptMasks.clear();
     gRenderer.releaseAllMeshes();
-    gCamera.reset();
+    frameAllObjects();
     gVerticalVelocity = 0.0f;
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
