@@ -653,17 +653,69 @@ public final class Meshy3DCore {
     public void clearGeometryNodes(){geometryNodes.clear();geometryLinks.clear();revision++;}
     public void evaluateGeometryNodes(){
         int[] order=graphExecutionOrder(0);
-        for(int index:order){Node n=geometryNodes.get(index);
-            if("Transform Geometry".equals(n.type)){for(float[] p:vertices){p[0]+=n.x;p[1]+=n.y;p[2]+=n.z;}}
-            else if("Set Position".equals(n.type)){for(float[] p:vertices)p[1]+=n.value;}
-            else if("Smooth".equals(n.type))smooth(n.value==0?.2f:Math.max(0,Math.min(1,n.value)),1);
-            else if("Subdivide".equals(n.type)||"Subdivide Mesh".equals(n.type))subdivide();
-            else if("Delete Geometry".equals(n.type))deleteSelectedFaces();
-            else if("Set Material".equals(n.type))baseColor=0xFF000000|((int)n.value&0xFFFFFF);
-            else if("Random Value".equals(n.type)){Random random=new Random(7);for(float[] p:vertices){p[0]+=(random.nextFloat()-.5f)*n.value;p[1]+=(random.nextFloat()-.5f)*n.value;p[2]+=(random.nextFloat()-.5f)*n.value;}}
-            else if("Math".equals(n.type)){for(float[] p:vertices){p[0]*=n.value;p[1]*=n.value;p[2]*=n.value;}}
-            else if("Instance on Points".equals(n.type))instanceMesh(Math.max(1,Math.min(20,Math.round(n.value))),n.x,n.y,n.z);
-        }revision++;
+        for(int index:order){
+            Node n=geometryNodes.get(index);
+            String type=n.type==null?"":n.type.trim();
+            if("Transform Geometry".equals(type)){
+                for(float[] p:vertices){p[0]+=n.x;p[1]+=n.y;p[2]+=n.z;}
+            }else if("Set Position".equals(type)){
+                for(float[] p:vertices)p[1]+=n.value;
+            }else if("Smooth".equals(type)||"Set Shade Smooth".equals(type)){
+                smooth(n.value==0?.2f:Math.max(0,Math.min(1,n.value)),1);
+            }else if("Subdivide".equals(type)||"Subdivide Mesh".equals(type)){
+                subdivide();
+            }else if("Subdivision Surface".equals(type)){
+                subdivideCatmullClark(Math.max(1,Math.min(2,Math.round(n.value==0?1:n.value))));
+            }else if("Delete Geometry".equals(type)){
+                deleteSelectedFaces();
+            }else if("Set Material".equals(type)){
+                baseColor=0xFF000000|((int)n.value&0xFFFFFF);
+            }else if("Random Value".equals(type)){
+                Random random=new Random(7);
+                for(float[] p:vertices){
+                    p[0]+=(random.nextFloat()-.5f)*n.value;
+                    p[1]+=(random.nextFloat()-.5f)*n.value;
+                    p[2]+=(random.nextFloat()-.5f)*n.value;
+                }
+            }else if("Math".equals(type)){
+                float factor=Math.max(-100f,Math.min(100f,n.value));
+                for(float[] p:vertices){p[0]*=factor;p[1]*=factor;p[2]*=factor;}
+            }else if("Instance on Points".equals(type)){
+                instanceMesh(Math.max(1,Math.min(20,Math.round(n.value))),n.x,n.y,n.z);
+            }else if(type.startsWith("Mesh ")){
+                String primitive=type.substring(5).trim();
+                if("Ico Sphere".equals(primitive))primitive="Icosphere";
+                if("UV Sphere".equals(primitive)||"Icosphere".equals(primitive)
+                        ||"Cube".equals(primitive)||"Cylinder".equals(primitive)
+                        ||"Cone".equals(primitive)||"Grid".equals(primitive)
+                        ||"Circle".equals(primitive)){
+                    Meshy3DCore generated=Meshy3DPrimitiveFactory.create(primitive);
+                    appendGeometry(generated.copyVertices(),generated.copyFaces(),n.x,n.y,n.z);
+                }
+            }else if("Extrude Mesh".equals(type)){
+                if(selectedFaces.isEmpty())selectAll();
+                extrudeSelected(n.value==0?.2f:n.value);
+            }else if("Solidify".equals(type)){
+                solidifySelected(n.value==0?.1f:n.value);
+            }else if("Wireframe".equals(type)){
+                wireframe(n.value==0?.04f:n.value);
+            }else if("Bevel".equals(type)){
+                if(selectedEdges.isEmpty())selectAll();
+                bevelSelectedEdges(n.value==0?.08f:n.value);
+            }else if("Triangulate".equals(type)){
+                triangulateSelectedFaces();
+            }else if("Flip Faces".equals(type)){
+                for(Face face:faces)
+                    for(int left=0,right=face.vertices.length-1;left<right;left++,right--){
+                        int swap=face.vertices[left];face.vertices[left]=face.vertices[right];face.vertices[right]=swap;
+                    }
+                revision++;
+            }else if("Merge by Distance".equals(type)){
+                if(selectedVertices.isEmpty())selectAll();
+                mergeSelectedByDistance(n.value<=0?.001f:Math.max(.0001f,n.value));
+            }
+        }
+        revision++;
     }
     public void deleteSelectedFaces(){
         if(selectedFaces.isEmpty())return;
