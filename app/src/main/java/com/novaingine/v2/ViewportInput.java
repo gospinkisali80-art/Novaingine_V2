@@ -375,6 +375,12 @@ public final class ViewportInput extends View {
                         invalidate();
                     }
                 }
+                // Navigation controls also count as viewport interaction: keep
+                // the work surface clear until the user selects an object again.
+                if (controlTouch && showMoveGizmo) {
+                    showMoveGizmo = false;
+                    invalidate();
+                }
                 if (viewportTouchActive) engineSurface.handleSculptTouchFromView(event, this);
                 if (viewportTouchActive && !controlTouch) engineSurface.dispatchTouchEvent(event);
                 if (movePointerId == -1 && insideStick(x, y, leftCenterX)) {
