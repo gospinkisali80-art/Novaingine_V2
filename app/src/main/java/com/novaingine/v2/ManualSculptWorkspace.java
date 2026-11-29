@@ -1685,7 +1685,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     private void startTimelinePlayback() {
         if(timelinePlaying)return;
-        if(meshyViewport.getMeshKeyframeCount()==0){
+        if(meshyViewport.getMeshKeyframeCount()<2){
             Toast.makeText(activity,"Insert at least two keyframes to preview animation.",Toast.LENGTH_SHORT).show();
             return;
         }
