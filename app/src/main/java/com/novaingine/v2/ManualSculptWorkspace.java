@@ -2956,17 +2956,143 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    /** HSV colour wheel: hue around the rim, saturation from centre to rim. */
+    private final class MeshyColorWheel extends View {
+        private final Paint wheelPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint shadePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint markerPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] hueColors={
+                0xFFFF0000,0xFFFFFF00,0xFF00FF00,0xFF00FFFF,
+                0xFF0000FF,0xFFFF00FF,0xFFFF0000};
+        private float hue,saturation,value=1f;
+        private float centerX,centerY,radius;
+        private int color=0xFF9DAAB7;
+        private java.util.function.IntConsumer listener;
+
+        MeshyColorWheel(int initialColor) {
+            super(activity);
+            float[] hsv=new float[3];
+            Color.colorToHSV(initialColor,hsv);
+            hue=hsv[0];saturation=hsv[1];value=Math.max(.12f,hsv[2]);
+            updateColor();
+            setLayerType(View.LAYER_TYPE_SOFTWARE,null);
+        }
+        void setListener(java.util.function.IntConsumer callback){listener=callback;}
+        int getColor(){return color;}
+        void setBrightness(float brightness){
+            value=Math.max(.12f,Math.min(1f,brightness));
+            updateColor();
+        }
+        private void updateColor(){
+            color=Color.HSVToColor(new float[]{hue,saturation,value});
+            if(listener!=null)listener.accept(color);
+            invalidate();
+        }
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            centerX=getWidth()*.5f;centerY=getHeight()*.5f;
+            radius=Math.max(1f,Math.min(getWidth(),getHeight())*.5f-dp(13));
+            wheelPaint.setShader(new android.graphics.SweepGradient(centerX,centerY,hueColors,null));
+            canvas.drawCircle(centerX,centerY,radius,wheelPaint);
+            shadePaint.setShader(new android.graphics.RadialGradient(centerX,centerY,radius,
+                    new int[]{0xFFFFFFFF,0x00FFFFFF},new float[]{0f,1f},
+                    android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawCircle(centerX,centerY,radius,shadePaint);
+            float angle=(float)Math.toRadians(hue-90f);
+            float markerRadius=radius*saturation;
+            float mx=centerX+(float)Math.cos(angle)*markerRadius;
+            float my=centerY+(float)Math.sin(angle)*markerRadius;
+            markerPaint.setStyle(Paint.Style.STROKE);
+            markerPaint.setStrokeWidth(dp(3));
+            markerPaint.setColor(0xFF202020);
+            canvas.drawCircle(mx,my,dp(8),markerPaint);
+            markerPaint.setStrokeWidth(dp(1.5f));
+            markerPaint.setColor(Color.WHITE);
+            canvas.drawCircle(mx,my,dp(8),markerPaint);
+            markerPaint.setStyle(Paint.Style.FILL);
+            markerPaint.setColor(Color.WHITE);
+            canvas.drawCircle(centerX,centerY,dp(2),markerPaint);
+        }
+        private void updateFromTouch(float x,float y){
+            float dx=x-centerX,dy=y-centerY;
+            float distance=(float)Math.hypot(dx,dy);
+            saturation=Math.min(1f,distance/Math.max(1f,radius));
+            hue=(float)Math.toDegrees(Math.atan2(dy,dx))+90f;
+            hue=(hue%360f+360f)%360f;
+            updateColor();
+        }
+        @Override public boolean onTouchEvent(android.view.MotionEvent event){
+            if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN
+                    ||event.getActionMasked()==android.view.MotionEvent.ACTION_MOVE){
+                updateFromTouch(event.getX(),event.getY());return true;
+            }
+            return event.getActionMasked()==android.view.MotionEvent.ACTION_UP;
+        }
+    }
+
     private void showPaintColorDialog() {
-        String[] names={"Clay Grey","Warm Orange","Blue","Green","Red","White"};
-        int[] colors={0xFF9DAAB7,0xFFE79A45,0xFF5D9BEA,0xFF63B887,0xFFD85B5B,0xFFF2F2F2};
         boolean texturePaint=activeWorkspaceIndex==4;
-        new android.app.AlertDialog.Builder(activity).setTitle(texturePaint?"Texture Brush Color":"Mesh Material Color")
-                .setItems(names,(d,w)->{
+        int initial=meshyViewport.getDocumentCore().getBaseColor();
+        LinearLayout panel=new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(16),dp(10),dp(16),dp(8));
+        TextView instruction=new TextView(activity);
+        instruction.setText("Touch the colour circle to mix a colour");
+        instruction.setTextColor(Color.WHITE);
+        instruction.setTextSize(13);
+        panel.addView(instruction,new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+        View swatch=new View(activity);
+        android.graphics.drawable.GradientDrawable swatchBackground=new android.graphics.drawable.GradientDrawable();
+        swatchBackground.setCornerRadius(dp(8));
+        swatchBackground.setColor(initial);
+        swatch.setBackground(swatchBackground);
+        LinearLayout.LayoutParams swatchParams=new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,dp(28));
+        swatchParams.setMargins(0,dp(8),0,dp(8));
+        panel.addView(swatch,swatchParams);
+        MeshyColorWheel wheel=new MeshyColorWheel(initial);
+        panel.addView(wheel,new LinearLayout.LayoutParams(
+                Math.min(dp(270),getWidth()-dp(24)),dp(250)));
+        TextView brightnessLabel=new TextView(activity);
+        brightnessLabel.setText("Brightness");
+        brightnessLabel.setTextColor(Color.WHITE);
+        brightnessLabel.setTextSize(12);
+        brightnessLabel.setPadding(0,dp(8),0,0);
+        panel.addView(brightnessLabel,new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+        SeekBar brightness=new SeekBar(activity);
+        brightness.setMax(100);
+        float[] initialHsv=new float[3];Color.colorToHSV(initial,initialHsv);
+        brightness.setProgress(Math.max(12,Math.min(100,Math.round(initialHsv[2]*100))));
+        panel.addView(brightness,new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+        wheel.setListener(color->{
+            android.graphics.drawable.GradientDrawable background=
+                    new android.graphics.drawable.GradientDrawable();
+            background.setCornerRadius(dp(8));background.setColor(color);
+            swatch.setBackground(background);
+        });
+        brightness.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            @Override public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
+                wheel.setBrightness(Math.max(12,progress)/100f);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar){}
+            @Override public void onStopTrackingTouch(SeekBar bar){}
+        });
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(activity)
+                .setTitle(texturePaint?"Texture Brush Color":"Mesh Material Color")
+                .setView(panel)
+                .setPositiveButton("Apply",(d,w)->{
                     checkpointMeshEdit();
-                    if(texturePaint)meshyViewport.setPaintBrush(colors[w],18f,.9f);
-                    else meshyViewport.setMeshTint(colors[w]);
-                    status.setText(WORKSPACE_NAMES[activeWorkspaceIndex]+" | "+(texturePaint?"Pixel paint brush color updated":"Mesh material color updated"));
-                }).show();
+                    int selectedColor=wheel.getColor();
+                    if(texturePaint)meshyViewport.setPaintBrush(selectedColor,18f,.9f);
+                    else meshyViewport.setMeshTint(selectedColor);
+                    status.setText(WORKSPACE_NAMES[activeWorkspaceIndex]+" | "+(texturePaint
+                            ?"Texture brush colour updated":"Active mesh material colour updated"));
+                }).setNegativeButton("Cancel",null).create();
+        dialog.show();
     }
 
     private void showRenderOutputSettings() {
