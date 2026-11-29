@@ -3847,7 +3847,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
             if(status!=null)status.setText("Modeling | Fill applied to selected boundary");
             return true;
         }
-        if(code==KeyEvent.KEYCODE_DELETE||code==KeyEvent.KEYCODE_FORWARD_DEL){
+        if(code==KeyEvent.KEYCODE_DEL||code==KeyEvent.KEYCODE_FORWARD_DEL){
             checkpointMeshEdit();
             String mode=meshyViewport.getSelectionMode();
             if("VERTEX".equals(mode))meshyViewport.deleteSelectedVertices();
