@@ -1284,10 +1284,19 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 break;
             case 5:
                 if ("Shader Editor".equals(item) || "Shader Nodes".equals(item) || "Node Graph".equals(item)
-                        || "Principled BSDF".equals(item)) showNodeGraph(1);
+                        || "Principled BSDF".equals(item) || "Surface".equals(item)
+                        || "Material Node Graph".equals(item)) showNodeGraph(1);
+                else if ("Scene Materials".equals(item) || "Material Slots".equals(item)) showMaterialSlotsDialog();
                 else if ("Base Color".equals(item) || "Viewport Display".equals(item)
-                        || "New Material".equals(item) || "Material Preview".equals(item)) showPaintColorDialog();
-                else if ("Metallic".equals(item)) showAmountDialog("Metallic",0f,1f,value->{
+                        || "New Material".equals(item) || "Material Preview".equals(item)
+                        || "Assign Material".equals(item)) showPaintColorDialog();
+                else if ("Duplicate Material".equals(item)) {
+                    try{
+                        checkpointMeshEdit();meshyViewport.makeActiveObjectSingleUser();
+                        showPaintColorDialog();
+                        refreshModelingOutliner();
+                    }catch(Exception error){showObjectOperationError(error);}
+                } else if ("Metallic".equals(item)) showAmountDialog("Metallic",0f,1f,value->{
                     checkpointMeshEdit();meshyViewport.setMaterialParameters(value,meshyViewport.getRoughness());
                     status.setText("Shading | Metallic "+value);
                 });
@@ -1295,7 +1304,14 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     checkpointMeshEdit();meshyViewport.setMaterialParameters(meshyViewport.getMetallic(),value);
                     status.setText("Shading | Roughness "+value);
                 });
-                else showWorkspaceActionInfo(item);
+                else if (java.util.Arrays.asList("IOR","Alpha","Emission Color","Emission Strength",
+                        "Normal","Coat","Sheen","Transmission","Subsurface","Anisotropic",
+                        "Thin Film","Volume","Displacement","World Materials",
+                        "Material Preview Settings").contains(item)) {
+                    status.setText("Shading | "+item+" is not yet supported by the current Meshy3D material renderer");
+                    Toast.makeText(activity,item+" needs an additional material/rendering subsystem.",
+                            Toast.LENGTH_LONG).show();
+                } else showWorkspaceActionInfo(item);
                 break;
             case 6:
                 if ("Insert Keyframe".equals(item) || "Keyframes".equals(item)) {
@@ -3316,6 +3332,33 @@ public final class ManualSculptWorkspace extends FrameLayout {
                             ?"Texture brush colour updated":"Active mesh material colour updated"));
                 }).setNegativeButton("Cancel",null).create();
         dialog.show();
+    }
+
+    private void showMaterialSlotsDialog() {
+        java.util.ArrayList<Meshy3DObjectScene.Object3D> meshes=new java.util.ArrayList<>();
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        for(Meshy3DObjectScene.Object3D object:meshyViewport.getObjectScene().getObjects()){
+            if(object.mesh==null)continue;
+            meshes.add(object);
+            labels.add(object.name+"  •  #"+String.format(java.util.Locale.US,"%06X",
+                    object.mesh.getBaseColor()&0xFFFFFF));
+        }
+        if(meshes.isEmpty()){
+            Toast.makeText(activity,"There are no mesh materials in the scene.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(activity).setTitle("Scene Material Slots")
+                .setItems(labels.toArray(new String[0]),(d,index)->{
+                    Meshy3DObjectScene.Object3D selected=meshes.get(index);
+                    meshyViewport.setMeshEditMode(false);
+                    meshyViewport.setObjectSelectionEnabled(true);
+                    meshyViewport.selectSceneObject(selected.id);
+                    activeEditorMode="Object Mode";
+                    if(modeButton!=null)modeButton.setText(activeEditorMode);
+                    status.setText("Shading | Active material: "+selected.name);
+                    showPaintColorDialog();
+                }).setPositiveButton("New Material", (d,w)->showPaintColorDialog())
+                .setNegativeButton("Close",null).show();
     }
 
     private void showRenderOutputSettings() {
