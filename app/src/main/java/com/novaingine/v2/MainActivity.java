@@ -2420,6 +2420,7 @@ public final class MainActivity extends Activity
         panel.addView(actions);
         addProjectCard(actions, "＋  NEW PROJECT", "Clean empty level", 0xFF24527A, this::createNewProject);
         addProjectCard(actions, "▣  OPEN PROJECT", "Browse saved projects", 0xFF303E50, this::chooseProject);
+        addProjectCard(actions, "◈  ARENA EXAMPLE", "Open the full test environment", 0xFF75552B, this::openArenaExample);
 
         TextView recent = new TextView(this);
         recent.setText("RECENT PROJECTS");
@@ -2469,15 +2470,6 @@ public final class MainActivity extends Activity
             empty.setPadding(dp(8), dp(12), dp(8), dp(12));
             list.addView(empty);
         }
-
-        TextView example = new TextView(this);
-        example.setText("OPEN ARENA EXAMPLE   →");
-        example.setTextColor(0xFFFFC16B);
-        example.setTextSize(12);
-        example.setPadding(dp(12), dp(11), dp(12), dp(9));
-        example.setBackgroundColor(0xFF202A36);
-        panel.addView(example);
-        example.setOnClickListener(v -> openArenaExample());
 
         TextView footer = new TextView(this);
         footer.setText("AUTO-SAVE ENABLED  ·  PROJECTS STORED ON THIS DEVICE");
@@ -3258,15 +3250,22 @@ public final class MainActivity extends Activity
 
     private void openArenaExample() {
         File dir = new File(projectsDirectory(), "Arena Example");
-        if (!dir.exists()) dir.mkdirs();
+        if (!dir.exists() && !dir.mkdirs()) {
+            android.widget.Toast.makeText(this, "Could not create the Arena Example project folder.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         activeProjectDirectory = dir;
         activeProjectScene = new File(dir, "Scene.nova");
-        engineSurface.resetScene();
-        projectHandler.postDelayed(() -> engineSurface.saveSceneAsync(
-                activeProjectScene.getAbsolutePath(), ok -> {
-                    if (ok) enterProject("Arena example opened");
-                    else android.widget.Toast.makeText(this, "Could not save arena example.", android.widget.Toast.LENGTH_LONG).show();
-                }), 700L);
+        engineSurface.resetSceneAndSaveAsync(activeProjectScene.getAbsolutePath(), ok -> {
+            if (ok) {
+                enterProject("Arena example opened");
+            } else {
+                android.widget.Toast.makeText(this,
+                        "Could not save the regenerated arena example.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void enterProject(String message) {
