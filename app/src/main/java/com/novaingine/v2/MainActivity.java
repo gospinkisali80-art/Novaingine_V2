@@ -2698,8 +2698,57 @@ public final class MainActivity extends Activity
     public void returnFromMeshyToNovaingine() {
         if (manualSculptWorkspace == null) return;
         if (!saveMeshyDocument()) return;
-        closeManualSculpting();
-        android.widget.Toast.makeText(this, "Returned to Novaingine. Your Meshy3D project was saved.", android.widget.Toast.LENGTH_SHORT).show();
+        final ManualSculptWorkspace workspace = manualSculptWorkspace;
+        final EngineSurface targetEngine = engineSurface;
+        if (targetEngine == null) {
+            android.widget.Toast.makeText(this, "Novaingine viewport is unavailable.", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        final java.util.List<Meshy3DGeometryExporter.ObjectSnapshot> snapshot;
+        try {
+            snapshot = workspace.snapshotGeometryForExport();
+        } catch (Exception error) {
+            android.widget.Toast.makeText(this,
+                    "Could not transfer Meshy3D objects: " + error.getMessage(),
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.Toast.makeText(this, "Preparing your Meshy3D model for Novaingine…",
+                android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                byte[] glb = Meshy3DGlbExporter.exportForNova(snapshot);
+                File transferFile = new File(getCacheDir(), "Meshy3D_To_Novaingine.glb");
+                try (java.io.FileOutputStream output = new java.io.FileOutputStream(transferFile)) {
+                    output.write(glb);
+                    output.flush();
+                    output.getFD().sync();
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || engineSurface != targetEngine
+                            || manualSculptWorkspace != workspace) return;
+                    targetEngine.replaceMeshyImportedGlb(transferFile.getAbsolutePath(), imported -> {
+                        if (imported <= 0) {
+                            android.widget.Toast.makeText(this,
+                                    "Novaingine could not import the Meshy3D model. Meshy3D remains open.",
+                                    android.widget.Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        closeManualSculpting();
+                        targetEngine.saveSceneAsync(sceneFile().getAbsolutePath(), saved ->
+                                android.widget.Toast.makeText(this,
+                                        saved
+                                                ? "Transferred " + imported + " Meshy3D object(s) into Novaingine and saved the scene."
+                                                : "Transferred " + imported + " Meshy3D object(s). Scene save needs attention.",
+                                        android.widget.Toast.LENGTH_LONG).show());
+                    });
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> android.widget.Toast.makeText(this,
+                        "Meshy3D transfer failed: " + error.getMessage(),
+                        android.widget.Toast.LENGTH_LONG).show());
+            }
+        }, "Meshy3D-To-Novaingine").start();
     }
 
     private void saveMeshyDocumentAs() {
@@ -3356,7 +3405,7 @@ public final class MainActivity extends Activity
             startControllerAgent();
         }
         if ((activeProjectScene != null && engineSurface != null)
-                || (manualSculptWorkspace != null && activeMeshyDocument != null)) {
+                || manualSculptWorkspace != null) {
             projectHandler.removeCallbacks(autoSaveTask);
             projectHandler.postDelayed(autoSaveTask, 5000L);
         }
@@ -3423,9 +3472,14 @@ public final class MainActivity extends Activity
 
         projectHandler.removeCallbacks(autoSaveTask);
         if (activeProjectScene != null && engineSurface != null) engineSurface.saveScene(activeProjectScene.getAbsolutePath());
-        if (manualSculptWorkspace != null && activeMeshyDocument != null) {
-            try { writeMeshyDocumentFile(activeMeshyDocument, false); }
-            catch (Exception error) { android.util.Log.e("Meshy3D", "Pause autosave failed", error); }
+        if (manualSculptWorkspace != null) {
+            try {
+                File workingFile = ensureMeshyWorkingFile();
+                writeMeshyDocumentFile(workingFile, false);
+                if (activeMeshyDocumentUri != null) writeMeshyDocumentUri(activeMeshyDocumentUri);
+            } catch (Exception error) {
+                android.util.Log.e("Meshy3D", "Pause autosave failed", error);
+            }
         }
         if (controllerAgent != null) {
             controllerAgent.close();
@@ -3442,9 +3496,14 @@ public final class MainActivity extends Activity
     protected void onDestroy() {
 
         projectHandler.removeCallbacks(autoSaveTask);
-        if (manualSculptWorkspace != null && activeMeshyDocument != null) {
-            try { writeMeshyDocumentFile(activeMeshyDocument, false); }
-            catch (Exception error) { android.util.Log.e("Meshy3D", "Destroy autosave failed", error); }
+        if (manualSculptWorkspace != null) {
+            try {
+                File workingFile = ensureMeshyWorkingFile();
+                writeMeshyDocumentFile(workingFile, false);
+                if (activeMeshyDocumentUri != null) writeMeshyDocumentUri(activeMeshyDocumentUri);
+            } catch (Exception error) {
+                android.util.Log.e("Meshy3D", "Destroy autosave failed", error);
+            }
         }
         if (controllerAgent != null) {
             controllerAgent.close();
