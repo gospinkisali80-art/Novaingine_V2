@@ -744,30 +744,146 @@ public final class Meshy3DCore {
         }faces.clear();faces.addAll(result);rebuildEdges();revision++;
     }
     public void insetSelected(float amount){
-        if(selectedFaces.isEmpty())return;ArrayList<Face> out=new ArrayList<>();
-        for(int fi=0;fi<faces.size();fi++){Face f=faces.get(fi);if(!selectedFaces.get(fi)){out.add(f);continue;}
-            int[] v=f.vertices;float[] center=new float[3];for(int id:v)for(int k=0;k<3;k++)center[k]+=vertices.get(id)[k]/v.length;
-            int[] inner=new int[v.length];for(int j=0;j<v.length;j++){float[] p=vertices.get(v[j]);inner[j]=vertices.size();vertices.add(new float[]{p[0]+(center[0]-p[0])*amount,p[1]+(center[1]-p[1])*amount,p[2]+(center[2]-p[2])*amount});}
-            out.add(new Face(inner));for(int j=0;j<v.length;j++)out.add(new Face(v[j],v[(j+1)%v.length],inner[(j+1)%v.length],inner[j]));
-        }faces.clear();faces.addAll(out);clearSelection();rebuildEdges();revision++;
-    }
-    public void extrudeSelected(float distance){
         if(selectedFaces.isEmpty())return;
-        HashSet<Integer> verts=new HashSet<>();HashSet<Integer> selectedFaceIds=new HashSet<>();
-        for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
-            selectedFaceIds.add(fi);for(int v:faces.get(fi).vertices)verts.add(v);
+        amount=Math.max(0.001f,Math.min(0.95f,amount));
+        ArrayList<Face> out=new ArrayList<>();
+        ArrayList<Integer> insetCaps=new ArrayList<>();
+        for(int fi=0;fi<faces.size();fi++){
+            Face face=faces.get(fi);
+            if(!selectedFaces.get(fi)){out.add(face);continue;}
+            int[] corners=face.vertices;
+            float[] center=new float[3];
+            for(int id:corners)for(int axis=0;axis<3;axis++)center[axis]+=vertices.get(id)[axis]/corners.length;
+            int[] inner=new int[corners.length];
+            for(int j=0;j<corners.length;j++){
+                float[] p=vertices.get(corners[j]);
+                inner[j]=vertices.size();
+                vertices.add(new float[]{
+                        p[0]+(center[0]-p[0])*amount,
+                        p[1]+(center[1]-p[1])*amount,
+                        p[2]+(center[2]-p[2])*amount});
+            }
+            insetCaps.add(out.size());
+            out.add(new Face(inner));
+            for(int j=0;j<corners.length;j++)
+                out.add(new Face(corners[j],corners[(j+1)%corners.length],
+                        inner[(j+1)%corners.length],inner[j]));
         }
-        float[] n={0,0,0};for(int fi:selectedFaceIds){float[] fn=normal(faces.get(fi).vertices);for(int k=0;k<3;k++)n[k]+=fn[k];}
-        float len=(float)Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);if(len<1e-6)return;for(int k=0;k<3;k++)n[k]/=len;
-        HashMap<Integer,Integer> duplicate=new HashMap<>();
-        for(int v:verts){float[] p=vertices.get(v);int id=vertices.size();vertices.add(new float[]{p[0]+n[0]*distance,p[1]+n[1]*distance,p[2]+n[2]*distance});duplicate.put(v,id);}
+        faces.clear();faces.addAll(out);
+        clearSelection();rebuildEdges();
+        // Keep the new inset face selected so the next Extrude operation can
+        // push it inward and create a recessed cavity (for example, a cup).
+        for(int faceIndex:insetCaps){
+            selectedFaces.set(faceIndex);faces.get(faceIndex).selected=true;
+            for(int id:faces.get(faceIndex).vertices)selectedVertices.set(id);
+        }
+        if(selectMode!=SelectMode.FACE)rebuildEdges();
+        revision++;
+    }
+
+    public void extrudeSelected(float distance){
+        if(selectedFaces.isEmpty()&&selectedEdges.isEmpty())return;
         ArrayList<Face> out=new ArrayList<>(faces);
-        for(int fi:selectedFaceIds){int[] f=faces.get(fi).vertices;int[] top=new int[f.length];for(int j=0;j<f.length;j++)top[j]=duplicate.get(f[j]);out.add(new Face(top));}
-        // Side walls are generated only along the boundary of the selected face region.
-        for(Edge edge:edges){int selectedAdj=0;for(int fi:edge.faces)if(selectedFaceIds.contains(fi))selectedAdj++;
-            if(selectedAdj==1)out.add(new Face(edge.a,edge.b,duplicate.get(edge.b),duplicate.get(edge.a)));
+        ArrayList<Integer> newTopFaces=new ArrayList<>();
+        HashMap<Integer,Integer> duplicate=new HashMap<>();
+
+        if(!selectedFaces.isEmpty()){
+            HashSet<Integer> selectedFaceIds=new HashSet<>();
+            HashSet<Integer> verts=new HashSet<>();
+            for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
+                selectedFaceIds.add(fi);
+                for(int id:faces.get(fi).vertices)verts.add(id);
+            }
+            float[] direction={0,0,0};
+            for(int fi:selectedFaceIds){
+                float[] fn=normal(faces.get(fi).vertices);
+                for(int axis=0;axis<3;axis++)direction[axis]+=fn[axis];
+            }
+            float length=(float)Math.sqrt(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]);
+            if(length<1e-6f)return;
+            for(int axis=0;axis<3;axis++)direction[axis]/=length;
+            for(int id:verts){
+                float[] p=vertices.get(id);int next=vertices.size();
+                vertices.add(new float[]{p[0]+direction[0]*distance,p[1]+direction[1]*distance,
+                        p[2]+direction[2]*distance});
+                duplicate.put(id,next);
+            }
+            for(int fi:selectedFaceIds){
+                int[] source=faces.get(fi).vertices,top=new int[source.length];
+                for(int j=0;j<source.length;j++)top[j]=duplicate.get(source[j]);
+                newTopFaces.add(out.size());out.add(new Face(top));
+            }
+            // Generate side walls only on the boundary of the selected face region.
+            for(Edge edge:edges){
+                int selectedAdj=0;
+                for(int fi:edge.faces)if(selectedFaceIds.contains(fi))selectedAdj++;
+                if(selectedAdj==1)out.add(new Face(edge.a,edge.b,duplicate.get(edge.b),duplicate.get(edge.a)));
+            }
+        }else{
+            // Edge extrusion creates a real quad strip instead of silently doing nothing.
+            ArrayList<Edge> selected=new ArrayList<>();
+            for(int ei=selectedEdges.nextSetBit(0);ei>=0;ei=selectedEdges.nextSetBit(ei+1))
+                if(ei<edges.size())selected.add(edges.get(ei));
+            if(selected.isEmpty())return;
+            float[][] vertexNormals=calculateNormals();
+            HashMap<Integer,float[]> directions=new HashMap<>();
+            for(Edge edge:selected){
+                float[] edgeNormal={0,0,0};
+                for(int fi:edge.faces){
+                    float[] fn=normal(faces.get(fi).vertices);
+                    for(int axis=0;axis<3;axis++)edgeNormal[axis]+=fn[axis];
+                }
+                float length=(float)Math.sqrt(edgeNormal[0]*edgeNormal[0]+edgeNormal[1]*edgeNormal[1]+edgeNormal[2]*edgeNormal[2]);
+                if(length<1e-6f){edgeNormal[0]=vertexNormals[edge.a][0]+vertexNormals[edge.b][0];
+                    edgeNormal[1]=vertexNormals[edge.a][1]+vertexNormals[edge.b][1];
+                    edgeNormal[2]=vertexNormals[edge.a][2]+vertexNormals[edge.b][2];
+                    length=(float)Math.sqrt(edgeNormal[0]*edgeNormal[0]+edgeNormal[1]*edgeNormal[1]+edgeNormal[2]*edgeNormal[2]);}
+                if(length<1e-6f){edgeNormal[0]=0;edgeNormal[1]=0;edgeNormal[2]=1;length=1;}
+                for(int axis=0;axis<3;axis++)edgeNormal[axis]/=length;
+                for(int id:new int[]{edge.a,edge.b}){
+                    float[] sum=directions.get(id);
+                    if(sum==null){sum=new float[3];directions.put(id,sum);}
+                    for(int axis=0;axis<3;axis++)sum[axis]+=edgeNormal[axis];
+                }
+            }
+            for(java.util.Map.Entry<Integer,float[]> entry:directions.entrySet()){
+                int id=entry.getKey();float[] p=vertices.get(id),dir=entry.getValue();
+                float length=(float)Math.sqrt(dir[0]*dir[0]+dir[1]*dir[1]+dir[2]*dir[2]);
+                if(length<1e-6f){dir[0]=0;dir[1]=0;dir[2]=1;length=1;}
+                for(int axis=0;axis<3;axis++)dir[axis]/=length;
+                int next=vertices.size();
+                vertices.add(new float[]{p[0]+dir[0]*distance,p[1]+dir[1]*distance,p[2]+dir[2]*distance});
+                duplicate.put(id,next);
+            }
+            for(Edge edge:selected){
+                int a=edge.a,b=edge.b;
+                // Follow the first adjacent face's winding for a consistent side quad.
+                boolean oriented=false;
+                if(!edge.faces.isEmpty()){
+                    int[] loop=faces.get(edge.faces.get(0)).vertices;
+                    for(int j=0;j<loop.length;j++){
+                        if(loop[j]==edge.a&&loop[(j+1)%loop.length]==edge.b){oriented=true;break;}
+                        if(loop[j]==edge.b&&loop[(j+1)%loop.length]==edge.a){a=edge.b;b=edge.a;oriented=true;break;}
+                    }
+                }
+                int[] quad={a,b,duplicate.get(b),duplicate.get(a)};
+                newTopFaces.add(out.size());out.add(new Face(quad));
+            }
         }
-        faces.clear();faces.addAll(out);clearSelection();rebuildEdges();revision++;
+
+        faces.clear();faces.addAll(out);
+        clearSelection();rebuildEdges();
+        if(selectMode==SelectMode.FACE){
+            for(int faceIndex:newTopFaces){
+                selectedFaces.set(faceIndex);faces.get(faceIndex).selected=true;
+                for(int id:faces.get(faceIndex).vertices)selectedVertices.set(id);
+            }
+        }else{
+            for(int id:duplicate.values())selectedVertices.set(id);
+            // Rebuild the selected top edges from the duplicated endpoint vertices.
+            if(selectMode==SelectMode.EDGE)rebuildEdges();
+        }
+        revision++;
     }
     public void extrudeSelectedAlongNormals(float distance,boolean individual){
         if(selectedFaces.isEmpty())return;
