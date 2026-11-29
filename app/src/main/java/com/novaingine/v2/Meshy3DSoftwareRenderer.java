@@ -124,7 +124,8 @@ public final class Meshy3DSoftwareRenderer {
             V a=projected[face[0]],b=projected[face[1]],cc=projected[face[2]];
             float[] n=normalize(cross(new float[]{b.x-a.x,b.y-a.y,b.z-a.z},
                     new float[]{cc.x-a.x,cc.y-a.y,cc.z-a.z}));
-            if(dot(n,new float[]{-a.x,-a.y,5.2f-a.z})<=0)continue;
+            float facing=dot(n,new float[]{-a.x,-a.y,5.2f-a.z});
+            if(facing<0f)n=new float[]{-n[0],-n[1],-n[2]};
             for(int tri=1;tri<face.length-1;tri++){
                 float[] uva=uv!=null&&uv.length>0?uv[0]:null;
                 float[] uvb=uv!=null&&uv.length>tri?uv[tri]:null;
