@@ -949,7 +949,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         || "Extrude Individual Faces".equals(item) || "Extrude".equals(item)) {
                     final boolean individual="Extrude Individual Faces".equals(item);
                     final boolean alongNormals="Extrude Along Normals".equals(item);
-                    showAmountDialog("Extrude distance",0.01f,2.0f,value->{
+                    showAmountDialog("Extrude distance (negative = inward)",-5.0f,5.0f,0.5f,value->{
                         checkpointMeshEdit();
                         if(individual||alongNormals)meshyViewport.extrudeSelectedAlongNormals(value,individual);
                         else meshyViewport.extrudeSelected(value);
