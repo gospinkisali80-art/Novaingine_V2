@@ -543,7 +543,7 @@ void main() {
     float cloudField = broadClouds;
     // A second, finer octave layer breaks up the cloud edges without
     // turning the sky into noisy fog.
-    float cloudDetail = cloudFbm(vec3(cloudPlane * 1.72 + 13.4, 5.1));
+    float cloudDetail = noise3(vec3(cloudPlane * 1.72 + 13.4, 5.1));
     cloudField = cloudField * 0.82 + cloudDetail * 0.18;
     float cloudMask = smoothstep(0.435, 0.595, cloudField);
     cloudMask *= smoothstep(-0.045, 0.16, ray.y);
