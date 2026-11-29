@@ -498,6 +498,31 @@ public final class EngineSurface extends GLSurfaceView
     public void resetScene() {
 
         queueEvent(NativeBridge::nativeResetScene);
+        requestRender();
+    }
+
+    /**
+     * Rebuilds the factory arena and saves it in the same GL-thread task.
+     * This prevents a background save from racing the scene-reset command.
+     */
+    public void resetSceneAndSaveAsync(
+            String path,
+            java.util.function.Consumer<Boolean> callback) {
+        if (path == null || path.trim().isEmpty()) {
+            if (callback != null) post(() -> callback.accept(false));
+            return;
+        }
+        queueEvent(() -> {
+            NativeBridge.nativeResetScene();
+            boolean saved = NativeBridge.nativeSaveScene(path);
+            if (callback != null) post(() -> callback.accept(saved));
+        });
+        requestRender();
+    }
+
+    public void focusSelected() {
+        queueEvent(() -> NativeBridge.nativeFocus(-1.0f, -1.0f));
+        requestRender();
     }
 
     public void modelSelectedMesh(int operation, int elementIndex, float amount, java.util.function.IntConsumer callback) {
