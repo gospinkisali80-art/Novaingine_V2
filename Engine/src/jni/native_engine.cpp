@@ -528,8 +528,8 @@ void frameArenaView() {
     gCamera.fieldOfView = 50.0f;
     gCamera.nearPlane = 0.05f;
     gCamera.farPlane = 220.0f;
-    gCamera.position = nova::Vec3(0.0f, 9.0f, 25.5f);
-    const nova::Vec3 target(0.0f, 2.8f, -3.0f);
+    gCamera.position = nova::Vec3(0.0f, 8.6f, 18.5f);
+    const nova::Vec3 target(0.0f, 2.8f, -4.0f);
     setCameraDirection(target - gCamera.position);
 }
 
