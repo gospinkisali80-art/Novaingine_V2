@@ -1187,6 +1187,30 @@ public final class Meshy3DViewport extends View {
     public void selectLinkedUvIsland(){document.selectLinkedFromCurrent();invalidate();}
     public void unwrapMesh(){syncCoreFromViewport();document.unwrapPlanar();generatePlanarUv();invalidate();}
     public void createPaintTexture(int width,int height,int color){document.createTexture(width,height,color);}
+
+    public void resizePaintTexture(int width,int height) {
+        width=Math.max(16,Math.min(4096,width));
+        height=Math.max(16,Math.min(4096,height));
+        long pixels=(long)width*height;
+        if(pixels>16_777_216L)throw new IllegalArgumentException("Texture size exceeds the 4096 × 4096 mobile limit.");
+        int[] source=document.getTexturePixelsUnsafe();
+        int oldWidth=document.getTextureWidth(),oldHeight=document.getTextureHeight();
+        if(source==null||oldWidth<1||oldHeight<1)
+            throw new IllegalStateException("Create or open a texture before resizing.");
+        android.graphics.Bitmap original=android.graphics.Bitmap.createBitmap(
+                source,oldWidth,oldHeight,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Bitmap scaled=null;
+        try{
+            scaled=android.graphics.Bitmap.createScaledBitmap(original,width,height,true);
+            int[] result=new int[width*height];
+            scaled.getPixels(result,0,width,0,0,width,height);
+            document.setTexturePixels(result,width,height);
+        }finally{
+            if(scaled!=null&&scaled!=original&&!scaled.isRecycled())scaled.recycle();
+            if(!original.isRecycled())original.recycle();
+        }
+        invalidate();
+    }
     public void setPaintBrush(int color,float radius,float opacity){document.setBrush(color,radius,opacity);}
     public void paintTexturePixel(int x,int y,int color,float radius,float opacity){
         document.setBrush(color,radius,opacity);document.paintPixel(x,y);
