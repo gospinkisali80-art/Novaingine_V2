@@ -3335,7 +3335,9 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     private void showPaintColorDialog() {
         boolean texturePaint=activeWorkspaceIndex==4;
-        int initial=meshyViewport.getDocumentCore().getBaseColor();
+        Meshy3DCore colorDocument=meshyViewport.getDocumentCore();
+        boolean paintSelectedFaces=!texturePaint&&meshyViewport.hasSelectedFaces();
+        int initial=paintSelectedFaces?colorDocument.getSelectedFaceMaterialColor():colorDocument.getBaseColor();
         LinearLayout panel=new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -3390,10 +3392,14 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 .setPositiveButton("Apply",(d,w)->{
                     checkpointMeshEdit();
                     int selectedColor=wheel.getColor();
+                    int paintedFaces=0;
                     if(texturePaint)meshyViewport.setPaintBrush(selectedColor,18f,.9f);
+                    else if(paintSelectedFaces)paintedFaces=meshyViewport.applyColorToSelectedFaces(selectedColor);
                     else meshyViewport.setMeshTint(selectedColor);
                     status.setText(WORKSPACE_NAMES[activeWorkspaceIndex]+" | "+(texturePaint
-                            ?"Texture brush colour updated":"Active mesh material colour updated"));
+                            ?"Texture brush colour updated":paintedFaces>0
+                            ?"Applied colour to "+paintedFaces+" selected face(s)"
+                            :"Active mesh material colour updated"));
                 }).setNegativeButton("Cancel",null).create();
         dialog.show();
     }
