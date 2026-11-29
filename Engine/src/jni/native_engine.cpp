@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <fstream>
 #include <iomanip>
 #include <mutex>
@@ -1588,16 +1589,16 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     if (!gInitialized) { cgltf_free(data); return -1; }
     size_t imported = 0, totalVertices = 0;
     uint32_t firstImportedId = 0;
-    nova::Vec3 sceneMin(
+    float sceneMin[3]={
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max()
-    );
-    nova::Vec3 sceneMax(
+    };
+    float sceneMax[3]={
         std::numeric_limits<float>::lowest(),
         std::numeric_limits<float>::lowest(),
         std::numeric_limits<float>::lowest()
-    );
+    };
     recordUndo(true);
     for (cgltf_size mi = 0; mi < data->meshes_count && imported < 200; ++mi) {
         const cgltf_mesh& src = data->meshes[mi];
@@ -1627,6 +1628,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 std::numeric_limits<float>::lowest(),
                 std::numeric_limits<float>::lowest()
             };
+            bool valid = true;
             for (size_t i=0;i<count;i++) {
                 cgltf_float sample[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos,i,sample,3)) { valid=false; break; }
@@ -1701,14 +1703,14 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     if (!imported) { gRenderer.releaseAllMeshes(); return 0; }
     if(firstImportedId!=0)gScene.select(firstImportedId);
     const nova::Vec3 target(
-        (sceneMin.x+sceneMax.x)*0.5f,
-        (sceneMin.y+sceneMax.y)*0.5f,
-        (sceneMin.z+sceneMax.z)*0.5f
+        (sceneMin[0]+sceneMax[0])*0.5f,
+        (sceneMin[1]+sceneMax[1])*0.5f,
+        (sceneMin[2]+sceneMax[2])*0.5f
     );
     const nova::Vec3 halfExtent(
-        (sceneMax.x-sceneMin.x)*0.5f,
-        (sceneMax.y-sceneMin.y)*0.5f,
-        (sceneMax.z-sceneMin.z)*0.5f
+        (sceneMax[0]-sceneMin[0])*0.5f,
+        (sceneMax[1]-sceneMin[1])*0.5f,
+        (sceneMax[2]-sceneMin[2])*0.5f
     );
     const float radius=std::max(nova::length(halfExtent),0.5f);
     const float distance=std::max(radius*2.8f,4.0f);
