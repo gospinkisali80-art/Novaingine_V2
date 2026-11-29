@@ -1587,6 +1587,17 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) { cgltf_free(data); return -1; }
     size_t imported = 0, totalVertices = 0;
+    uint32_t firstImportedId = 0;
+    nova::Vec3 sceneMin(
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max()
+    );
+    nova::Vec3 sceneMax(
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest()
+    );
     recordUndo(true);
     for (cgltf_size mi = 0; mi < data->meshes_count && imported < 200; ++mi) {
         const cgltf_mesh& src = data->meshes[mi];
@@ -1603,16 +1614,42 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if (!pos || pos->count < 3 || pos->count > 250000 ||
                 totalVertices + pos->count > 750000) continue;
             const size_t count = static_cast<size_t>(pos->count);
+            // GLB export stores world-space positions. Re-centre each mesh around
+            // its own bounds and move the SceneObject origin to that centre. This
+            // preserves its world position while making the object gizmo usable.
+            float minP[3]={
+                std::numeric_limits<float>::max(),
+                std::numeric_limits<float>::max(),
+                std::numeric_limits<float>::max()
+            };
+            float maxP[3]={
+                std::numeric_limits<float>::lowest(),
+                std::numeric_limits<float>::lowest(),
+                std::numeric_limits<float>::lowest()
+            };
+            for (size_t i=0;i<count;i++) {
+                cgltf_float sample[3]={0,0,0};
+                if (!cgltf_accessor_read_float(pos,i,sample,3)) { valid=false; break; }
+                for(int axis=0;axis<3;axis++) {
+                    minP[axis]=std::min(minP[axis],sample[axis]);
+                    maxP[axis]=std::max(maxP[axis],sample[axis]);
+                }
+            }
+            if(!valid)continue;
+            const float centerX=(minP[0]+maxP[0])*0.5f;
+            const float centerY=(minP[1]+maxP[1])*0.5f;
+            const float centerZ=(minP[2]+maxP[2])*0.5f;
             nova::Mesh mesh;
             mesh.reserve(count, prim.indices ? static_cast<size_t>(prim.indices->count) : count * 3);
-            bool valid = true;
+            valid = true;
             for (size_t i = 0; i < count; ++i) {
                 cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0};
                 if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
                 if (norm) cgltf_accessor_read_float(norm, i, n, 3);
                 if (uv) cgltf_accessor_read_float(uv, i, t, 2);
-                mesh.addVertex(nova::Vertex(nova::Vec3(p[0],p[1],p[2]),
-                    nova::normalize(nova::Vec3(n[0],n[1],n[2])), t[0], t[1]));
+                mesh.addVertex(nova::Vertex(nova::Vec3(
+                    p[0]-centerX,p[1]-centerY,p[2]-centerZ
+                ),nova::normalize(nova::Vec3(n[0],n[1],n[2])),t[0],t[1]));
             }
             if (!valid) continue;
             if (prim.indices) {
@@ -1643,6 +1680,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             std::string name=src.name ? src.name : "Blender Mesh";
             if (src.primitives_count>1) name += " "+std::to_string(pi+1);
             nova::Transform transform;
+            transform.position=nova::Vec3(centerX,centerY,centerZ);
             uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
             nova::SceneObject* object=gScene.find(id);
             if (!object || !gRenderer.uploadMesh(id,mesh)) { gScene.removeObject(id); continue; }
@@ -1650,13 +1688,32 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
             object->material.roughness=roughness;
             object->material.metallic=metallic;
+            if(firstImportedId==0)firstImportedId=id;
+            for(int axis=0;axis<3;axis++) {
+                sceneMin[axis]=std::min(sceneMin[axis],minP[axis]);
+                sceneMax[axis]=std::max(sceneMax[axis],maxP[axis]);
+            }
             totalVertices+=count;
             ++imported;
         }
     }
     cgltf_free(data);
     if (!imported) { gRenderer.releaseAllMeshes(); return 0; }
-    gScene.deselect();
+    if(firstImportedId!=0)gScene.select(firstImportedId);
+    const nova::Vec3 target(
+        (sceneMin.x+sceneMax.x)*0.5f,
+        (sceneMin.y+sceneMax.y)*0.5f,
+        (sceneMin.z+sceneMax.z)*0.5f
+    );
+    const nova::Vec3 halfExtent(
+        (sceneMax.x-sceneMin.x)*0.5f,
+        (sceneMax.y-sceneMin.y)*0.5f,
+        (sceneMax.z-sceneMin.z)*0.5f
+    );
+    const float radius=std::max(nova::length(halfExtent),0.5f);
+    const float distance=std::max(radius*2.8f,4.0f);
+    gCamera.position=target+nova::Vec3(distance*0.55f,distance*0.45f,distance);
+    setCameraDirection(target-gCamera.position);
     return static_cast<jint>(imported);
 }
 
