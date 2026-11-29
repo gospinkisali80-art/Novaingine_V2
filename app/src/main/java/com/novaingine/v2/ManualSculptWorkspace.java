@@ -3730,9 +3730,49 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     private boolean handleModelingShortcut(KeyEvent event) {
         int code=event.getKeyCode();
-        boolean control=(event.getMetaState()&KeyEvent.META_CTRL_ON)!=0;
-        boolean alt=(event.getMetaState()&KeyEvent.META_ALT_ON)!=0;
-        if(control || (event.getMetaState()&KeyEvent.META_META_ON)!=0)return false;
+        int meta=event.getMetaState();
+        boolean control=(meta&KeyEvent.META_CTRL_ON)!=0;
+        boolean alt=(meta&KeyEvent.META_ALT_ON)!=0;
+        boolean shift=(meta&KeyEvent.META_SHIFT_ON)!=0;
+        boolean editMode=meshyViewport.isMeshEditMode();
+
+        // File and undo shortcuts work in the Modeling workspace whether the
+        // user is editing objects or mesh components.
+        if(control || (meta&KeyEvent.META_META_ON)!=0){
+            if(code==KeyEvent.KEYCODE_S){
+                if(activity instanceof MainActivity)
+                    ((MainActivity)activity).performMeshyFileAction(shift?"Save As":"Save");
+                return true;
+            }
+            if(code==KeyEvent.KEYCODE_Z){
+                boolean changed=shift?redoMeshEdit():undoMeshEdit();
+                if(status!=null)status.setText(changed
+                        ?(shift?"Modeling | Redo":"Modeling | Undo")
+                        :"Modeling | Nothing to "+(shift?"redo":"undo"));
+                return true;
+            }
+            if(code==KeyEvent.KEYCODE_Y){
+                boolean changed=redoMeshEdit();
+                if(status!=null)status.setText(changed?"Modeling | Redo":"Modeling | Nothing to redo");
+                return true;
+            }
+            if(editMode&&code==KeyEvent.KEYCODE_B){
+                showAmountDialog("Bevel width",0.005f,0.5f,value->{
+                    checkpointMeshEdit();meshyViewport.bevelSelected(value);
+                    status.setText("Modeling | Bevel applied");
+                });
+                return true;
+            }
+            if(editMode&&code==KeyEvent.KEYCODE_R){
+                showAmountDialog("Loop cut position",0.05f,0.95f,value->{
+                    checkpointMeshEdit();meshyViewport.loopCutSelected(value);
+                    status.setText("Modeling | Loop cut applied");
+                });
+                return true;
+            }
+            return false;
+        }
+
         if(code==KeyEvent.KEYCODE_TAB){
             modelingNumericPending=false;modelingNumericEntry.setLength(0);
             toggleMeshyModeFromPhone();return true;
@@ -3744,27 +3784,97 @@ public final class ManualSculptWorkspace extends FrameLayout {
             if(status!=null)status.setText("Modeling | Operation cancelled");
             return true;
         }
+
         if(!modelingNumericPending){
             if(code==KeyEvent.KEYCODE_1){setModelingSelectionMode("Vertex");return true;}
             if(code==KeyEvent.KEYCODE_2){setModelingSelectionMode("Edge");return true;}
             if(code==KeyEvent.KEYCODE_3){setModelingSelectionMode("Face");return true;}
         }
-        if(!meshyViewport.isMeshEditMode()) {
+
+        if(shift&&code==KeyEvent.KEYCODE_A){
+            showAddMenuDialog();return true;
+        }
+
+        if(!editMode){
             if(code==KeyEvent.KEYCODE_G){runModelingTransform("Move");return true;}
             if(code==KeyEvent.KEYCODE_R){runModelingTransform("Rotate");return true;}
             if(code==KeyEvent.KEYCODE_S){runModelingTransform("Scale");return true;}
+            if(shift&&code==KeyEvent.KEYCODE_D){
+                checkpointMeshEdit();meshyViewport.duplicateActiveObject(false);
+                refreshModelingOutliner();
+                if(status!=null)status.setText("Modeling | Object duplicated");
+                return true;
+            }
+            if(code==KeyEvent.KEYCODE_H){
+                if(alt){meshyViewport.showAllObjects();if(status!=null)status.setText("Modeling | All objects shown");}
+                else if(shift){meshyViewport.hideUnselectedObjects();if(status!=null)status.setText("Modeling | Unselected objects hidden");}
+                else {meshyViewport.hideSelectedObjects();if(status!=null)status.setText("Modeling | Selected objects hidden");}
+                refreshModelingOutliner();return true;
+            }
+            if(alt&&code==KeyEvent.KEYCODE_H){
+                meshyViewport.showAllObjects();refreshModelingOutliner();return true;
+            }
             return false;
         }
+
         if(code==KeyEvent.KEYCODE_A){
-            if(alt){meshyViewport.clearElementSelection();if(status!=null)status.setText("Modeling | Selection cleared");}
-            else {meshyViewport.selectAllElements();if(status!=null)status.setText("Modeling | All "+meshyViewport.getSelectionMode().toLowerCase()+" elements selected");}
+            if(alt){
+                meshyViewport.clearElementSelection();
+                if(status!=null)status.setText("Modeling | Selection cleared");
+            }else{
+                meshyViewport.selectAllElements();
+                if(status!=null)status.setText("Modeling | All "+meshyViewport.getSelectionMode().toLowerCase()+" elements selected");
+            }
             return true;
         }
+
+        if(code==KeyEvent.KEYCODE_E){
+            showAmountDialog("Extrude distance",-5f,5f,0.5f,value->{
+                checkpointMeshEdit();meshyViewport.extrudeSelected(value);
+                status.setText("Modeling | Extrude applied to selected components");
+            });
+            return true;
+        }
+        if(code==KeyEvent.KEYCODE_I){
+            showAmountDialog("Inset thickness",0.01f,0.9f,0.15f,value->{
+                checkpointMeshEdit();meshyViewport.insetSelected(value);
+                status.setText("Modeling | Inset applied to selected faces");
+            });
+            return true;
+        }
+        if(code==KeyEvent.KEYCODE_F){
+            checkpointMeshEdit();meshyViewport.fillSelectedBoundary();
+            if(status!=null)status.setText("Modeling | Fill applied to selected boundary");
+            return true;
+        }
+        if(code==KeyEvent.KEYCODE_DELETE||code==KeyEvent.KEYCODE_FORWARD_DEL){
+            checkpointMeshEdit();
+            String mode=meshyViewport.getSelectionMode();
+            if("VERTEX".equals(mode))meshyViewport.deleteSelectedVertices();
+            else if("EDGE".equals(mode))meshyViewport.dissolveSelectedEdges();
+            else meshyViewport.deleteSelectedFaces();
+            if(status!=null)status.setText("Modeling | Selected mesh components deleted or dissolved");
+            return true;
+        }
+        if(code==KeyEvent.KEYCODE_M){
+            showAmountDialog("Merge by distance",0.001f,0.25f,0.01f,value->{
+                checkpointMeshEdit();meshyViewport.mergeSelected(value);
+                status.setText("Modeling | Merge by distance applied");
+            });
+            return true;
+        }
+        if(shift&&code==KeyEvent.KEYCODE_N){
+            checkpointMeshEdit();meshyViewport.recalculateNormals();
+            if(status!=null)status.setText("Modeling | Normals recalculated");
+            return true;
+        }
+
         if(code==KeyEvent.KEYCODE_G||code==KeyEvent.KEYCODE_R||code==KeyEvent.KEYCODE_S){
             int operation=code==KeyEvent.KEYCODE_G?0:code==KeyEvent.KEYCODE_R?1:2;
             meshyViewport.setObjectTransformTool(operation);
             modelingNumericPending=true;modelingNumericEntry.setLength(0);modelingNumericAxis=-1;
-            if(status!=null)status.setText("Modeling | "+(operation==0?"Move":operation==1?"Rotate":"Scale")+" selected elements; choose X/Y/Z or type a value");
+            if(status!=null)status.setText("Modeling | "+(operation==0?"Move":operation==1?"Rotate":"Scale")
+                    +" selected elements; choose X/Y/Z or type a value");
             return true;
         }
         if(code==KeyEvent.KEYCODE_X||code==KeyEvent.KEYCODE_Y||code==KeyEvent.KEYCODE_Z){
@@ -3785,10 +3895,13 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         if(status!=null)status.setText("Modeling | Invalid numeric transform");
                     }
                 }
-                modelingNumericPending=false;modelingNumericEntry.setLength(0);return true;
+                modelingNumericPending=false;modelingNumericEntry.setLength(0);
+                meshyViewport.setKeyboardAxisConstraint(-1);
+                return true;
             }
-            if(code==KeyEvent.KEYCODE_DEL){
-                if(modelingNumericEntry.length()>0)modelingNumericEntry.deleteCharAt(modelingNumericEntry.length()-1);
+            if(code==KeyEvent.KEYCODE_DEL||code==KeyEvent.KEYCODE_FORWARD_DEL){
+                if(modelingNumericEntry.length()>0)
+                    modelingNumericEntry.deleteCharAt(modelingNumericEntry.length()-1);
                 return true;
             }
             int unicode=event.getUnicodeChar();
