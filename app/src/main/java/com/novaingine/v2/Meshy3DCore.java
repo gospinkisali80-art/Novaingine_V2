@@ -835,7 +835,12 @@ public final class Meshy3DCore {
 
     public void extrudeSelected(float distance){
         if(selectedFaces.isEmpty()&&selectedEdges.isEmpty())return;
-        ArrayList<Face> out=new ArrayList<>(faces);
+        // Selected source faces must be removed before adding the moved cap and
+        // boundary walls. Keeping the original cap makes inward extrusions look
+        // like flat, non-solid sheets because the old face seals the opening.
+        ArrayList<Face> out=new ArrayList<>();
+        for(int faceIndex=0;faceIndex<faces.size();faceIndex++)
+            if(!selectedFaces.get(faceIndex))out.add(faces.get(faceIndex));
         ArrayList<Integer> newTopFaces=new ArrayList<>();
         HashMap<Integer,Integer> duplicate=new HashMap<>();
 
@@ -939,7 +944,11 @@ public final class Meshy3DCore {
     }
     public void extrudeSelectedAlongNormals(float distance,boolean individual){
         if(selectedFaces.isEmpty())return;
-        ArrayList<Face> out=new ArrayList<>(faces);
+        // As in Blender, face extrusion moves the selected cap and opens its
+        // former boundary. Retaining the original face would cover the cavity.
+        ArrayList<Face> out=new ArrayList<>();
+        for(int faceIndex=0;faceIndex<faces.size();faceIndex++)
+            if(!selectedFaces.get(faceIndex))out.add(faces.get(faceIndex));
         ArrayList<Integer> newTopFaces=new ArrayList<>();
         if(individual){
             for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
