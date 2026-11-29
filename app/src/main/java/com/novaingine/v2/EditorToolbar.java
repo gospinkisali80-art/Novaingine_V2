@@ -57,8 +57,12 @@ public final class EditorToolbar extends LinearLayout {
 
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
-        setPadding(5, 5, 5, 5);
-        setBackground(createBackground(COLOR_BACKGROUND, 10));
+        // Only the two individual controls have backgrounds. The toolbar
+        // container itself is transparent so it cannot create a full-width bar.
+        setPadding(0, 0, 0, 0);
+        setBackgroundColor(Color.TRANSPARENT);
+        setClipChildren(false);
+        setClipToPadding(false);
 
         addButton(context, this, "▶ PLAY", "Enter live play mode",
                 () -> this.actions.onTogglePlay());
