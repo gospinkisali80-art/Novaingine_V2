@@ -1208,20 +1208,41 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 } else showWorkspaceActionInfo(item);
                 break;
             case 4:
-                if ("New Texture".equals(item)) {
+                if ("New Texture".equals(item) || "New Image".equals(item)) {
                     checkpointMeshEdit();
                     meshyViewport.createPaintTexture(1024,1024,0xFFFFFFFF);
                     showUvEditor(true,"Draw");
                     status.setText("Texture Paint | Created 1024 × 1024 RGBA image");
-                } else if ("Brush Color".equals(item)) showPaintColorDialog();
-                else if ("Brush Radius".equals(item)) showAmountDialog("Texture Brush Radius",1f,256f,
+                } else if ("Open Image".equals(item)) {
+                    if(activity instanceof MainActivity)((MainActivity)activity).openMeshyTextureImage();
+                    else showWorkspaceActionInfo(item);
+                } else if ("Brush Color".equals(item) || "Secondary Color".equals(item)) {
+                    showPaintColorDialog();
+                } else if ("Brush Radius".equals(item)) showAmountDialog("Texture Brush Radius",1f,256f,
                         value->meshyViewport.setPaintBrush(meshyViewport.getDocumentCore().getBrushColor(),value,
                                 meshyViewport.getDocumentCore().getBrushOpacity()));
-                else if ("Strength".equals(item)) showAmountDialog("Texture Brush Strength",.01f,1f,
+                else if ("Strength".equals(item) || "Alpha".equals(item)) showAmountDialog("Texture Brush Opacity",.01f,1f,
                         value->meshyViewport.setPaintBrush(meshyViewport.getDocumentCore().getBrushColor(),
                                 meshyViewport.getDocumentCore().getBrushRadius(),value));
-                else if ("Active Texture".equals(item) || "Texture Canvas".equals(item)
-                        || "Canvas".equals(item)) {
+                else if ("Image Size".equals(item)) {
+                    int width=meshyViewport.getDocumentCore().getTextureWidth();
+                    int height=meshyViewport.getDocumentCore().getTextureHeight();
+                    String[] sizes={"256 × 256","512 × 512","1024 × 1024","2048 × 2048","4096 × 4096"};
+                    new android.app.AlertDialog.Builder(activity).setTitle("Resize Texture Image")
+                            .setItems(sizes,(d,w)->{
+                                int[] dimension={256,512,1024,2048,4096};
+                                try{
+                                    checkpointMeshEdit();
+                                    if(meshyViewport.getDocumentCore().hasTexture())
+                                        meshyViewport.resizePaintTexture(dimension[w],dimension[w]);
+                                    else meshyViewport.createPaintTexture(dimension[w],dimension[w],0xFFFFFFFF);
+                                    status.setText("Texture Paint | Image resized to "+dimension[w]+" × "+dimension[w]);
+                                    showUvEditor(true,"Draw");
+                                }catch(Exception error){showObjectOperationError(error);}
+                            }).setNegativeButton("Cancel",null).show();
+                } else if ("Texture Slots".equals(item) || "Active Texture".equals(item)
+                        || "Texture Canvas".equals(item) || "Canvas".equals(item)
+                        || "Image Selection".equals(item)) {
                     if(meshyViewport.getDocumentCore().getTexturePixels()==null)
                         meshyViewport.createPaintTexture(1024,1024,0xFFFFFFFF);
                     showUvEditor(true,"Draw");
@@ -1232,7 +1253,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     showUvEditor(true,item);
                 } else if ("Save Image".equals(item) || "Image Save / Reload".equals(item)) {
                     showTextureImageSaveDialog();
-                } else showWorkspaceActionInfo(item);
+                } else if ("UV Map".equals(item)) showUvMapManagementDialog();
+                else showWorkspaceActionInfo(item);
                 break;
             case 5:
                 if ("Shader Editor".equals(item) || "Shader Nodes".equals(item) || "Node Graph".equals(item)
