@@ -968,6 +968,7 @@ public final class Meshy3DViewport extends View {
     }
     public void setMeshEditMode(boolean enabled){
         boolean entering=enabled&&!meshEditMode;
+        if(meshEditMode!=enabled)syncCoreFromViewport();
         meshEditMode=enabled;
         if(enabled){
             showTopology=true;
@@ -977,10 +978,14 @@ public final class Meshy3DViewport extends View {
     }
     public boolean isMeshEditMode(){return meshEditMode;}
     public void setSelectionMode(String mode){
+        // Persist the active object's current geometry before changing component
+        // selection. Selection-mode switches must never reload the startup cube.
+        syncCoreFromViewport();
         if("Vertex".equalsIgnoreCase(mode))selectionMode=Meshy3DCore.SelectMode.VERTEX;
         else if("Edge".equalsIgnoreCase(mode))selectionMode=Meshy3DCore.SelectMode.EDGE;
         else selectionMode=Meshy3DCore.SelectMode.FACE;
-        document.setSelectMode(selectionMode);invalidate();
+        document.setSelectMode(selectionMode);
+        syncViewportFromCore();
     }
     public String getSelectionMode(){return selectionMode.name();}
     public int getSelectedElementCount(){return document.getSelectedCount();}
