@@ -27,7 +27,10 @@ public final class ViewportInput extends View {
     private boolean movingUp;
     private boolean movingDown;
     private boolean viewportTouchActive;
-    private boolean showMoveGizmo = true;
+    private boolean showMoveGizmo;
+    private long lastSelectionTapTime;
+    private float lastSelectionTapX;
+    private float lastSelectionTapY;
     private boolean selectionTapCandidate;
     private int selectionPointerId = -1;
     private float selectionDownX, selectionDownY;
@@ -142,6 +145,9 @@ public final class ViewportInput extends View {
             float t = ((x - ox) * (ex - ox) + (y - oy) * (ey - oy))
                     / Math.max(1f, (ex - ox) * (ex - ox) + (ey - oy) * (ey - oy));
             t = Math.max(0f, Math.min(1f, t));
+            // Keep the gizmo origin available for object taps; axes become
+            // draggable just beyond the center handle.
+            if (t < 0.16f) continue;
             float distance = (float) Math.hypot(x - (ox + (ex - ox) * t), y - (oy + (ey - oy) * t));
             if (distance < best) { best = distance; selected = axis; }
         }
@@ -184,6 +190,29 @@ public final class ViewportInput extends View {
         transformGizmoAxis = -1;
         transformGizmoStart = null;
         transformGizmoAxisScreen = null;
+    }
+
+    private void finishObjectSelectionTap(float x, float y) {
+        engineSurface.selectAt(x, y, selected -> {
+            showMoveGizmo = selected;
+            if (selected) {
+                long now = android.os.SystemClock.uptimeMillis();
+                boolean doubleTap = lastSelectionTapTime > 0L
+                        && now - lastSelectionTapTime <= 360L
+                        && Math.hypot(x - lastSelectionTapX, y - lastSelectionTapY) <= 34.0f * density;
+                if (doubleTap) {
+                    lastSelectionTapTime = 0L;
+                    engineSurface.focusSelected();
+                } else {
+                    lastSelectionTapTime = now;
+                    lastSelectionTapX = x;
+                    lastSelectionTapY = y;
+                }
+            } else {
+                lastSelectionTapTime = 0L;
+            }
+            invalidate();
+        });
     }
 
     private void drawStick(Canvas canvas, float centerX, float knobX,
@@ -408,10 +437,7 @@ public final class ViewportInput extends View {
                 }
                 if (action == MotionEvent.ACTION_UP && selectionTapCandidate
                         && selectionPointerId == pointerId) {
-                    engineSurface.selectAt(x, y, selected -> {
-                        showMoveGizmo = selected;
-                        invalidate();
-                    });
+                    finishObjectSelectionTap(x, y);
                 }
                 selectionTapCandidate = false;
                 selectionPointerId = -1;
@@ -440,6 +466,7 @@ public final class ViewportInput extends View {
                 viewportTouchActive = false;
                 selectionTapCandidate = false;
                 selectionPointerId = -1;
+                lastSelectionTapTime = 0L;
                 resetMoveStick();
                 resetLookStick();
                 upPointerId = -1;
