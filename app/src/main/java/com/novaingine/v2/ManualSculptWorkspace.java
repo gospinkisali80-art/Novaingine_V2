@@ -1346,16 +1346,31 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     if(meshyViewport.getDocumentCore().getTexturePixels()==null)
                         meshyViewport.createPaintTexture(512,512,0xFF808080);
                     showNodeGraph(2);
+                } else if (java.util.Arrays.asList("Grayscale","Brightness","Contrast","Blur",
+                        "Invert","Color Balance","Alpha Over","Composite").contains(item)) {
+                    checkpointMeshEdit();
+                    float defaultValue="Blur".equals(item)?2f:"Alpha Over".equals(item)?.25f:0f;
+                    meshyViewport.getDocumentCore().addCompositorNode(item,defaultValue);
+                    showNodeGraph(2);
+                    status.setText("Compositor | Added executable "+item+" node");
                 } else showWorkspaceActionInfo(item);
                 break;
             case 9:
                 if ("Node Graph".equals(item) || "Geometry Nodes".equals(item) || "Add Node".equals(item)
                         || "Group Input".equals(item) || "Group Output".equals(item)) showNodeGraph(0);
-                else if ("Transform Geometry".equals(item) || "Set Position".equals(item) || "Move".equals(item))
-                    showTransformDialog("Move");
-                else if ("Set Shade Smooth".equals(item) || "Smooth".equals(item)) {
-                    checkpointMeshEdit();meshyViewport.smoothMesh(.18f,1);
-                    status.setText("Geometry Nodes | Smooth operation evaluated on active mesh");
+                else if (java.util.Arrays.asList("Transform Geometry","Set Position","Mesh Cube",
+                        "Mesh UV Sphere","Mesh Ico Sphere","Mesh Cylinder","Mesh Cone","Mesh Grid",
+                        "Mesh Circle","Subdivide Mesh","Subdivision Surface","Extrude Mesh","Solidify",
+                        "Bevel","Wireframe","Triangulate","Flip Faces","Merge by Distance","Smooth",
+                        "Delete Geometry","Instance on Points","Set Material","Random Value","Math").contains(item)) {
+                    checkpointMeshEdit();
+                    float value="Extrude Mesh".equals(item)?.2f:"Solidify".equals(item)?.1f
+                            :"Bevel".equals(item)?.08f:"Wireframe".equals(item)?.04f
+                            :"Merge by Distance".equals(item)?.001f:"Subdivision Surface".equals(item)?1f
+                            :"Instance on Points".equals(item)?2f:0f;
+                    meshyViewport.getDocumentCore().addGeometryNode(item,0f,0f,0f,value);
+                    showNodeGraph(0);
+                    status.setText("Geometry Nodes | Added executable "+item+" node; press Evaluate Graph to apply");
                 } else showWorkspaceActionInfo(item);
                 break;
             default: showWorkspaceActionInfo(item);
@@ -1665,11 +1680,23 @@ public final class ManualSculptWorkspace extends FrameLayout {
         row.addView(add);row.addView(evaluate);actions.addView(row);
         add.setOnClickListener(v->{
             String[] choices=graph==0
-                    ?new String[]{"Transform Geometry","Set Position","Subdivide Mesh","Smooth","Delete Geometry","Instance on Points","Set Material","Random Value","Math"}
+                    ?new String[]{"Transform Geometry","Set Position","Mesh Cube","Mesh UV Sphere",
+                        "Mesh Ico Sphere","Mesh Cylinder","Mesh Cone","Mesh Grid","Mesh Circle",
+                        "Subdivide Mesh","Subdivision Surface","Extrude Mesh","Solidify","Bevel",
+                        "Wireframe","Triangulate","Flip Faces","Merge by Distance","Smooth",
+                        "Delete Geometry","Instance on Points","Set Material","Random Value","Math"}
                     :graph==1?new String[]{"Base Color","Metallic","Roughness","Material Output"}
                     :new String[]{"Grayscale","Brightness","Contrast","Blur","Invert","Alpha Over","Color Balance","Composite"};
             new android.app.AlertDialog.Builder(activity).setTitle("Add "+title+" Node").setItems(choices,(d,w)->{
-                String type=choices[w];float value=graph==0?.15f:graph==1
+                String type=choices[w];float value=graph==0
+                        ?(type.equals("Extrude Mesh")?.2f:type.equals("Solidify")?.1f
+                            :type.equals("Bevel")?.08f:type.equals("Wireframe")?.04f
+                            :type.equals("Merge by Distance")?.001f
+                            :type.equals("Subdivision Surface")?1f
+                            :type.equals("Instance on Points")?2f
+                            :type.equals("Set Material")?(float)(core.getBaseColor()&0xFFFFFF)
+                            :type.equals("Math")?1f:.15f)
+                        :graph==1
                         ?(type.equals("Metallic")?.5f:type.equals("Roughness")?.65f:type.equals("Base Color")?(float)(core.getBaseColor()&0xFFFFFF):0f)
                         :type.equals("Blur")?2f:type.equals("Alpha Over")?.25f:20f;
                 if(graph==0)core.addGeometryNode(type,type.equals("Instance on Points")?2f:0f,0f,0f,type.equals("Instance on Points")?3f:value);
