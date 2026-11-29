@@ -358,7 +358,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
             } else if (i == 5) {
                 item.setOnClickListener(v -> showViewportObjectMenu());
             } else if (i == 6) {
-                item.setOnClickListener(v -> showObjectViewportDisplayDialog());
+                item.setOnClickListener(v -> showPaintColorDialog());
             }
             viewportHeader.addView(item, new LinearLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
