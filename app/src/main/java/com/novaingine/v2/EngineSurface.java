@@ -131,6 +131,19 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    /** Replace only the Meshy3D-owned objects previously transferred into this scene. */
+    public void replaceMeshyImportedGlb(String path, java.util.function.IntConsumer callback) {
+        if (path == null || path.trim().isEmpty()) {
+            if (callback != null) post(() -> callback.accept(-1));
+            return;
+        }
+        queueEvent(() -> {
+            int cleared = NativeBridge.nativeClearMeshyImported();
+            int imported = cleared < 0 ? cleared : NativeBridge.nativeImportGlb(path);
+            if (callback != null) post(() -> callback.accept(imported));
+        });
+    }
+
     public void setManualSculptWorkspace(boolean enabled) {
         queueEvent(() -> NativeBridge.nativeSetManualSculptWorkspace(enabled));
     }
