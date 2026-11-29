@@ -704,6 +704,8 @@ public final class MainActivity extends Activity
     private static final int REQUEST_EXPORT_MESHY_STL = 7423;
     private static final int REQUEST_EXPORT_MESHY_GLB = 7424;
     private static final int REQUEST_SAVE_MESHY_DOCUMENT_AS = 7425;
+    private static final int REQUEST_IMPORT_MESHY_TEXTURE = 7426;
+    private static final int REQUEST_SAVE_MESHY_TEXTURE = 7427;
 
     private android.graphics.Bitmap pendingMeshyImage;
     private String pendingMeshyExportJson;
@@ -1723,6 +1725,23 @@ public final class MainActivity extends Activity
         openGlbPicker();
     }
 
+    public void openMeshyTextureImage() {
+        if(manualSculptWorkspace==null)return;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        startActivityForResult(intent,REQUEST_IMPORT_MESHY_TEXTURE);
+    }
+
+    public void saveMeshyTextureImageAs() {
+        if(manualSculptWorkspace==null)return;
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/png");
+        intent.putExtra(Intent.EXTRA_TITLE,"Meshy3D_Texture.png");
+        startActivityForResult(intent,REQUEST_SAVE_MESHY_TEXTURE);
+    }
+
     private void openGlbPicker() {
         closeToolsDrawer();
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1741,6 +1760,49 @@ public final class MainActivity extends Activity
         if (requestCode == REQUEST_SAVE_MESHY_DOCUMENT_AS && resultCode != RESULT_OK) pendingMeshyExportJson = null;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if(requestCode==REQUEST_IMPORT_MESHY_TEXTURE){
+            try(java.io.InputStream input=getContentResolver().openInputStream(uri)){
+                if(input==null)throw new IllegalStateException("Could not open the selected image.");
+                android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
+                options.inJustDecodeBounds=true;
+                try(java.io.InputStream boundsStream=getContentResolver().openInputStream(uri)){
+                    android.graphics.BitmapFactory.decodeStream(boundsStream,null,options);
+                }
+                int sample=1;
+                while(options.outWidth/sample>4096||options.outHeight/sample>4096)sample*=2;
+                options.inJustDecodeBounds=false;
+                options.inSampleSize=sample;
+                android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeStream(input,null,options);
+                if(bitmap==null)throw new IllegalArgumentException("The selected file is not a supported image.");
+                int width=bitmap.getWidth(),height=bitmap.getHeight();
+                long pixelCount=(long)width*height;
+                if(pixelCount>16_777_216L)throw new IllegalArgumentException("Texture image exceeds the 4096 × 4096 mobile limit.");
+                int[] pixels=new int[(int)pixelCount];
+                bitmap.getPixels(pixels,0,width,0,0,width,height);
+                bitmap.recycle();
+                if(manualSculptWorkspace==null||!manualSculptWorkspace.importTexturePixels(pixels,width,height))
+                    throw new IllegalStateException("Could not apply the selected texture to Meshy3D.");
+                android.widget.Toast.makeText(this,"Texture image loaded: "+width+" × "+height,
+                        android.widget.Toast.LENGTH_LONG).show();
+            }catch(Exception error){
+                android.widget.Toast.makeText(this,"Texture import failed: "+error.getMessage(),
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        if(requestCode==REQUEST_SAVE_MESHY_TEXTURE){
+            try(java.io.OutputStream output=getContentResolver().openOutputStream(uri,"wt")){
+                if(output==null)throw new IllegalStateException("Could not open the selected Files location.");
+                if(manualSculptWorkspace==null||!manualSculptWorkspace.writeTexturePng(output))
+                    throw new IllegalStateException("There is no active texture to save.");
+                android.widget.Toast.makeText(this,"Meshy3D texture saved as PNG.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }catch(Exception error){
+                android.widget.Toast.makeText(this,"Texture save failed: "+error.getMessage(),
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (requestCode == REQUEST_SAVE_MESHY_SYSTEM_INFO) {
             String info = pendingMeshySystemInfo;
             pendingMeshySystemInfo = null;
