@@ -119,39 +119,55 @@ void SceneFactory::buildDefaultScene(Scene& scene) {
     // grain and the authored slab joints below provide readable tile scale.
     addObject(scene, "Arena Floor", PrimitiveType::Cube,
         Vec3(0.0f, -0.18f, 0.0f),
-        Vec3(38.0f, 0.36f, 42.0f), floor);
+        Vec3(48.0f, 0.36f, 52.0f), floor);
 
     // Tall side walls. The front is intentionally open so the viewport camera
     // can sit inside the arena and show the floor leading toward the gateway.
     addCube(scene, "West Concrete Wall",
-        Vec3(-18.65f, 2.80f, -0.5f),
-        Vec3(0.70f, 5.60f, 41.0f), concrete);
+        Vec3(-23.65f, 2.80f, -0.5f),
+        Vec3(0.70f, 5.60f, 51.0f), concrete);
     addCube(scene, "East Concrete Wall",
-        Vec3(18.65f, 2.80f, -0.5f),
-        Vec3(0.70f, 5.60f, 41.0f), concrete);
+        Vec3(23.65f, 2.80f, -0.5f),
+        Vec3(0.70f, 5.60f, 51.0f), concrete);
 
     // Rear wall is split to create a real open entrance rather than a yellow
     // rectangle floating in front of an uninterrupted wall.
     addCube(scene, "North West Concrete Wall",
-        Vec3(-12.10f, 2.80f, -20.35f),
-        Vec3(13.10f, 5.60f, 0.70f), concrete);
+        Vec3(-14.65f, 2.80f, -25.35f),
+        Vec3(18.00f, 5.60f, 0.70f), concrete);
     addCube(scene, "North East Concrete Wall",
-        Vec3(12.10f, 2.80f, -20.35f),
-        Vec3(13.10f, 5.60f, 0.70f), concrete);
+        Vec3(14.65f, 2.80f, -25.35f),
+        Vec3(18.00f, 5.60f, 0.70f), concrete);
 
     // Concrete wall bases and top coping give the arena perimeter depth.
     addCube(scene, "West Wall Base",
-        Vec3(-18.20f, 0.34f, -0.5f),
-        Vec3(0.24f, 0.68f, 40.8f), concreteDark);
+        Vec3(-23.20f, 0.34f, -0.5f),
+        Vec3(0.24f, 0.68f, 50.8f), concreteDark);
     addCube(scene, "East Wall Base",
-        Vec3(18.20f, 0.34f, -0.5f),
-        Vec3(0.24f, 0.68f, 40.8f), concreteDark);
+        Vec3(23.20f, 0.34f, -0.5f),
+        Vec3(0.24f, 0.68f, 50.8f), concreteDark);
     addCube(scene, "West Wall Cap",
-        Vec3(-18.65f, 5.66f, -0.5f),
-        Vec3(0.92f, 0.22f, 41.0f), concreteDark);
+        Vec3(-23.65f, 5.66f, -0.5f),
+        Vec3(0.92f, 0.22f, 51.0f), concreteDark);
     addCube(scene, "East Wall Cap",
-        Vec3(18.65f, 5.66f, -0.5f),
-        Vec3(0.92f, 0.22f, 41.0f), concreteDark);
+        Vec3(23.65f, 5.66f, -0.5f),
+        Vec3(0.92f, 0.22f, 51.0f), concreteDark);
+
+    // New front perimeter wall. Two concrete wings preserve a wide,
+    // centered entrance so the editor camera can look through the opening
+    // into the full courtyard instead of sitting outside an open-ended slab.
+    addCube(scene, "South West Concrete Wall",
+        Vec3(-14.65f, 2.80f, 25.35f),
+        Vec3(18.00f, 5.60f, 0.70f), concrete);
+    addCube(scene, "South East Concrete Wall",
+        Vec3(14.65f, 2.80f, 25.35f),
+        Vec3(18.00f, 5.60f, 0.70f), concrete);
+    addCube(scene, "South West Wall Cap",
+        Vec3(-14.65f, 5.66f, 25.35f),
+        Vec3(18.00f, 0.22f, 0.92f), concreteDark);
+    addCube(scene, "South East Wall Cap",
+        Vec3(14.65f, 5.66f, 25.35f),
+        Vec3(18.00f, 0.22f, 0.92f), concreteDark);
 
     // Rectangular yellow portal frame at the back of the arena.
     addCube(scene, "Yellow Portal Left",
@@ -200,13 +216,13 @@ void SceneFactory::buildDefaultScene(Scene& scene) {
     // Central circular pedestal: dark concrete body, gold perimeter ring,
     // and a lighter stone top surface.
     addObject(scene, "Central Pedestal Body", PrimitiveType::Cylinder,
-        Vec3(0.0f, 0.58f, 0.15f),
-        Vec3(9.20f, 1.16f, 9.20f), concreteDark);
+        Vec3(0.0f, 0.53f, 0.15f),
+        Vec3(9.20f, 1.12f, 9.20f), concreteDark);
     addObject(scene, "Central Pedestal Gold Trim", PrimitiveType::Cylinder,
-        Vec3(0.0f, 1.18f, 0.15f),
+        Vec3(0.0f, 1.19f, 0.15f),
         Vec3(9.42f, 0.18f, 9.42f), gold);
     addObject(scene, "Central Pedestal Top", PrimitiveType::Cylinder,
-        Vec3(0.0f, 1.29f, 0.15f),
+        Vec3(0.0f, 1.35f, 0.15f),
         Vec3(8.98f, 0.12f, 8.98f), pedestalTop);
 
     // Rear ledge blocks and small test props, intentionally arranged in a
@@ -247,10 +263,10 @@ void SceneFactory::buildDefaultScene(Scene& scene) {
         const float offset = static_cast<float>(i) * 4.50f;
         addCube(scene, "Floor Joint X " + std::to_string(i + 4),
             Vec3(offset, 0.008f, 0.0f),
-            Vec3(0.025f, 0.018f, 41.6f), grout);
+            Vec3(0.025f, 0.018f, 51.6f), grout);
         addCube(scene, "Floor Joint Z " + std::to_string(i + 4),
             Vec3(0.0f, 0.008f, offset),
-            Vec3(37.6f, 0.018f, 0.025f), grout);
+            Vec3(47.6f, 0.018f, 0.025f), grout);
     }
 
     // A deliberate active test object makes the orange editor outline visible
