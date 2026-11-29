@@ -303,7 +303,7 @@ private:
 
     float lightDirection_[3] = {
         -0.45f,
-        -0.80f,
+        -0.25f,
         0.35f
     };
 
