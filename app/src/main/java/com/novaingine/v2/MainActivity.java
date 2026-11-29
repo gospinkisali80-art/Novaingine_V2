@@ -3467,6 +3467,9 @@ public final class MainActivity extends Activity
         playMode = !playMode;
         if (playMode) {
             closeToolsDrawer();
+            engineSurface.setJoystick(0.0f,0.0f);
+            engineSurface.setVerticalMovement(0.0f);
+            engineSurface.setLookJoystick(0.0f,0.0f);
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(true);
             editorToolbar.setVisibility(View.GONE);
