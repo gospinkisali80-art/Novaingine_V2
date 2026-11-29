@@ -356,55 +356,70 @@ float sculptLocalRadius(float worldRadius, const nova::Transform& t) {
 
 bool selectObjectAt(float screenX, float screenY) {
     nova::Vec3 ray;
+    if (!makeScreenRay(screenX, screenY, ray)) return false;
 
-    if (!makeScreenRay(screenX, screenY, ray)) {
-        return false;
-    }
-
-    float closestDistance = 1000000.0f;
+    float closestDistance = std::numeric_limits<float>::max();
     uint32_t closestId = 0;
-
-    const nova::Vec3 origin = gCamera.position;
+    const nova::Vec3 worldOrigin = gCamera.position;
 
     for (const nova::SceneObject& object : gScene.getObjects()) {
-        if (!object.visible) {
-            continue;
+        if (!object.visible) continue;
+
+        // Ground planes and decorative floor seams are environment surfaces,
+        // not actors. Leaving them out prevents a large floor volume from
+        // stealing taps intended for objects standing on it.
+        if (object.name == "Arena Floor" || object.name == "Ground" ||
+            object.name.find("Floor Joint") == 0) continue;
+
+        const nova::Vec3 localOrigin =
+            inverseRotateByObject(worldOrigin - object.transform.position,
+                                  object.transform.rotation);
+        const nova::Vec3 localDirection =
+            inverseRotateByObject(ray, object.transform.rotation);
+        const float originValues[3] = {localOrigin.x, localOrigin.y, localOrigin.z};
+        const float directionValues[3] = {localDirection.x, localDirection.y, localDirection.z};
+        const float halfExtent[3] = {
+            std::max(0.05f, std::fabs(object.transform.scale.x)),
+            std::max(0.05f, std::fabs(object.transform.scale.y)),
+            std::max(0.05f, std::fabs(object.transform.scale.z))
+        };
+
+        float nearDistance = 0.0f;
+        float farDistance = std::numeric_limits<float>::max();
+        bool hit = true;
+
+        // Ray versus the actor's rotated local-space bounds.
+        for (int axis = 0; axis < 3; ++axis) {
+            const float o = originValues[axis];
+            const float d = directionValues[axis];
+            const float extent = halfExtent[axis];
+
+            if (std::fabs(d) < 0.000001f) {
+                if (o < -extent || o > extent) {
+                    hit = false;
+                    break;
+                }
+                continue;
+            }
+
+            float t1 = (-extent - o) / d;
+            float t2 = ( extent - o) / d;
+            if (t1 > t2) std::swap(t1, t2);
+            nearDistance = std::max(nearDistance, t1);
+            farDistance = std::min(farDistance, t2);
+            if (nearDistance > farDistance) {
+                hit = false;
+                break;
+            }
         }
 
-        nova::Vec3 toObject =
-            object.transform.position - origin;
-
-        float distanceAlongRay = nova::dot(toObject, ray);
-
-        if (distanceAlongRay <= 0.0f) {
-            continue;
-        }
-
-        nova::Vec3 closestPoint =
-            origin + ray * distanceAlongRay;
-
-        nova::Vec3 difference =
-            object.transform.position - closestPoint;
-
-        float radius = std::max({
-            std::fabs(object.transform.scale.x),
-            std::fabs(object.transform.scale.y),
-            std::fabs(object.transform.scale.z)
-        });
-
-        radius = std::max(radius * 0.9f, 0.15f);
-
-        if (nova::length(difference) <= radius &&
-            distanceAlongRay < closestDistance) {
-            closestDistance = distanceAlongRay;
+        if (hit && farDistance >= 0.0f && nearDistance < closestDistance) {
+            closestDistance = nearDistance >= 0.0f ? nearDistance : farDistance;
             closestId = object.id;
         }
     }
 
-    if (closestId != 0) {
-        return gScene.select(closestId);
-    }
-
+    if (closestId != 0) return gScene.select(closestId);
     gScene.deselect();
     return false;
 }
