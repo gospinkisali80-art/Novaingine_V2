@@ -1195,10 +1195,36 @@ public final class ManualSculptWorkspace extends FrameLayout {
                             .setPositiveButton("Use LSCM",(d,w)->{checkpointMeshEdit();meshyViewport.unwrapMesh();})
                             .setNegativeButton("Close",null).show();
                 } else if ("Move UV".equals(item) || "Rotate UV".equals(item) || "Scale UV".equals(item)
-                        || "UV Canvas".equals(item) || "Image / UV View".equals(item)
-                        || "UV Islands".equals(item) || "UV Editor".equals(item)) {
+                        || "Island Transform".equals(item) || "UV Canvas".equals(item)
+                        || "Image / UV View".equals(item) || "UV Islands".equals(item)
+                        || "UV Editor".equals(item) || "View Menu".equals(item)) {
                     if(meshyViewport.getUvIslandCount()==0)meshyViewport.unwrapMesh();
                     showUvEditor(false);
+                } else if ("UV Statistics".equals(item)) {
+                    Meshy3DCore core=meshyViewport.getDocumentCore();
+                    float[][][] uv=core.copyFaceUvs();
+                    int corners=0,mappedFaces=0;
+                    if(uv!=null)for(float[][] face:uv)if(face!=null){mappedFaces++;corners+=face.length;}
+                    status.setText("UV Editing | "+meshyViewport.getUvIslandCount()+" islands | "+
+                            mappedFaces+" mapped faces | "+corners+" UV corners");
+                } else if ("UV Menu".equals(item)) {
+                    String[] options={"Unwrap","Pack Islands","Pin","Unpin","Mirror X","Mirror Y",
+                            "Weld","Stitch","Snap to Pixels","Export UV Layout"};
+                    new android.app.AlertDialog.Builder(activity).setTitle("UV Operations")
+                            .setItems(options,(d,w)->handleWorkspaceItem(options[w]))
+                            .setNegativeButton("Close",null).show();
+                } else if ("Image Menu".equals(item) || "Image Settings".equals(item)) {
+                    String[] options={"New Texture","Open Image","Save Image","Image Size"};
+                    new android.app.AlertDialog.Builder(activity).setTitle("UV Image")
+                            .setItems(options,(d,w)->{
+                                if(w==0||w==3)setActiveWorkspaceIndex(4);
+                                if(w==1&&activity instanceof MainActivity)((MainActivity)activity).openMeshyTextureImage();
+                                if(w==2)showTextureImageSaveDialog();
+                                if(w==0)handleWorkspaceItem("New Texture");
+                                if(w==3)handleWorkspaceItem("Image Size");
+                            }).setNegativeButton("Close",null).show();
+                } else if ("Image Selection".equals(item)) {
+                    if(activity instanceof MainActivity)((MainActivity)activity).openMeshyTextureImage();
                 } else if ("Export UV Layout".equals(item)) {
                     android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
                             activity.getSystemService(Activity.CLIPBOARD_SERVICE);
