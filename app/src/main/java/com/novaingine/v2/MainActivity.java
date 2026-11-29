@@ -194,10 +194,11 @@ public final class MainActivity extends Activity
 
         FrameLayout.LayoutParams toolbarParams =
                 new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        normalToolbarHeight,
-                        Gravity.TOP
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.START
                 );
+        toolbarParams.setMargins(dp(4), dp(4), 0, 0);
 
         rootLayout.addView(
                 editorToolbar,
@@ -264,6 +265,7 @@ public final class MainActivity extends Activity
                 0
         );
 
+        statisticsText.setVisibility(View.GONE);
         rootLayout.addView(
                 statisticsText,
                 statsParams
@@ -287,6 +289,7 @@ public final class MainActivity extends Activity
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL
         );
         centeredParams.setMargins(dp(8), dp(55), dp(8), 0);
+        centeredStatisticsText.setVisibility(View.GONE);
         rootLayout.addView(centeredStatisticsText, centeredParams);
     }
 
@@ -353,6 +356,7 @@ public final class MainActivity extends Activity
                 Gravity.TOP | Gravity.END
         );
         params.setMargins(0, dp(55), dp(8), 0);
+        editorPanels.setVisibility(View.GONE);
         rootLayout.addView(editorPanels, params);
     }
 
@@ -401,7 +405,7 @@ public final class MainActivity extends Activity
         addDrawerItem("Centered Viewport Label", "Show or hide the NOVAINGINE V2 status badge at the top center", () -> {
             centeredStatisticsVisible = !centeredStatisticsVisible;
             if (centeredStatisticsText != null) {
-                centeredStatisticsText.setVisibility(centeredStatisticsVisible ? View.VISIBLE : View.GONE);
+                centeredStatisticsText.setVisibility(View.GONE);
             }
             closeToolsDrawer();
         });
@@ -2200,9 +2204,9 @@ public final class MainActivity extends Activity
         if (engineSurface != null) engineSurface.setVisibility(View.VISIBLE);
         if (editorToolbar != null) editorToolbar.setVisibility(View.VISIBLE);
         if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
-        if (statisticsText != null) statisticsText.setVisibility(View.VISIBLE);
-        if (centeredStatisticsText != null) centeredStatisticsText.setVisibility(centeredStatisticsVisible ? View.VISIBLE : View.GONE);
-        if (editorPanels != null) editorPanels.setVisibility(View.VISIBLE);
+        if (statisticsText != null) statisticsText.setVisibility(View.GONE);
+        if (centeredStatisticsText != null) centeredStatisticsText.setVisibility(View.GONE);
+        if (editorPanels != null) editorPanels.setVisibility(View.GONE);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
     }
 
@@ -3405,7 +3409,7 @@ public final class MainActivity extends Activity
             editorToolbar.setVisibility(View.GONE);
             if (editorPanels != null) editorPanels.setVisibility(View.GONE);
             updateViewportStatus("PLAY MODE  •  LIVE");
-            statisticsText.setVisibility(View.VISIBLE);
+            statisticsText.setVisibility(View.GONE);
             if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
             if (playStopButton == null) {
                 playStopButton = new TextView(this);
@@ -3431,9 +3435,9 @@ public final class MainActivity extends Activity
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(false);
             editorToolbar.setVisibility(View.VISIBLE);
-            if (editorPanels != null) editorPanels.setVisibility(View.VISIBLE);
+            if (editorPanels != null) editorPanels.setVisibility(View.GONE);
             if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
-            updateViewportStatus("NOVAINGINE V2  |  VIEWPORT");
+            updateViewportStatus("");
             if (playStopButton != null) playStopButton.setVisibility(View.GONE);
         }
     }
@@ -3453,7 +3457,7 @@ public final class MainActivity extends Activity
 
             editorToolbar.setVisibility(View.VISIBLE);
             viewportInput.setVisibility(View.VISIBLE);
-            statisticsText.setVisibility(View.VISIBLE);
+            statisticsText.setVisibility(View.GONE);
         }
     }
 
