@@ -17,7 +17,7 @@ public final class Meshy3DViewport extends View {
     private float pitch = 0.42f;
     private float viewRoll;
     private float lastX, lastY, lastPinchDistance, lastPinchCenterX, lastPinchCenterY;
-    private float zoom = 1.0f;
+    private float zoom = 1.7f;
     // Adaptive viewport-camera distance prevents large scaled meshes from crossing the near plane.
     private float projectionDistance = 5.2f;
     private float viewTargetX,viewTargetY,viewTargetZ;
@@ -2236,7 +2236,7 @@ public final class Meshy3DViewport extends View {
         invalidate();
     }
 
-    public void resetView(){yaw=-0.62f;pitch=0.42f;zoom=1.0f;invalidate();}
+    public void resetView(){yaw=-0.62f;pitch=0.42f;zoom=1.7f;invalidate();}
 
     public void generatePlanarUv(){
         float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minY=Float.MAX_VALUE,maxY=-Float.MAX_VALUE;
@@ -2850,6 +2850,7 @@ public final class Meshy3DViewport extends View {
             state.put("vertices", vertexArray);
             state.put("mask", maskArray);
             state.put("yaw", yaw); state.put("pitch", pitch); state.put("roll",viewRoll);state.put("zoom", zoom);
+            state.put("viewportZoomVersion", 2);
             state.put("viewTargetX",viewTargetX);state.put("viewTargetY",viewTargetY);state.put("viewTargetZ",viewTargetZ);
             state.put("meshTint", meshTint); state.put("metallic", metallic); state.put("roughness", roughness);
             state.put("meshVisible", meshVisible); state.put("showFloorGrid", showFloorGrid);
@@ -2938,7 +2939,13 @@ public final class Meshy3DViewport extends View {
             yaw = (float) state.optDouble("yaw", yaw);
             pitch = Math.max(-1.35f, Math.min(1.35f, (float) state.optDouble("pitch", pitch)));
             viewRoll=(float)state.optDouble("roll",viewRoll);
-            zoom = Math.max(0.35f, Math.min(3.4f, (float) state.optDouble("zoom", zoom)));
+            float savedZoom=(float)state.optDouble("zoom",zoom);
+            int zoomVersion=state.optInt("viewportZoomVersion",0);
+            // One-time migration: older Meshy3D documents opened the default
+            // Blender-sized cube too small in the viewport. Preserve the saved
+            // object geometry and scale; enlarge only the editor camera framing.
+            if(zoomVersion<2)savedZoom*=1.7f;
+            zoom = Math.max(0.35f, Math.min(5.0f, savedZoom));
             viewTargetX=(float)state.optDouble("viewTargetX",viewTargetX);
             viewTargetY=(float)state.optDouble("viewTargetY",viewTargetY);
             viewTargetZ=(float)state.optDouble("viewTargetZ",viewTargetZ);
