@@ -854,7 +854,8 @@ public final class Meshy3DViewport extends View {
         ArrayList<int[]> materialTextures=new ArrayList<>();
         ArrayList<Integer> textureWidths=new ArrayList<>(),textureHeights=new ArrayList<>();
         ArrayList<float[]> faceLightDirections=new ArrayList<>(),faceLightTints=new ArrayList<>();
-        java.util.IdentityHashMap<Meshy3DCore,Integer> materialIds=new java.util.IdentityHashMap<>();
+        java.util.IdentityHashMap<Meshy3DCore,java.util.HashMap<Integer,Integer>> materialIds=
+                new java.util.IdentityHashMap<>();
         for(Meshy3DObjectScene.Object3D object:objectScene.getObjects()) {
             Meshy3DCore mesh=object.mesh;
             if(mesh==null||!"MESH".equals(object.type)||!objectScene.isVisibleInRender(object))continue;
@@ -865,12 +866,14 @@ public final class Meshy3DViewport extends View {
                     mesh=object.mesh;
                 }
             }
-            Integer materialId=materialIds.get(mesh);
-            if(materialId==null) {
-                materialId=materialColors.size();materialIds.put(mesh,materialId);
-                materialColors.add(mesh.getBaseColor());materialMetallic.add(mesh.getMetallic());
-                materialRoughness.add(mesh.getRoughness());
-                materialTextures.add(mesh.getTexturePixels());
+            java.util.HashMap<Integer,Integer> meshMaterialIds=materialIds.get(mesh);
+            if(meshMaterialIds==null){meshMaterialIds=new java.util.HashMap<>();materialIds.put(mesh,meshMaterialIds);}
+            int baseColor=mesh.getBaseColor()|0xFF000000;
+            Integer baseMaterialId=meshMaterialIds.get(baseColor);
+            if(baseMaterialId==null){
+                baseMaterialId=materialColors.size();meshMaterialIds.put(baseColor,baseMaterialId);
+                materialColors.add(baseColor);materialMetallic.add(mesh.getMetallic());
+                materialRoughness.add(mesh.getRoughness());materialTextures.add(mesh.getTexturePixels());
                 textureWidths.add(mesh.getTextureWidth());textureHeights.add(mesh.getTextureHeight());
             }
             float[][] sourceVertices=mesh.copyVertices();int[][] sourceFaces=mesh.copyFaces();
@@ -882,7 +885,17 @@ public final class Meshy3DViewport extends View {
             for(int fi=0;fi<sourceFaces.length;fi++) {
                 int[] face=sourceFaces[fi].clone();
                 for(int i=0;i<face.length;i++)face[i]+=offset;
-                sceneFaces.add(face);faceMaterials.add(materialId);
+                sceneFaces.add(face);
+                int faceColor=mesh.getFaceMaterialColor(fi);
+                int resolvedColor=faceColor!=0?(faceColor|0xFF000000):baseColor;
+                Integer faceMaterialId=meshMaterialIds.get(resolvedColor);
+                if(faceMaterialId==null){
+                    faceMaterialId=materialColors.size();meshMaterialIds.put(resolvedColor,faceMaterialId);
+                    materialColors.add(resolvedColor);materialMetallic.add(mesh.getMetallic());
+                    materialRoughness.add(mesh.getRoughness());materialTextures.add(mesh.getTexturePixels());
+                    textureWidths.add(mesh.getTextureWidth());textureHeights.add(mesh.getTextureHeight());
+                }
+                faceMaterials.add(faceMaterialId);
                 faceUvList.add(sourceUvs!=null&&fi<sourceUvs.length?sourceUvs[fi]:null);
                 float centerX=0f,centerY=0f,centerZ=0f;
                 for(int vertexId:sourceFaces[fi]){
@@ -1503,31 +1516,43 @@ public final class Meshy3DViewport extends View {
         final float cx=width*0.5f, cy=height*0.49f;
         final float unit=Math.min(width,height)*0.235f*zoom;
 
-        // Perspective floor grid with Blender-like red X and green Y ground axes.
+        // Camera-following effectively endless Blender-style ground grid.
+        // Adaptive spacing caps draw calls while keeping the grid continuous at every zoom.
         if (showFloorGrid) {
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1f);
-        // Broad Blender-style floor grid: 80-unit span, 1-unit minor spacing,
-        // and stronger 5-unit divisions so the workspace remains readable while orbiting.
-        for(int i=-40;i<=40;i++){
-            int grid=i%5==0?0xFF4A535E:0xFF39414A;
-            paint.setColor(grid);
-            paint.setStrokeWidth(i%5==0?1.25f:0.8f);
-            float coordinate=i;
-            float[] a=project(coordinate,-1.12f,-40,cx,cy,unit);
-            float[] b=project(coordinate,-1.12f,40,cx,cy,unit);
-            canvas.drawLine(a[0],a[1],b[0],b[1],paint);
-            float[] c=project(-40,-1.12f,coordinate,cx,cy,unit);
-            float[] d=project(40,-1.12f,coordinate,cx,cy,unit);
-            canvas.drawLine(c[0],c[1],d[0],d[1],paint);
-        }
-        paint.setStrokeWidth(2.0f);
-        paint.setColor(0xFFB34E50);
-        float[] x1=project(-40,-1.115f,0,cx,cy,unit), x2=project(40,-1.115f,0,cx,cy,unit);
-        canvas.drawLine(x1[0],x1[1],x2[0],x2[1],paint);
-        paint.setColor(0xFF55A879);
-        float[] y1=project(0,-1.11f,-40,cx,cy,unit), y2=project(0,-1.11f,40,cx,cy,unit);
-        canvas.drawLine(y1[0],y1[1],y2[0],y2[1],paint);
+            paint.setStyle(Paint.Style.STROKE);
+            float extent=Math.max(240f,Math.min(12000f,220f/Math.max(.02f,zoom)));
+            float spacing=Math.max(1f,(float)Math.ceil(extent/140f));
+            float minX=(float)Math.floor((viewTargetX-extent)/spacing)*spacing;
+            float maxX=viewTargetX+extent;
+            float minZ=(float)Math.floor((viewTargetZ-extent)/spacing)*spacing;
+            float maxZ=viewTargetZ+extent;
+            int lineCount=0;
+            for(float x=minX;x<=maxX&&lineCount<300;x+=spacing,lineCount++){
+                boolean major=Math.round(x/spacing)%5==0;
+                paint.setColor(major?0xFF4A535E:0xFF39414A);
+                paint.setStrokeWidth(major?1.2f:0.75f);
+                float[] a=project(x,-1.12f,minZ,cx,cy,unit);
+                float[] b=project(x,-1.12f,maxZ,cx,cy,unit);
+                canvas.drawLine(a[0],a[1],b[0],b[1],paint);
+            }
+            lineCount=0;
+            for(float z=minZ;z<=maxZ&&lineCount<300;z+=spacing,lineCount++){
+                boolean major=Math.round(z/spacing)%5==0;
+                paint.setColor(major?0xFF4A535E:0xFF39414A);
+                paint.setStrokeWidth(major?1.2f:0.75f);
+                float[] a=project(minX,-1.12f,z,cx,cy,unit);
+                float[] b=project(maxX,-1.12f,z,cx,cy,unit);
+                canvas.drawLine(a[0],a[1],b[0],b[1],paint);
+            }
+            paint.setStrokeWidth(2f);
+            paint.setColor(0xFFB34E50);
+            float[] x1=project(viewTargetX-extent,-1.115f,0,cx,cy,unit);
+            float[] x2=project(viewTargetX+extent,-1.115f,0,cx,cy,unit);
+            canvas.drawLine(x1[0],x1[1],x2[0],x2[1],paint);
+            paint.setColor(0xFF55A879);
+            float[] y1=project(0,-1.11f,viewTargetZ-extent,cx,cy,unit);
+            float[] y2=project(0,-1.11f,viewTargetZ+extent,cx,cy,unit);
+            canvas.drawLine(y1[0],y1[1],y2[0],y2[1],paint);
         }
 
         RenderData renderData=buildRenderData();
@@ -1564,14 +1589,11 @@ public final class Meshy3DViewport extends View {
             float centerZ=0f;
             for(int id:face)centerZ+=cameraPoint(drawVertices[id][0],drawVertices[id][1],drawVertices[id][2])[2];
             centerZ/=face.length;
-            // Camera looks toward negative camera-Z; visible outward normals face camera.
-            boolean wireFace=!meshEditMode&&renderData.wireFaces!=null
-                    &&f<renderData.wireFaces.length&&renderData.wireFaces[f];
-            if(wireFace||nx*0f+ny*0f+nz > 0.0001f) {
-                int bits=Float.floatToIntBits(centerZ);
-                int sortable=bits^((bits>>31)&0x7fffffff);
-                depthOrder[count++]=((long)sortable<<32)|(f&0xffffffffL);
-            }
+            // Keep both winding directions. Extruded/open surfaces remain visible
+            // from either side; the depth order draws the rear surface before the front.
+            int bits=Float.floatToIntBits(centerZ);
+            int sortable=bits^((bits>>31)&0x7fffffff);
+            depthOrder[count++]=((long)sortable<<32)|(f&0xffffffffL);
         }
         java.util.Arrays.sort(depthOrder,0,count);
         for(int n=0;n<count;n++){
@@ -1582,6 +1604,7 @@ public final class Meshy3DViewport extends View {
             float abx=cb[0]-ca[0],aby=cb[1]-ca[1],abz=cb[2]-ca[2];
             float acx=cc[0]-ca[0],acy=cc[1]-ca[1],acz=cc[2]-ca[2];
             float nx=aby*acz-abz*acy,ny=abz*acx-abx*acz,nz=abx*acy-aby*acx;
+            if(nz<0f){nx=-nx;ny=-ny;nz=-nz;}
             Path path=new Path();
             path.moveTo(p[face[0]][0],p[face[0]][1]);
             for(int k=1;k<face.length;k++) path.lineTo(p[face[k]][0],p[face[k]][1]);
@@ -1595,10 +1618,11 @@ public final class Meshy3DViewport extends View {
                 paint.setStyle(Paint.Style.FILL);
                 continue;
             }
-            int baseMaterialColor=meshEditMode?meshTint:
-                    (renderData.materialColors!=null&&f<renderData.materialColors.length
-                            ?renderData.materialColors[f]:meshTint);
-            int shaded = meshEditMode && document.isFaceSelected(f) ? 0xFFFFA52B : baseMaterialColor;
+            int baseMaterialColor=renderData.materialColors!=null&&f<renderData.materialColors.length
+                    ?renderData.materialColors[f]:meshTint;
+            int shaded=baseMaterialColor;
+            if(meshEditMode&&document.isFaceSelected(f))
+                shaded=blendColor(baseMaterialColor,0xFFFFA52B,0.28f);
             if(!meshEditMode && f<renderData.activeFaces.length && renderData.activeFaces[f]) shaded=blendColor(shaded,0xFFFFB34D,0.20f);
             if(hasActiveTexture)shaded=blendColor(shaded,document.sampleFaceTextureColor(f),0.72f);
             if(meshEditMode&&sculpting&&vertexMask.length==vertices.length){
