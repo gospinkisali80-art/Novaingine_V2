@@ -954,8 +954,17 @@ public final class Meshy3DViewport extends View {
         if(active!=null&&active.mesh!=null)active.mesh=document;
     }
     private void syncViewportFromCore(){
-        vertices=document.copyVertices();faces=document.copyFaces();vertexMask=document.getSculptMask();if(vertexMask.length!=vertices.length)vertexMask=new float[vertices.length];
-        uvCoordinates=null;invalidate();
+        vertices=document.copyVertices();
+        faces=document.copyFaces();
+        vertexMask=document.getSculptMask();
+        if(vertexMask.length!=vertices.length)vertexMask=new float[vertices.length];
+        // Material values belong to the active mesh datablock, not to the viewport.
+        // Refreshing them here prevents one object's colour from leaking onto another.
+        meshTint=document.getBaseColor()|0xFF000000;
+        metallic=document.getMetallic();
+        roughness=document.getRoughness();
+        uvCoordinates=null;
+        invalidate();
     }
     public void setMeshEditMode(boolean enabled){
         boolean entering=enabled&&!meshEditMode;
