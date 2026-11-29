@@ -9,7 +9,9 @@ Color makeColor(float r, float g, float b) {
     return Color(r, g, b, 1.0f);
 }
 
-void addObject(
+// Scene transform scale is the full primitive size. PrimitiveBuilder meshes
+// are authored around the origin with local bounds of approximately +/-0.5.
+uint32_t addObject(
     Scene& scene,
     const std::string& name,
     PrimitiveType primitive,
@@ -30,140 +32,230 @@ void addObject(
     if (object != nullptr) {
         object->material.baseColor =
             Vec3(color.r, color.g, color.b);
-        object->material.roughness = 0.6f;
+        object->material.roughness = 0.72f;
         object->material.metallic = 0.0f;
 
-        if (name.find("Yellow") != std::string::npos ||
-            name.find("Platform") != std::string::npos) {
-            object->material.roughness = 0.45f;
+        if (name.find("Wall") != std::string::npos ||
+            name.find("Concrete") != std::string::npos ||
+            name.find("Stair") != std::string::npos ||
+            name.find("Pedestal Body") != std::string::npos ||
+            name.find("Deck") != std::string::npos) {
+            object->material.roughness = 0.88f;
         }
 
         if (name == "Arena Floor") {
-            object->material.roughness = 0.85f;
+            // Polished architectural concrete: broad highlights without
+            // making the floor look like a mirror.
+            object->material.roughness = 0.34f;
+            object->material.metallic = 0.025f;
         }
 
-        if (name.find("Wall") != std::string::npos) {
-            object->material.roughness = 0.9f;
+        if (name.find("Floor Joint") == 0) {
+            object->material.roughness = 0.78f;
+        }
+
+        if (name.find("Yellow") != std::string::npos ||
+            name.find("Gold") != std::string::npos ||
+            name.find("Portal") != std::string::npos) {
+            object->material.roughness = 0.27f;
+            object->material.metallic = 0.12f;
+        }
+
+        if (name.find("Trim") != std::string::npos) {
+            object->material.roughness = 0.22f;
+            object->material.metallic = 0.18f;
+        }
+
+        if (name.find("Pedestal Top") != std::string::npos) {
+            object->material.roughness = 0.30f;
+            object->material.metallic = 0.035f;
         }
     }
+
+    return objectId;
 }
 
-void addMannequin(Scene& scene, Vec3 origin, const std::string& prefix) {
-    Color body = makeColor(0.42f, 0.44f, 0.47f);
-    Color head = makeColor(0.58f, 0.59f, 0.61f);
-    Color joints = makeColor(0.34f, 0.36f, 0.39f);
-
-    addObject(scene, prefix + " Torso", PrimitiveType::Cube,
-        {origin.x, origin.y + 1.05f, origin.z},
-        {0.48f, 0.72f, 0.25f}, body);
-
-    addObject(scene, prefix + " Head", PrimitiveType::Sphere,
-        {origin.x, origin.y + 1.68f, origin.z},
-        {0.25f, 0.28f, 0.25f}, head);
-
-    addObject(scene, prefix + " Left Arm", PrimitiveType::Cylinder,
-        {origin.x - 0.34f, origin.y + 1.08f, origin.z},
-        {0.12f, 0.48f, 0.12f}, body,
-        {0.0f, 0.0f, -12.0f});
-
-    addObject(scene, prefix + " Right Arm", PrimitiveType::Cylinder,
-        {origin.x + 0.34f, origin.y + 1.08f, origin.z},
-        {0.12f, 0.48f, 0.12f}, body,
-        {0.0f, 0.0f, 12.0f});
-
-    addObject(scene, prefix + " Left Leg", PrimitiveType::Cylinder,
-        {origin.x - 0.14f, origin.y + 0.38f, origin.z},
-        {0.14f, 0.42f, 0.14f}, joints);
-
-    addObject(scene, prefix + " Right Leg", PrimitiveType::Cylinder,
-        {origin.x + 0.14f, origin.y + 0.38f, origin.z},
-        {0.14f, 0.42f, 0.14f}, joints);
+void addCube(
+    Scene& scene,
+    const std::string& name,
+    Vec3 position,
+    Vec3 size,
+    Color color,
+    Vec3 rotation = Vec3(0.0f, 0.0f, 0.0f)
+) {
+    addObject(scene, name, PrimitiveType::Cube,
+              position, size, color, rotation);
 }
 
+void addRamp(
+    Scene& scene,
+    const std::string& name,
+    float x,
+    float z
+) {
+    // PrimitiveBuilder::createRamp rises toward local +Z. Rotate 180 degrees
+    // around Y so its high end meets the raised rear-side platform.
+    addObject(scene, name, PrimitiveType::Ramp,
+        Vec3(x, 1.50f, z),
+        Vec3(6.2f, 3.0f, 7.0f),
+        makeColor(0.99f, 0.62f, 0.035f),
+        Vec3(0.0f, 180.0f, 0.0f));
 }
+
+} // namespace
 
 void SceneFactory::buildDefaultScene(Scene& scene) {
     scene.clear();
 
-    const Color concrete = makeColor(0.31f, 0.33f, 0.36f);
-    const Color wallColor = makeColor(0.43f, 0.46f, 0.50f);
-    const Color tileJoint = makeColor(0.24f, 0.26f, 0.29f);
-    const Color yellow = makeColor(0.98f, 0.63f, 0.055f);
-    const Color gold = makeColor(0.98f, 0.77f, 0.12f);
-    const Color blue = makeColor(0.12f, 0.34f, 0.62f);
-    const Color dark = makeColor(0.10f, 0.13f, 0.17f);
-    const Color light = makeColor(0.68f, 0.71f, 0.75f);
+    const Color floor = makeColor(0.47f, 0.47f, 0.46f);
+    const Color concrete = makeColor(0.43f, 0.44f, 0.45f);
+    const Color concreteDark = makeColor(0.34f, 0.35f, 0.36f);
+    const Color grout = makeColor(0.22f, 0.23f, 0.24f);
+    const Color yellow = makeColor(1.00f, 0.63f, 0.025f);
+    const Color gold = makeColor(1.00f, 0.76f, 0.12f);
+    const Color pedestalTop = makeColor(0.73f, 0.72f, 0.68f);
 
-    // Concrete test arena and raised perimeter walls.
+    // Large seamless courtyard slab. The renderer supplies fine concrete
+    // grain and the authored slab joints below provide readable tile scale.
     addObject(scene, "Arena Floor", PrimitiveType::Cube,
-        {0.0f, -0.28f, 0.0f}, {16.0f, 0.28f, 16.0f}, concrete);
-    addObject(scene, "North Wall", PrimitiveType::Cube,
-        {0.0f, 1.35f, -15.7f}, {16.0f, 1.35f, 0.30f}, wallColor);
-    addObject(scene, "South Wall", PrimitiveType::Cube,
-        {0.0f, 1.35f, 15.7f}, {16.0f, 1.35f, 0.30f}, wallColor);
-    addObject(scene, "West Wall", PrimitiveType::Cube,
-        {-15.7f, 1.35f, 0.0f}, {0.30f, 1.35f, 16.0f}, wallColor);
-    addObject(scene, "East Wall", PrimitiveType::Cube,
-        {15.7f, 1.35f, 0.0f}, {0.30f, 1.35f, 16.0f}, wallColor);
+        Vec3(0.0f, -0.18f, 0.0f),
+        Vec3(38.0f, 0.36f, 42.0f), floor);
 
-    // Subtle concrete slab joints are part of the example environment, not the editor grid.
-    for (int i = -2; i <= 2; ++i) {
-        const float offset = static_cast<float>(i) * 5.0f;
-        addObject(scene, "Floor Joint X " + std::to_string(i + 3),
-            PrimitiveType::Cube, {0.0f, 0.008f, offset},
-            {15.7f, 0.008f, 0.018f}, tileJoint);
-        addObject(scene, "Floor Joint Z " + std::to_string(i + 3),
-            PrimitiveType::Cube, {offset, 0.008f, 0.0f},
-            {0.018f, 0.008f, 15.7f}, tileJoint);
+    // Tall side walls. The front is intentionally open so the viewport camera
+    // can sit inside the arena and show the floor leading toward the gateway.
+    addCube(scene, "West Concrete Wall",
+        Vec3(-18.65f, 2.80f, -0.5f),
+        Vec3(0.70f, 5.60f, 41.0f), concrete);
+    addCube(scene, "East Concrete Wall",
+        Vec3(18.65f, 2.80f, -0.5f),
+        Vec3(0.70f, 5.60f, 41.0f), concrete);
+
+    // Rear wall is split to create a real open entrance rather than a yellow
+    // rectangle floating in front of an uninterrupted wall.
+    addCube(scene, "North West Concrete Wall",
+        Vec3(-12.10f, 2.80f, -20.35f),
+        Vec3(13.10f, 5.60f, 0.70f), concrete);
+    addCube(scene, "North East Concrete Wall",
+        Vec3(12.10f, 2.80f, -20.35f),
+        Vec3(13.10f, 5.60f, 0.70f), concrete);
+
+    // Concrete wall bases and top coping give the arena perimeter depth.
+    addCube(scene, "West Wall Base",
+        Vec3(-18.20f, 0.34f, -0.5f),
+        Vec3(0.24f, 0.68f, 40.8f), concreteDark);
+    addCube(scene, "East Wall Base",
+        Vec3(18.20f, 0.34f, -0.5f),
+        Vec3(0.24f, 0.68f, 40.8f), concreteDark);
+    addCube(scene, "West Wall Cap",
+        Vec3(-18.65f, 5.66f, -0.5f),
+        Vec3(0.92f, 0.22f, 41.0f), concreteDark);
+    addCube(scene, "East Wall Cap",
+        Vec3(18.65f, 5.66f, -0.5f),
+        Vec3(0.92f, 0.22f, 41.0f), concreteDark);
+
+    // Rectangular yellow portal frame at the back of the arena.
+    addCube(scene, "Yellow Portal Left",
+        Vec3(-5.55f, 2.72f, -19.72f),
+        Vec3(0.82f, 5.25f, 0.90f), yellow);
+    addCube(scene, "Yellow Portal Right",
+        Vec3(5.55f, 2.72f, -19.72f),
+        Vec3(0.82f, 5.25f, 0.90f), yellow);
+    addCube(scene, "Yellow Portal Header",
+        Vec3(0.0f, 5.30f, -19.72f),
+        Vec3(11.90f, 0.82f, 0.90f), yellow);
+    addCube(scene, "Portal Inner Gold Trim",
+        Vec3(0.0f, 4.75f, -19.18f),
+        Vec3(10.55f, 0.12f, 0.10f), gold);
+
+    // Raised rear stage and its long gold edge line.
+    addCube(scene, "Rear Raised Deck",
+        Vec3(0.0f, 0.48f, -17.35f),
+        Vec3(30.0f, 0.96f, 4.80f), concreteDark);
+    addCube(scene, "Rear Gold Deck Trim",
+        Vec3(0.0f, 0.99f, -14.92f),
+        Vec3(29.5f, 0.12f, 0.18f), gold);
+
+    // Wide, evenly spaced center stairs connecting the courtyard to the deck.
+    for (int step = 0; step < 4; ++step) {
+        const float height = 0.24f * static_cast<float>(step + 1);
+        const float z = -11.30f - 1.15f * static_cast<float>(step);
+        addCube(scene, "Center Stair " + std::to_string(step + 1),
+            Vec3(0.0f, height * 0.5f, z),
+            Vec3(6.40f, height, 1.20f), concrete);
+        addCube(scene, "Center Stair Gold Nosing " + std::to_string(step + 1),
+            Vec3(0.0f, height + 0.012f, z + 0.57f),
+            Vec3(6.40f, 0.035f, 0.08f), gold);
     }
 
-    // Central presentation plinth and circular pedestal.
-    addObject(scene, "Central Yellow Platform", PrimitiveType::Cube,
-        {0.0f, 0.36f, 0.0f}, {3.3f, 0.36f, 3.3f}, yellow);
-    addObject(scene, "Central Round Pedestal", PrimitiveType::Cylinder,
-        {0.0f, 0.94f, 0.0f}, {1.85f, 0.20f, 1.85f}, gold);
+    // Matching left/right ramps and raised landing platforms.
+    addRamp(scene, "Yellow Left Ramp", -11.35f, -5.75f);
+    addRamp(scene, "Yellow Right Ramp", 11.35f, -5.75f);
+    addCube(scene, "Yellow Left Ramp Landing",
+        Vec3(-11.35f, 2.82f, -10.15f),
+        Vec3(6.70f, 0.38f, 2.35f), yellow);
+    addCube(scene, "Yellow Right Ramp Landing",
+        Vec3(11.35f, 2.82f, -10.15f),
+        Vec3(6.70f, 0.38f, 2.35f), yellow);
 
-    // Yellow modular obstacles for testing scale, collision, lighting and shadows.
-    addObject(scene, "Yellow Block A", PrimitiveType::Cube,
-        {-7.0f, 0.80f, -6.0f}, {1.45f, 0.80f, 1.45f}, yellow);
-    addObject(scene, "Yellow Block B", PrimitiveType::Cube,
-        {7.0f, 0.55f, -6.0f}, {1.15f, 0.55f, 1.15f}, gold);
-    addObject(scene, "Yellow Cylinder", PrimitiveType::Cylinder,
-        {-7.0f, 0.90f, 6.0f}, {0.90f, 0.90f, 0.90f}, gold);
-    addObject(scene, "Yellow Sphere", PrimitiveType::Sphere,
-        {7.0f, 1.05f, 6.0f}, {1.05f, 1.05f, 1.05f}, yellow);
-    addObject(scene, "Yellow Ramp", PrimitiveType::Ramp,
-        {-3.8f, 0.70f, -8.5f}, {2.2f, 0.70f, 1.6f}, yellow);
-    addObject(scene, "Yellow Wedge", PrimitiveType::Wedge,
-        {4.0f, 0.72f, 8.0f}, {1.8f, 0.72f, 1.8f}, gold,
-        {0.0f, 24.0f, 0.0f});
+    // Central circular pedestal: dark concrete body, gold perimeter ring,
+    // and a lighter stone top surface.
+    addObject(scene, "Central Pedestal Body", PrimitiveType::Cylinder,
+        Vec3(0.0f, 0.58f, 0.15f),
+        Vec3(9.20f, 1.16f, 9.20f), concreteDark);
+    addObject(scene, "Central Pedestal Gold Trim", PrimitiveType::Cylinder,
+        Vec3(0.0f, 1.18f, 0.15f),
+        Vec3(9.42f, 0.18f, 9.42f), gold);
+    addObject(scene, "Central Pedestal Top", PrimitiveType::Cylinder,
+        Vec3(0.0f, 1.29f, 0.15f),
+        Vec3(8.98f, 0.12f, 8.98f), pedestalTop);
 
-    // Raised steps, beam and contrasting reference shapes.
-    addObject(scene, "Platform Step 1", PrimitiveType::Cube,
-        {-10.0f, 0.20f, 0.0f}, {1.6f, 0.20f, 2.2f}, yellow);
-    addObject(scene, "Platform Step 2", PrimitiveType::Cube,
-        {-10.0f, 0.55f, 0.0f}, {1.2f, 0.35f, 1.7f}, gold);
-    addObject(scene, "Blue Reference Cube", PrimitiveType::Cube,
-        {0.0f, 1.10f, -10.0f}, {0.75f, 0.75f, 0.75f}, blue);
-    addObject(scene, "Concrete Reference Sphere", PrimitiveType::Sphere,
-        {10.0f, 0.85f, 0.0f}, {0.85f, 0.85f, 0.85f}, light);
-    addObject(scene, "Dark Reference Cylinder", PrimitiveType::Cylinder,
-        {0.0f, 0.90f, 10.0f}, {0.75f, 0.90f, 0.75f}, dark);
+    // Rear ledge blocks and small test props, intentionally arranged in a
+    // balanced composition around the portal and paired ramps.
+    addCube(scene, "Yellow Rear Block Left",
+        Vec3(-14.00f, 1.80f, -14.10f),
+        Vec3(2.20f, 1.80f, 2.20f), yellow);
+    addCube(scene, "Yellow Rear Block Right",
+        Vec3(14.00f, 1.80f, -14.10f),
+        Vec3(2.20f, 1.80f, 2.20f), yellow);
+    addCube(scene, "Yellow Portal Side Block Left",
+        Vec3(-7.45f, 0.78f, -13.20f),
+        Vec3(1.80f, 1.56f, 1.80f), gold);
+    addCube(scene, "Yellow Portal Side Block Right",
+        Vec3(7.45f, 0.78f, -13.20f),
+        Vec3(1.80f, 1.56f, 1.80f), gold);
 
-    // Four corner posts make the arena scale and boundary easy to read.
-    addObject(scene, "Yellow Corner Post NW", PrimitiveType::Cube,
-        {-13.7f, 1.5f, -13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
-    addObject(scene, "Yellow Corner Post NE", PrimitiveType::Cube,
-        {13.7f, 1.5f, -13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
-    addObject(scene, "Yellow Corner Post SW", PrimitiveType::Cube,
-        {-13.7f, 1.5f, 13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
-    addObject(scene, "Yellow Corner Post SE", PrimitiveType::Cube,
-        {13.7f, 1.5f, 13.7f}, {0.35f, 1.5f, 0.35f}, yellow);
+    addCube(scene, "Yellow Courtyard Block Left",
+        Vec3(-7.25f, 0.62f, 3.60f),
+        Vec3(1.80f, 1.24f, 1.80f), yellow);
+    addCube(scene, "Yellow Courtyard Block Right",
+        Vec3(7.25f, 0.62f, 3.60f),
+        Vec3(1.80f, 1.24f, 1.80f), yellow);
 
-    addMannequin(scene, {10.0f, 0.0f, -10.0f}, "Arena Mannequin");
+    // Foreground actor sized for normal selection, move, rotate and scale tests.
+    const uint32_t heroCube = addObject(scene, "Hero Selection Cube",
+        PrimitiveType::Cube,
+        Vec3(7.60f, 1.05f, 9.20f),
+        Vec3(2.10f, 2.10f, 2.10f), yellow);
+    addCube(scene, "Blue Reference Cube",
+        Vec3(-7.60f, 0.70f, 9.20f),
+        Vec3(1.40f, 1.40f, 1.40f),
+        makeColor(0.10f, 0.30f, 0.62f));
 
-    // The example opens as a clean, unselected scene so the arena is unobstructed.
-    scene.deselect();
+    // True floor joints at architectural slab intervals. The editor grid stays
+    // disabled; these are part of the arena's own concrete floor construction.
+    for (int i = -4; i <= 4; ++i) {
+        const float offset = static_cast<float>(i) * 4.50f;
+        addCube(scene, "Floor Joint X " + std::to_string(i + 4),
+            Vec3(offset, 0.008f, 0.0f),
+            Vec3(0.025f, 0.018f, 41.6f), grout);
+        addCube(scene, "Floor Joint Z " + std::to_string(i + 4),
+            Vec3(0.0f, 0.008f, offset),
+            Vec3(37.6f, 0.018f, 0.025f), grout);
+    }
+
+    // A deliberate active test object makes the orange editor outline visible
+    // on entry; the Android move gizmo still follows the tap-to-reveal rule.
+    scene.select(heroCube);
 }
 
-}
+} // namespace nova
