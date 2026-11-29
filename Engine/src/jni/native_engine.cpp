@@ -673,7 +673,7 @@ Java_com_novaingine_v2_NativeBridge_nativeInit(
     gRenderer.setViewportEnabled(true);
     gRenderer.setViewMode(0);
 
-    applyShowFlags(31);
+    applyShowFlags(30);
 
     gInitialized = true;
     startSculptWorker();
@@ -2850,6 +2850,10 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     gSculptMeshId = 0;
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
     nova::SceneFactory::buildDefaultScene(gScene);
+    // The Arena Example always opens in the clean lit editor view, regardless
+    // of the view mode or show flags used in the previously open project.
+    gRenderer.setViewMode(0);
+    applyShowFlags(30); // shadows, sky, characters and statistics; editor grid off.
     gCustomMeshes.clear();
     gSculptMasks.clear();
     gRenderer.releaseAllMeshes();
