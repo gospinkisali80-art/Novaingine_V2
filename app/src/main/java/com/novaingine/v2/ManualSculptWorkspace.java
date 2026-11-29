@@ -1423,32 +1423,44 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 .setNegativeButton("Close",null).show();
     }
 
-    private void showTextureImageSaveDialog() {
+    public boolean importTexturePixels(int[] pixels,int width,int height) {
+        if(pixels==null||width<1||height<1||pixels.length!=(long)width*height)return false;
+        if(meshyViewport==null)return false;
+        checkpointMeshEdit();
+        meshyViewport.getDocumentCore().setTexturePixels(pixels,width,height);
+        meshyViewport.refreshFromDocument();
+        if(status!=null)status.setText("Texture Paint | Loaded "+width+" × "+height+" image");
+        return true;
+    }
+
+    public boolean writeTexturePng(java.io.OutputStream output) throws java.io.IOException {
+        if(output==null||meshyViewport==null)return false;
         Meshy3DCore core=meshyViewport.getDocumentCore();
         int[] pixels=core.getTexturePixelsUnsafe();
         int width=core.getTextureWidth(),height=core.getTextureHeight();
-        if(pixels==null||width<1||height<1){
-            Toast.makeText(activity,"There is no active texture to save.",Toast.LENGTH_SHORT).show();
+        if(pixels==null||width<1||height<1)return false;
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(
+                pixels,width,height,android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            if(!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output))
+                throw new java.io.IOException("PNG encoding failed");
+            output.flush();
+            return true;
+        } finally {
+            if(!bitmap.isRecycled())bitmap.recycle();
+        }
+    }
+
+    private void showTextureImageSaveDialog() {
+        Meshy3DCore core=meshyViewport.getDocumentCore();
+        if(!core.hasTexture()){
+            Toast.makeText(activity,"Create or open a texture first.",Toast.LENGTH_SHORT).show();
             return;
         }
-        android.graphics.Bitmap bitmap=null;
-        try {
-            bitmap=android.graphics.Bitmap.createBitmap(pixels,width,height,android.graphics.Bitmap.Config.ARGB_8888);
-            File directory=new File(activity.getFilesDir(),"Meshy3D/Textures");
-            if(!directory.exists()&&!directory.mkdirs())throw new java.io.IOException("Cannot create texture folder");
-            File output=new File(directory,"Texture-"+System.currentTimeMillis()+".png");
-            try(java.io.FileOutputStream stream=new java.io.FileOutputStream(output)){
-                if(!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream))
-                    throw new java.io.IOException("PNG encoding failed");
-                stream.flush();
-            }
-            status.setText("Texture Paint | Saved "+width+" × "+height+" PNG: "+output.getAbsolutePath());
-            Toast.makeText(activity,"Texture saved as PNG",Toast.LENGTH_SHORT).show();
-        } catch(Exception error) {
-            status.setText("Texture Paint | Save failed: "+error.getMessage());
-            Toast.makeText(activity,"Texture save failed",Toast.LENGTH_SHORT).show();
-        } finally {
-            if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();
+        if(activity instanceof MainActivity){
+            ((MainActivity)activity).saveMeshyTextureImageAs();
+        }else{
+            Toast.makeText(activity,"Texture file saving requires the Meshy3D file picker.",Toast.LENGTH_SHORT).show();
         }
     }
 
