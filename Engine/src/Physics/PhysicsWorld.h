@@ -126,7 +126,13 @@ public:
             if (object.primitive == PrimitiveType::Plane) continue;
 
             const Aabb box = boundsFor(object);
-            if (box.valid && overlapsBody(x, foot, z, box)) return true;
+            if (!box.valid) continue;
+            // Decorative floor seams, trim strips and other shallow surface
+            // details must not become invisible vertical barriers around the
+            // player. They remain visible and can still provide ground contact.
+            const float objectHeight=box.max.y-box.min.y;
+            if(objectHeight<=0.12f)continue;
+            if (overlapsBody(x, foot, z, box)) return true;
         }
         return false;
     }
