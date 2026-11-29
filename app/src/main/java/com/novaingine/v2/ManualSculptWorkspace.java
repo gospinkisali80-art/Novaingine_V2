@@ -670,13 +670,43 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         sculptStrokeMethodUi=w;updateSculptViewport();
                         status.setText("Sculpting | Stroke method: "+methods[w]);d.dismiss();
                     }).setNegativeButton("Cancel",null).show();
+        } else if ("Uniform Subdivide".equals(item)) {
+            new android.app.AlertDialog.Builder(activity).setTitle("Sculpt Mesh Resolution")
+                    .setItems(new String[]{"1 level • ×4 quads","2 levels • ×16 quads","3 levels • ×64 quads"},(d,w)->{
+                        checkpointMeshEdit();
+                        for(int level=0;level<=w;level++)meshyViewport.subdivideSelected();
+                        status.setText("Sculpting | Uniform subdivision level "+(w+1)+" applied • "+
+                                meshyViewport.getVertexCount()+" vertices");
+                    }).show();
+        } else if ("Catmull-Clark Detail".equals(item)) {
+            new android.app.AlertDialog.Builder(activity).setTitle("Catmull-Clark Sculpt Detail")
+                    .setItems(new String[]{"Level 1","Level 2","Level 3"},(d,w)->{
+                        checkpointMeshEdit();meshyViewport.subdivideCatmullClark(w+1);
+                        status.setText("Sculpting | Catmull-Clark detail level "+(w+1)+" applied • "+
+                                meshyViewport.getVertexCount()+" vertices");
+                    }).show();
+        } else if ("Clear Mask".equals(item) || "Invert Mask".equals(item)) {
+            checkpointMeshEdit();
+            Meshy3DCore core=meshyViewport.getDocumentCore();
+            float[] mask=core.getSculptMask();
+            for(int i=0;i<mask.length;i++)mask[i]="Invert Mask".equals(item)?1f-mask[i]:0f;
+            core.setSculptMask(mask);
+            meshyViewport.refreshFromDocument();
+            status.setText("Sculpting | "+item+" completed");
         } else if ("Dyntopo / Remesh options".equals(item)) {
             new android.app.AlertDialog.Builder(activity).setTitle("Mesh Detail")
-                    .setItems(new String[]{"Uniform Subdivide","Smooth Detail","Information"},(d,w)->{
-                        if(w==0){checkpointMeshEdit();meshyViewport.subdivideSelected();status.setText("Sculpting | Uniform mesh subdivision applied");}
-                        else if(w==1){showSculptSlider("Detail smoothing",0.05f,.8f,.25f,value->{checkpointMeshEdit();meshyViewport.smoothMesh(value,2);});}
+                    .setItems(new String[]{"Uniform Subdivide","Catmull-Clark Detail",
+                            "Smooth Detail","Clear Mask","Invert Mask","Information"},(d,w)->{
+                        if(w==0)handleSculptPanelItem("Uniform Subdivide");
+                        else if(w==1)handleSculptPanelItem("Catmull-Clark Detail");
+                        else if(w==2)showSculptSlider("Detail smoothing",0.05f,.8f,.25f,value->{
+                            checkpointMeshEdit();meshyViewport.smoothMesh(value,2);
+                        });
+                        else if(w==3)handleSculptPanelItem("Clear Mask");
+                        else if(w==4)handleSculptPanelItem("Invert Mask");
                         else new android.app.AlertDialog.Builder(activity).setTitle("Mesh Detail")
-                                .setMessage("Current mesh: "+meshyViewport.getVertexCount()+" vertices, "+meshyViewport.getFaceCount()+" faces. Adaptive Dyntopo and voxel remeshing are not implemented yet.")
+                                .setMessage("Current mesh: "+meshyViewport.getVertexCount()+" vertices, "+
+                                        meshyViewport.getFaceCount()+" faces. Uniform and Catmull-Clark subdivision are supported. Adaptive Dyntopo and voxel remeshing require a separate remeshing system and are not available in this build.")
                                 .setPositiveButton("OK",null).show();
                     }).show();
         }
@@ -3624,7 +3654,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 rightTitle = "Brush Settings";
                 rightItems = new String[]{"Radius", "Strength", "Falloff", "Pressure", "Symmetry", "Add / Subtract"};
                 bottomTitle = "Sculpt Options";
-                bottomItems = new String[]{"Brush Preview", "Stroke Method", "Dyntopo / Remesh options"};
+                bottomItems = new String[]{"Brush Preview", "Stroke Method", "Uniform Subdivide",
+                        "Catmull-Clark Detail", "Clear Mask", "Invert Mask", "Dyntopo / Remesh options"};
                 break;
             case 3:
                 tools = new String[]{"Select", "Select Linked", "Select Pinned", "Move UV", "Rotate UV", "Scale UV", "Mirror X", "Mirror Y", "Pin", "Unpin", "Mark Seam", "Clear Seam", "Unwrap", "Smart UV Project", "Lightmap Pack", "Follow Active Quads", "Minimize Stretch", "Average Islands Scale", "Pack Islands", "Align X", "Align Y", "Straighten", "Stitch", "Weld", "Export UV Layout"};
