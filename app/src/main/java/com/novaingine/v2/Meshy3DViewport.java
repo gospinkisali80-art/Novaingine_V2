@@ -1496,22 +1496,26 @@ public final class Meshy3DViewport extends View {
         if (showFloorGrid) {
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1f);
-        for(int i=-12;i<=12;i++){
-            int grid=i==0?0xFF6B747D:0xFF3B424A;
+        // Broad Blender-style floor grid: 80-unit span, 1-unit minor spacing,
+        // and stronger 5-unit divisions so the workspace remains readable while orbiting.
+        for(int i=-40;i<=40;i++){
+            int grid=i%5==0?0xFF4A535E:0xFF39414A;
             paint.setColor(grid);
-            float[] a=project(i*0.5f,-1.12f,-6,cx,cy,unit);
-            float[] b=project(i*0.5f,-1.12f,6,cx,cy,unit);
+            paint.setStrokeWidth(i%5==0?1.25f:0.8f);
+            float coordinate=i;
+            float[] a=project(coordinate,-1.12f,-40,cx,cy,unit);
+            float[] b=project(coordinate,-1.12f,40,cx,cy,unit);
             canvas.drawLine(a[0],a[1],b[0],b[1],paint);
-            float[] c=project(-6,-1.12f,i*0.5f,cx,cy,unit);
-            float[] d=project(6,-1.12f,i*0.5f,cx,cy,unit);
+            float[] c=project(-40,-1.12f,coordinate,cx,cy,unit);
+            float[] d=project(40,-1.12f,coordinate,cx,cy,unit);
             canvas.drawLine(c[0],c[1],d[0],d[1],paint);
         }
         paint.setStrokeWidth(2.0f);
         paint.setColor(0xFFB34E50);
-        float[] x1=project(-6,-1.115f,0,cx,cy,unit), x2=project(6,-1.115f,0,cx,cy,unit);
+        float[] x1=project(-40,-1.115f,0,cx,cy,unit), x2=project(40,-1.115f,0,cx,cy,unit);
         canvas.drawLine(x1[0],x1[1],x2[0],x2[1],paint);
         paint.setColor(0xFF55A879);
-        float[] y1=project(0,-1.11f,-6,cx,cy,unit), y2=project(0,-1.11f,6,cx,cy,unit);
+        float[] y1=project(0,-1.11f,-40,cx,cy,unit), y2=project(0,-1.11f,40,cx,cy,unit);
         canvas.drawLine(y1[0],y1[1],y2[0],y2[1],paint);
         }
 
