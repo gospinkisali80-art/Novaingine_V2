@@ -510,6 +510,17 @@ void frameAllObjects() {
     gCamera.farPlane = std::max(180.0f, distance + sceneRadius * 4.0f);
 }
 
+void frameNewProjectView() {
+    // Keep the starter object in the lower-middle of the view while exposing
+    // a wide horizon, blue sky, cloud field and the sun disc above it.
+    gCamera.fieldOfView = 60.0f;
+    gCamera.nearPlane = 0.05f;
+    gCamera.farPlane = 650.0f;
+    gCamera.position = nova::Vec3(4.2f, 3.2f, 7.0f);
+    const nova::Vec3 target(0.0f, 2.7f, 0.0f);
+    setCameraDirection(target - gCamera.position);
+}
+
 void frameArenaView() {
     // This is a deliberately low, centered editor composition rather than an
     // isometric "fit everything" view. It keeps the pedestal, matched ramps,
@@ -2817,8 +2828,10 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     gRenderer.setViewMode(0);
     nova::Transform groundTransform;
     groundTransform.position = nova::Vec3(0.0f, -0.12f, 0.0f);
-    groundTransform.scale = nova::Vec3(100.0f, 0.20f, 100.0f);
-    const nova::Color groundColor(0.27f, 0.29f, 0.32f, 1.0f);
+    // A very large world floor: it extends beyond the normal editor view
+    // so the viewport never shows a small test platform or a floating cube.
+    groundTransform.scale = nova::Vec3(400.0f, 0.20f, 400.0f);
+    const nova::Color groundColor(0.39f, 0.41f, 0.44f, 1.0f);
     const uint32_t groundId = gScene.addObject(
         "Ground", nova::PrimitiveType::Cube, groundTransform, groundColor
     );
@@ -2830,7 +2843,8 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
 
     // Meshy3D starts each new project with a visible, selectable default cube.
     nova::Transform cubeTransform;
-    cubeTransform.position = nova::Vec3(0.0f, 1.0f, 0.0f);
+    // The starter cube rests directly on the ground surface.
+    cubeTransform.position = nova::Vec3(0.0f, 0.50f, 0.0f);
     cubeTransform.scale = nova::Vec3(1.0f, 1.0f, 1.0f);
     const nova::Color cubeColor(0.72f, 0.76f, 0.82f, 1.0f);
     const uint32_t cubeId = gScene.addObject(
@@ -2855,8 +2869,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
 
     // Frame the starter cube, not the 200-unit ground slab. This aims the
     // camera downward at the object and guarantees a visible first viewport.
-    gCamera.reset();
-    frameAllObjects();
+    frameNewProjectView();
 
     gPhysicsEnabled = false;
     gVerticalVelocity = 0.0f;
