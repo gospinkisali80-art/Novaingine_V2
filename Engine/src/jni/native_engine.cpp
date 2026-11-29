@@ -488,11 +488,24 @@ void frameAllObjects() {
 
     const nova::Vec3 center = (minimum + maximum) * 0.5f;
     const nova::Vec3 half = (maximum - minimum) * 0.5f;
-    const float sceneRadius = std::max({half.x, half.y, half.z, 1.0f});
-    const float distance = sceneRadius * 3.35f + 4.0f;
+
+    // Fit the complete visible bounds to the actual viewport frustum.
+    // The previous max-axis * 3.35 rule placed large scenes much too far away.
+    const float sceneRadius = std::max(nova::length(half), 0.75f);
+    const float aspect = std::max(
+        static_cast<float>(gViewportWidth) /
+            static_cast<float>(std::max(gViewportHeight, 1)),
+        0.1f);
+    const float verticalHalfFov = radians(gCamera.fieldOfView * 0.5f);
+    const float horizontalHalfFov = std::atan(
+        std::tan(verticalHalfFov) * aspect);
+    const float limitingHalfFov = std::max(
+        std::min(verticalHalfFov, horizontalHalfFov), radians(8.0f));
+    const float distance = (sceneRadius / std::sin(limitingHalfFov)) * 1.12f;
     const nova::Vec3 viewDirection = nova::normalize(nova::Vec3(0.72f, 0.50f, 1.0f));
     gCamera.position = center + viewDirection * distance;
     setCameraDirection(center - gCamera.position);
+    gCamera.farPlane = std::max(180.0f, distance + sceneRadius * 4.0f);
 }
 
 void setCameraPreset(int view) {
@@ -2822,7 +2835,12 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     gUndoStack.clear();
     gRedoStack.clear();
     gRenderer.releaseAllMeshes();
+
+    // Frame the starter cube, not the 200-unit ground slab. This aims the
+    // camera downward at the object and guarantees a visible first viewport.
     gCamera.reset();
+    frameAllObjects();
+
     gPhysicsEnabled = false;
     gVerticalVelocity = 0.0f;
     gPhysicsGrounded = false;
