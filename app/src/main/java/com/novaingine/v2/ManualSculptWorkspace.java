@@ -3261,9 +3261,10 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     /** HSV colour wheel: hue around the rim, saturation from centre to rim. */
     private final class MeshyColorWheel extends View {
-        private final Paint wheelPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shadePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wheelPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         private final Paint markerPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private android.graphics.Bitmap wheelBitmap;
+        private int bitmapSize=0;
         private final int[] hueColors={
                 0xFFFF0000,0xFFFFFF00,0xFF00FF00,0xFF00FFFF,
                 0xFF0000FF,0xFFFF00FF,0xFFFF0000};
@@ -3276,14 +3277,14 @@ public final class ManualSculptWorkspace extends FrameLayout {
             super(activity);
             float[] hsv=new float[3];
             Color.colorToHSV(initialColor,hsv);
-            hue=hsv[0];saturation=hsv[1];value=Math.max(.12f,hsv[2]);
+            hue=hsv[0];saturation=hsv[1];value=Math.max(0f,Math.min(1f,hsv[2]));
             updateColor();
             setLayerType(View.LAYER_TYPE_SOFTWARE,null);
         }
         void setListener(java.util.function.IntConsumer callback){listener=callback;}
         int getColor(){return color;}
         void setBrightness(float brightness){
-            value=Math.max(.12f,Math.min(1f,brightness));
+            value=Math.max(0f,Math.min(1f,brightness));
             updateColor();
         }
         private void updateColor(){
@@ -3291,29 +3292,43 @@ public final class ManualSculptWorkspace extends FrameLayout {
             if(listener!=null)listener.accept(color);
             invalidate();
         }
+        @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
+            super.onSizeChanged(width,height,oldWidth,oldHeight);
+            int size=Math.max(64,Math.min(width,height));
+            if(size==bitmapSize&&wheelBitmap!=null)return;
+            if(wheelBitmap!=null)wheelBitmap.recycle();
+            bitmapSize=size;
+            wheelBitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888);
+            float wheelRadius=size*.5f-2f,cx=size*.5f,cy=size*.5f;
+            for(int py=0;py<size;py++)for(int px=0;px<size;px++){
+                float dx=px+.5f-cx,dy=py+.5f-cy;
+                float distance=(float)Math.hypot(dx,dy);
+                if(distance>wheelRadius){wheelBitmap.setPixel(px,py,Color.TRANSPARENT);continue;}
+                float sampleHue=(float)Math.toDegrees(Math.atan2(dy,dx))+90f;
+                sampleHue=(sampleHue%360f+360f)%360f;
+                float sampleSaturation=Math.min(1f,distance/wheelRadius);
+                wheelBitmap.setPixel(px,py,Color.HSVToColor(new float[]{sampleHue,sampleSaturation,1f}));
+            }
+        }
         @Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);
             centerX=getWidth()*.5f;centerY=getHeight()*.5f;
             radius=Math.max(1f,Math.min(getWidth(),getHeight())*.5f-dp(13));
-            wheelPaint.setShader(new android.graphics.SweepGradient(centerX,centerY,hueColors,null));
-            canvas.drawCircle(centerX,centerY,radius,wheelPaint);
-            shadePaint.setShader(new android.graphics.RadialGradient(centerX,centerY,radius,
-                    new int[]{0xFFFFFFFF,0x00FFFFFF},new float[]{0f,1f},
-                    android.graphics.Shader.TileMode.CLAMP));
-            canvas.drawCircle(centerX,centerY,radius,shadePaint);
+            if(wheelBitmap!=null){
+                android.graphics.RectF bounds=new android.graphics.RectF(centerX-radius,centerY-radius,
+                        centerX+radius,centerY+radius);
+                canvas.drawBitmap(wheelBitmap,null,bounds,wheelPaint);
+            }
             float angle=(float)Math.toRadians(hue-90f);
             float markerRadius=radius*saturation;
             float mx=centerX+(float)Math.cos(angle)*markerRadius;
             float my=centerY+(float)Math.sin(angle)*markerRadius;
             markerPaint.setStyle(Paint.Style.STROKE);
-            markerPaint.setStrokeWidth(dp(3));
-            markerPaint.setColor(0xFF202020);
+            markerPaint.setStrokeWidth(dp(3));markerPaint.setColor(0xFF202020);
             canvas.drawCircle(mx,my,dp(8),markerPaint);
-            markerPaint.setStrokeWidth(dp(1.5f));
-            markerPaint.setColor(Color.WHITE);
+            markerPaint.setStrokeWidth(dp(1.5f));markerPaint.setColor(Color.WHITE);
             canvas.drawCircle(mx,my,dp(8),markerPaint);
-            markerPaint.setStyle(Paint.Style.FILL);
-            markerPaint.setColor(Color.WHITE);
+            markerPaint.setStyle(Paint.Style.FILL);markerPaint.setColor(Color.WHITE);
             canvas.drawCircle(centerX,centerY,dp(2),markerPaint);
         }
         private void updateFromTouch(float x,float y){
@@ -3370,7 +3385,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         SeekBar brightness=new SeekBar(activity);
         brightness.setMax(100);
         float[] initialHsv=new float[3];Color.colorToHSV(initial,initialHsv);
-        brightness.setProgress(Math.max(12,Math.min(100,Math.round(initialHsv[2]*100))));
+        brightness.setProgress(Math.max(0,Math.min(100,Math.round(initialHsv[2]*100))));
         panel.addView(brightness,new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
         wheel.setListener(color->{
@@ -3381,7 +3396,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         });
         brightness.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             @Override public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
-                wheel.setBrightness(Math.max(12,progress)/100f);
+                wheel.setBrightness(progress/100f);
             }
             @Override public void onStartTrackingTouch(SeekBar bar){}
             @Override public void onStopTrackingTouch(SeekBar bar){}
