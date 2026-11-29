@@ -4090,6 +4090,19 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 });
                 return true;
             }
+            if(!editMode&&code==KeyEvent.KEYCODE_J){
+                checkpointMeshEdit();
+                try{meshyViewport.joinSelectedObjects();refreshModelingOutliner();
+                    status.setText("Modeling | Selected mesh objects joined");}
+                catch(Exception error){showObjectOperationError(error);}
+                return true;
+            }
+            if(!editMode&&code==KeyEvent.KEYCODE_A){
+                checkpointMeshEdit();meshyViewport.applyActiveObjectLocation();
+                meshyViewport.applyActiveObjectRotationAndScale();
+                status.setText("Modeling | All object transforms applied");
+                return true;
+            }
             return false;
         }
 
@@ -4102,6 +4115,12 @@ public final class ManualSculptWorkspace extends FrameLayout {
             modelingNumericAxis=-1;meshyViewport.setKeyboardAxisConstraint(-1);
             meshyViewport.setObjectTransformTool(-1);
             if(status!=null)status.setText("Modeling | Operation cancelled");
+            return true;
+        }
+        if(!editMode&&alt&&(code==KeyEvent.KEYCODE_G||code==KeyEvent.KEYCODE_R||code==KeyEvent.KEYCODE_S)){
+            int transform=code==KeyEvent.KEYCODE_G?0:code==KeyEvent.KEYCODE_R?1:2;
+            checkpointMeshEdit();meshyViewport.clearActiveObjectTransform(transform);
+            status.setText("Modeling | "+(transform==0?"Location":transform==1?"Rotation":"Scale")+" cleared");
             return true;
         }
 
@@ -4123,6 +4142,13 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 checkpointMeshEdit();meshyViewport.duplicateActiveObject(false);
                 refreshModelingOutliner();
                 if(status!=null)status.setText("Modeling | Object duplicated");
+                return true;
+            }
+            if(code==KeyEvent.KEYCODE_J){
+                checkpointMeshEdit();
+                try{meshyViewport.joinSelectedObjects();refreshModelingOutliner();
+                    status.setText("Modeling | Selected mesh objects joined");}
+                catch(Exception error){showObjectOperationError(error);}
                 return true;
             }
             if(code==KeyEvent.KEYCODE_H){
@@ -4165,6 +4191,17 @@ public final class ManualSculptWorkspace extends FrameLayout {
         if(code==KeyEvent.KEYCODE_F){
             checkpointMeshEdit();meshyViewport.fillSelectedBoundary();
             if(status!=null)status.setText("Modeling | Fill applied to selected boundary");
+            return true;
+        }
+        if(code==KeyEvent.KEYCODE_P){
+            checkpointMeshEdit();
+            try{
+                String separated=meshyViewport.separateSelectedFacesToObject();
+                if(separated==null)status.setText("Modeling | Select components before Separate");
+                else{activeEditorMode="Object Mode";if(modeButton!=null)modeButton.setText(activeEditorMode);
+                    meshyViewport.setMeshEditMode(false);meshyViewport.setObjectSelectionEnabled(true);
+                    refreshModelingOutliner();status.setText("Modeling | Selection separated into new object");}
+            }catch(Exception error){showObjectOperationError(error);}
             return true;
         }
         if(code==KeyEvent.KEYCODE_DEL||code==KeyEvent.KEYCODE_FORWARD_DEL){
