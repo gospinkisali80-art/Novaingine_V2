@@ -195,8 +195,8 @@ public:
         for (const SceneObject& object : scene.getObjects()) {
             if (!object.visible || !object.isStatic) continue;
             const Aabb box = boundsFor(object);
-            if (!box.valid || !overlapsHorizontal(
-                    camera.position.x, camera.position.z, box)) {
+            if (!box.valid || box.max.y-box.min.y<=0.12f
+                    || !overlapsHorizontal(camera.position.x,camera.position.z,box)) {
                 continue;
             }
 
