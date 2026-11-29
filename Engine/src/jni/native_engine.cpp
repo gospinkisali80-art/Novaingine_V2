@@ -379,9 +379,9 @@ bool selectObjectAt(float screenX, float screenY) {
         const float originValues[3] = {localOrigin.x, localOrigin.y, localOrigin.z};
         const float directionValues[3] = {localDirection.x, localDirection.y, localDirection.z};
         const float halfExtent[3] = {
-            std::max(0.05f, std::fabs(object.transform.scale.x)),
-            std::max(0.05f, std::fabs(object.transform.scale.y)),
-            std::max(0.05f, std::fabs(object.transform.scale.z))
+            std::max(0.05f, std::fabs(object.transform.scale.x) * 0.5f),
+            std::max(0.05f, std::fabs(object.transform.scale.y) * 0.5f),
+            std::max(0.05f, std::fabs(object.transform.scale.z) * 0.5f)
         };
 
         float nearDistance = 0.0f;
@@ -465,9 +465,11 @@ void frameAllObjects() {
 
     for (const nova::SceneObject& object : objects) {
         if (!object.visible) continue;
-        const float sx = std::fabs(object.transform.scale.x);
-        const float sy = std::fabs(object.transform.scale.y);
-        const float sz = std::fabs(object.transform.scale.z);
+        // PrimitiveBuilder geometry spans local +/-0.5, so transform.scale
+        // is a full dimension, not a half-extent.
+        const float sx = std::fabs(object.transform.scale.x) * 0.5f;
+        const float sy = std::fabs(object.transform.scale.y) * 0.5f;
+        const float sz = std::fabs(object.transform.scale.z) * 0.5f;
         // The large neutral floor in a new project should not force the camera
         // to frame a 200-unit ground slab instead of the editable actors.
         if (object.name == "Ground" && std::max({sx, sy, sz}) > 40.0f) continue;
@@ -506,6 +508,18 @@ void frameAllObjects() {
     gCamera.position = center + viewDirection * distance;
     setCameraDirection(center - gCamera.position);
     gCamera.farPlane = std::max(180.0f, distance + sceneRadius * 4.0f);
+}
+
+void frameArenaView() {
+    // This is a deliberately low, centered editor composition rather than an
+    // isometric "fit everything" view. It keeps the pedestal, matched ramps,
+    // portal and forward floor visible together on the landscape phone display.
+    gCamera.fieldOfView = 50.0f;
+    gCamera.nearPlane = 0.05f;
+    gCamera.farPlane = 220.0f;
+    gCamera.position = nova::Vec3(0.0f, 9.0f, 25.5f);
+    const nova::Vec3 target(0.0f, 2.8f, -3.0f);
+    setCameraDirection(target - gCamera.position);
 }
 
 void setCameraPreset(int view) {
@@ -2876,6 +2890,9 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     gSculptMasks.clear();
     gRenderer.releaseAllMeshes();
     frameAllObjects();
+    // Override the generic bounding-box view with the authored front-facing
+    // arena composition. New Project continues to use frameAllObjects().
+    frameArenaView();
     gVerticalVelocity = 0.0f;
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
