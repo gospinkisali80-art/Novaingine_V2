@@ -217,13 +217,13 @@ void SceneFactory::buildDefaultScene(Scene& scene) {
     // and a lighter stone top surface.
     addObject(scene, "Central Pedestal Body", PrimitiveType::Cylinder,
         Vec3(0.0f, 0.53f, 0.15f),
-        Vec3(9.20f, 1.12f, 9.20f), concreteDark);
+        Vec3(9.20f, 1.20f, 9.20f), concreteDark);
     addObject(scene, "Central Pedestal Gold Trim", PrimitiveType::Cylinder,
-        Vec3(0.0f, 1.19f, 0.15f),
-        Vec3(9.42f, 0.18f, 9.42f), gold);
+        Vec3(0.0f, 1.18f, 0.15f),
+        Vec3(9.42f, 0.22f, 9.42f), gold);
     addObject(scene, "Central Pedestal Top", PrimitiveType::Cylinder,
-        Vec3(0.0f, 1.35f, 0.15f),
-        Vec3(8.98f, 0.12f, 8.98f), pedestalTop);
+        Vec3(0.0f, 1.32f, 0.15f),
+        Vec3(8.98f, 0.16f, 8.98f), pedestalTop);
 
     // Rear ledge blocks and small test props, intentionally arranged in a
     // balanced composition around the portal and paired ramps.
