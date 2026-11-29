@@ -2690,7 +2690,7 @@ public final class MainActivity extends Activity
         org.json.JSONObject snapshot = buildMeshyDocumentSnapshot();
         try (java.io.OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
             if (output == null) throw new IllegalStateException("Cannot open the active Files document for writing.");
-            output.write((snapshot.toString(2) + "\\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.write((snapshot.toString(2) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
             output.flush();
         }
     }
