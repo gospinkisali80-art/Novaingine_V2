@@ -36,8 +36,21 @@ final class Meshy3DGeometryExporter {
         long vertices = 0, faces = 0;
         for (Meshy3DObjectScene.Object3D object : scene.getObjects()) {
             if (object.mesh == null) continue;
-            float[][] meshVertices = object.mesh.copyVertices();
-            int[][] meshFaces = object.mesh.copyFaces();
+            Meshy3DCore exportMesh = object.mesh;
+            if (!object.modifiers.isEmpty()) {
+                try {
+                    // Export the evaluated result so the model Novaingine receives
+                    // matches the visible modifier stack in the Meshy3D viewport.
+                    exportMesh = Meshy3DModifierEvaluator.evaluate(object);
+                } catch (RuntimeException error) {
+                    throw new IllegalStateException("Could not evaluate modifiers for "
+                            + object.name + ": "
+                            + (error.getMessage() == null ? "modifier evaluation failed" : error.getMessage()),
+                            error);
+                }
+            }
+            float[][] meshVertices = exportMesh.copyVertices();
+            int[][] meshFaces = exportMesh.copyFaces();
             if (meshVertices.length == 0 || meshFaces.length == 0) continue;
             vertices += meshVertices.length;
             faces += meshFaces.length;
