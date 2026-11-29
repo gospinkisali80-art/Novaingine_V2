@@ -302,9 +302,9 @@ private:
     GLuint whiteTexture_ = 0;
 
     float lightDirection_[3] = {
-        -0.45f,
+        0.14f,
         -0.25f,
-        0.35f
+        0.97f
     };
 
     float lightColor_[3] = {
