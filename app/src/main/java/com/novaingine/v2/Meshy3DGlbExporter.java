@@ -16,6 +16,16 @@ final class Meshy3DGlbExporter {
     private Meshy3DGlbExporter() {}
 
     static byte[] export(List<Meshy3DGeometryExporter.ObjectSnapshot> objects) throws Exception {
+        return exportInternal(objects, false);
+    }
+
+    /** Names transferred meshes so a later Meshy3D sync can replace only its own objects. */
+    static byte[] exportForNova(List<Meshy3DGeometryExporter.ObjectSnapshot> objects) throws Exception {
+        return exportInternal(objects, true);
+    }
+
+    private static byte[] exportInternal(List<Meshy3DGeometryExporter.ObjectSnapshot> objects,
+                                         boolean markForNovaSync) throws Exception {
         if (objects == null || objects.isEmpty()) throw new IllegalArgumentException("There are no mesh objects to export.");
         ByteArrayOutputStream binary = new ByteArrayOutputStream();
         JSONArray bufferViews = new JSONArray();
@@ -84,7 +94,7 @@ final class Meshy3DGlbExporter {
                     .put("baseColorFactor",baseColor)
                     .put("metallicFactor",object.metallic)
                     .put("roughnessFactor",object.roughness);
-            String meshName = safeName(object.name);
+            String meshName = (markForNovaSync ? "Meshy3D: " : "") + safeName(object.name);
             materials.put(new JSONObject().put("name",meshName+"_Material")
                     .put("pbrMetallicRoughness",pbr));
             int meshIndex = meshes.length();
