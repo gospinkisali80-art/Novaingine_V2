@@ -96,9 +96,19 @@ final class Meshy3DPhoneControls extends LinearLayout {
         body.addView(tools);
 
         LinearLayout keys = row();
-        String[] shortcuts = {"1", "2", "3", "A", "Alt+A", "G", "R", "S", "X", "Y", "Z", "Tab", "Esc", "Ctrl+Z", "Ctrl+Shift+Z"};
+        String[] shortcuts = {"1","2","3","A","Alt+A","G","R","S","X","Y","Z"};
         for (String key : shortcuts) add(keys, button(key, () -> pressKey(key)));
         body.addView(keys);
+
+        LinearLayout modelingKeys = row();
+        String[] modelingShortcuts = {"E","I","F","M","Del","Shift+D","Shift+A","Shift+N","Tab","Esc"};
+        for (String key : modelingShortcuts) add(modelingKeys, button(key, () -> pressKey(key)));
+        body.addView(modelingKeys);
+
+        LinearLayout fileKeys = row();
+        String[] fileShortcuts = {"Ctrl+S","Ctrl+Shift+S","Ctrl+Z","Ctrl+Shift+Z","Ctrl+Y"};
+        for (String key : fileShortcuts) add(fileKeys, button(key, () -> pressKey(key)));
+        body.addView(fileKeys);
 
         LinearLayout mouse = row();
         add(mouse, button("L Click", () -> viewport.virtualLeftClick()));
