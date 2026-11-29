@@ -513,7 +513,7 @@ void frameAllObjects() {
 void frameNewProjectView() {
     // Keep the starter object in the lower-middle of the view while exposing
     // a wide horizon, blue sky, cloud field and the sun disc above it.
-    gCamera.fieldOfView = 60.0f;
+    gCamera.fieldOfView = 65.0f;
     gCamera.nearPlane = 0.05f;
     gCamera.farPlane = 650.0f;
     gCamera.position = nova::Vec3(4.2f, 3.2f, 7.0f);
