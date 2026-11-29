@@ -525,9 +525,11 @@ void main() {
     );
 
     float height = clamp(ray.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 horizon = vec3(0.72, 0.82, 0.91);
-    vec3 zenith = vec3(0.16, 0.34, 0.62);
-    float skyGradient = smoothstep(-0.02, 0.92, ray.y);
+    // A richer Unreal-inspired daytime atmosphere: pale blue at the
+    // horizon and a deeper clean blue overhead.
+    vec3 horizon = vec3(0.57, 0.75, 0.91);
+    vec3 zenith = vec3(0.075, 0.29, 0.68);
+    float skyGradient = smoothstep(-0.04, 0.88, ray.y);
     vec3 sky = mix(horizon, zenith, skyGradient);
 
     // Rayleigh-like horizon haze and a warmer band around the sun.
@@ -535,25 +537,34 @@ void main() {
     sky = mix(sky, vec3(0.79, 0.85, 0.91), horizonHaze * 0.24);
 
     // Two broad world-direction cloud layers with soft multi-octave edges.
-    float cloudHeight = max(ray.y + 0.19, 0.10);
+    float cloudHeight = max(ray.y + 0.16, 0.085);
     vec2 cloudPlane = ray.xz / cloudHeight;
-    float cloudField = cloudFbm(vec3(cloudPlane * 1.05, 2.8));
-    float cloudMask = smoothstep(0.48, 0.68, cloudField);
-    cloudMask *= smoothstep(-0.035, 0.20, ray.y);
-    float underside = clamp(0.78 + ray.y * 0.38, 0.62, 1.0);
-    vec3 cloudColor = mix(vec3(0.67, 0.72, 0.79),
-                          vec3(0.98, 0.985, 1.0), underside);
-    sky = mix(sky, cloudColor, cloudMask * 0.82);
+    float broadClouds = cloudFbm(vec3(cloudPlane * 0.82, 2.8));
+    float cloudField = broadClouds;
+    // A second, finer octave layer breaks up the cloud edges without
+    // turning the sky into noisy fog.
+    float cloudDetail = cloudFbm(vec3(cloudPlane * 1.72 + 13.4, 5.1));
+    cloudField = cloudField * 0.82 + cloudDetail * 0.18;
+    float cloudMask = smoothstep(0.435, 0.595, cloudField);
+    cloudMask *= smoothstep(-0.045, 0.16, ray.y);
+    float underside = clamp(0.72 + ray.y * 0.58, 0.58, 1.0);
+    vec3 cloudShadow = vec3(0.58, 0.66, 0.77);
+    vec3 cloudSunlit = vec3(1.0, 0.995, 0.97);
+    vec3 cloudColor = mix(cloudShadow, cloudSunlit, underside);
+    sky = mix(sky, cloudColor, cloudMask * 0.94);
 
     vec3 sunDirection = normalize(uSunDirection);
     float sunDot = dot(ray, sunDirection);
-    float sunDisc = smoothstep(cos(0.010), cos(0.004), sunDot);
-    float halo = pow(max(sunDot, 0.0), 22.0) * 0.16;
-    float glare = pow(max(sunDot, 0.0), 5.0) * 0.055;
+    float sunDisc = smoothstep(cos(0.010), cos(0.0038), sunDot);
+    float softCorona = pow(max(sunDot, 0.0), 18.0) * 0.34;
+    float brightHalo = pow(max(sunDot, 0.0), 42.0) * 0.42;
+    float wideGlare = pow(max(sunDot, 0.0), 7.0) * 0.085;
     float warmHorizon = pow(max(sunDot, 0.0), 3.0) *
-                        horizonHaze * 0.09;
-    sky += vec3(1.0, 0.72, 0.46) * (halo + glare + warmHorizon);
-    sky = mix(sky, vec3(1.0, 0.97, 0.88), sunDisc);
+                        horizonHaze * 0.11;
+    sky += vec3(1.0, 0.76, 0.52) *
+           (softCorona + brightHalo + wideGlare + warmHorizon);
+    // A clean, bright solar disc with a warm white center.
+    sky = mix(sky, vec3(1.0, 0.985, 0.91), sunDisc);
 
     fragColor = vec4(sky, 1.0);
 }
