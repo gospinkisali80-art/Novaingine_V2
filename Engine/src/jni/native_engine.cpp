@@ -2841,6 +2841,9 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
         cube->material.roughness = 0.72f;
         cube->material.metallic = 0.0f;
     }
+    // A new project opens with its starter cube selected, ready for the
+    // transform gizmo and Details panel as soon as the user enters the editor.
+    gScene.select(cubeId);
 
     gCustomMeshes.clear();
     gSculptMasks.clear();
