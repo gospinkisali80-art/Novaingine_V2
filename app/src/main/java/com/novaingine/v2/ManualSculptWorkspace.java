@@ -803,6 +803,21 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     status.setText("Modeling | Selected object origins snapped to the 3D cursor");
                 } else if ("Snap to Active Geometry".equals(item)) {
                     showObjectGeometrySnapDialog();
+                } else if ("Pivot Point".equals(item)) {
+                    String[] pivots={"Median Point","Active Object Origin","3D Cursor"};
+                    new android.app.AlertDialog.Builder(activity).setTitle("Transform Pivot")
+                            .setSingleChoiceItems(pivots,Math.min(2,meshyViewport.getObjectPivotMode()),(d,w)->{
+                                meshyViewport.setObjectPivotMode(w);
+                                status.setText("Modeling | Pivot: "+pivots[w]);d.dismiss();
+                            }).setNegativeButton("Cancel",null).show();
+                } else if ("Transform Orientation".equals(item)) {
+                    String[] orientations={"Global","Local"};
+                    new android.app.AlertDialog.Builder(activity).setTitle("Transform Orientation")
+                            .setSingleChoiceItems(orientations,
+                                    meshyViewport.isObjectTransformLocalOrientation()?1:0,(d,w)->{
+                                meshyViewport.setObjectTransformLocalOrientation(w==1);
+                                status.setText("Modeling | "+orientations[w]+" transform orientation");d.dismiss();
+                            }).setNegativeButton("Cancel",null).show();
                 } else if ("Frame Selected".equals(item)) {
                     meshyViewport.frameSelectedObjects();status.setText("Modeling | View framed on selected objects");
                 } else if ("Frame All".equals(item)) {
