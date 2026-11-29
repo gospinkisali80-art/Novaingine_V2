@@ -1661,6 +1661,32 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
 }
 
 JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeClearMeshyImported(
+    JNIEnv*, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized) return -1;
+
+    std::vector<uint32_t> removeIds;
+    for (const nova::SceneObject& object : gScene.getObjects()) {
+        if (object.name.rfind("Meshy3D: ", 0) == 0) {
+            removeIds.push_back(object.id);
+        }
+    }
+    if (removeIds.empty()) return 0;
+
+    recordUndo(true);
+    for (uint32_t id : removeIds) {
+        gScene.removeObject(id);
+        gCustomMeshes.erase(id);
+        gSculptMasks.erase(id);
+    }
+    gScene.deselect();
+    gRenderer.releaseAllMeshes();
+    return static_cast<jint>(removeIds.size());
+}
+
+JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
     JNIEnv*, jclass, jint shapeValue, jint densityValue
 ) {
