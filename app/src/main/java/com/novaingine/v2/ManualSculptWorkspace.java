@@ -1245,9 +1245,73 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     checkpointMeshEdit();
                     int count=meshyViewport.mirrorMeshKeyframesAround(currentTimelineFrame);
                     status.setText("Animation | Mirrored "+count+" keyframe states around frame "+currentTimelineFrame);
+                } else if ("Play".equals(item)) {
+                    startTimelinePlayback();
+                } else if ("Pause".equals(item)) {
+                    stopTimelinePlayback();
+                } else if ("Reverse".equals(item)) {
+                    timelineReverse=!timelineReverse;
+                    status.setText("Animation | Reverse playback "+(timelineReverse?"enabled":"disabled"));
+                } else if ("Jump to First".equals(item)) {
+                    setTimelineFrame(timelineStartFrame);
+                } else if ("Jump to Last".equals(item)) {
+                    setTimelineFrame(timelineEndFrame);
+                } else if ("Frame".equals(item) || "Current Frame".equals(item)) {
+                    showAmountDialog("Current frame",timelineStartFrame,timelineEndFrame,
+                            currentTimelineFrame,value->setTimelineFrame(Math.round(value)));
+                } else if ("Start Frame".equals(item) || "Start Frame: 1".equals(item)) {
+                    showAmountDialog("Playback start frame",1f,Math.max(2,timelineEndFrame-1),
+                            timelineStartFrame,value->{
+                                timelineStartFrame=Math.max(1,Math.min(timelineEndFrame-1,Math.round(value)));
+                                if(currentTimelineFrame<timelineStartFrame)setTimelineFrame(timelineStartFrame);
+                                status.setText("Animation | Start frame "+timelineStartFrame);
+                            });
+                } else if ("End Frame".equals(item) || "End Frame: 250".equals(item)) {
+                    showAmountDialog("Playback end frame",timelineStartFrame+1,1000f,
+                            timelineEndFrame,value->{
+                                timelineEndFrame=Math.max(timelineStartFrame+1,Math.min(1000,Math.round(value)));
+                                if(currentTimelineFrame>timelineEndFrame)setTimelineFrame(timelineEndFrame);
+                                status.setText("Animation | End frame "+timelineEndFrame);
+                            });
+                } else if ("Frame Rate".equals(item)) {
+                    showAmountDialog("Playback frame rate (FPS)",1f,60f,timelineFramesPerSecond,
+                            value->{timelineFramesPerSecond=Math.max(1,Math.min(60,Math.round(value)));
+                                status.setText("Animation | Playback "+timelineFramesPerSecond+" FPS");});
+                } else if ("Interpolation".equals(item) || "Bezier".equals(item)
+                        || "Linear".equals(item) || "Constant".equals(item)) {
+                    int mode="Linear".equals(item)?1:"Constant".equals(item)?2:0;
+                    if("Interpolation".equals(item)||"Bezier".equals(item)){
+                        String[] options={"Smooth / Bezier","Linear","Constant"};
+                        new android.app.AlertDialog.Builder(activity).setTitle("Keyframe Interpolation")
+                                .setSingleChoiceItems(options,meshyViewport.getAnimationInterpolationMode(),(d,w)->{
+                                    meshyViewport.setAnimationInterpolationMode(w);
+                                    meshyViewport.applyAnimationFrame(currentTimelineFrame);
+                                    status.setText("Animation | "+options[w]+" interpolation");d.dismiss();
+                                }).setNegativeButton("Cancel",null).show();
+                    }else{
+                        meshyViewport.setAnimationInterpolationMode(mode);
+                        meshyViewport.applyAnimationFrame(currentTimelineFrame);
+                        status.setText("Animation | "+item+" interpolation");
+                    }
+                } else if ("Bake Action".equals(item)) {
+                    if(meshyViewport.getMeshKeyframeCount()<2){
+                        Toast.makeText(activity,"Create at least two keyframes before baking.",Toast.LENGTH_SHORT).show();
+                    }else{
+                        checkpointMeshEdit();
+                        int originalFrame=currentTimelineFrame;
+                        int baked=0;
+                        for(int f=timelineStartFrame;f<=timelineEndFrame;f+=10){
+                            meshyViewport.applyAnimationFrame(f);
+                            meshyViewport.storeMeshKeyframe(f);
+                            baked++;
+                        }
+                        setTimelineFrame(originalFrame);
+                        status.setText("Animation | Baked interpolated motion into "+baked+" sampled keyframes");
+                    }
                 } else if ("Timeline".equals(item) || "Playback Controls".equals(item)
                         || "Current Frame: 1".equals(item) || "Dope Sheet".equals(item)
-                        || "Graph Editor".equals(item)) showAnimationTimeline();
+                        || "Action Editor".equals(item) || "Graph Editor".equals(item)
+                        || "NLA Editor".equals(item)) showAnimationTimeline();
                 else showWorkspaceActionInfo(item);
                 break;
             case 7:
