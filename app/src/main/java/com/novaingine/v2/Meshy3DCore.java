@@ -17,6 +17,8 @@ public final class Meshy3DCore {
     public static final class Face {
         public int[] vertices;
         public boolean selected;
+        // Zero means inherit the mesh material; non-zero stores a face override.
+        public int materialColor;
         Face(int... v) { vertices=v; }
     }
     public static final class UvIsland {
@@ -163,6 +165,19 @@ public final class Meshy3DCore {
     public boolean isVertexSelected(int i){return selectedVertices.get(i);}
     public boolean isEdgeSelected(int i){return selectedEdges.get(i);}
     public boolean isFaceSelected(int i){return selectedFaces.get(i);}
+    public int getFaceMaterialColor(int i){return i>=0&&i<faces.size()?faces.get(i).materialColor:0;}
+    public int getSelectedFaceMaterialColor(){
+        int index=selectedFaces.nextSetBit(0);
+        return index>=0&&index<faces.size()?faces.get(index).materialColor:baseColor;
+    }
+    public int setSelectedFacesMaterialColor(int color){
+        int applied=0;
+        for(int i=selectedFaces.nextSetBit(0);i>=0;i=selectedFaces.nextSetBit(i+1)){
+            if(i<faces.size()){faces.get(i).materialColor=color|0xFF000000;applied++;}
+        }
+        if(applied>0)revision++;
+        return applied;
+    }
     public float[] getSculptMask(){return sculptMask.clone();}
     public void setSculptMask(float[] mask){if(mask==null)return;if(mask.length!=vertices.size())return;sculptMask=mask.clone();}
     public int getSelectedCount(){
@@ -1825,9 +1840,14 @@ public final class Meshy3DCore {
         JSONObject o=new JSONObject();JSONArray vs=new JSONArray(),fs=new JSONArray(),ss=new JSONArray(),ps=new JSONArray();
         try{
             for(float[] p:vertices){JSONArray a=new JSONArray();for(float v:p)a.put(v);vs.put(a);}
-            for(Face f:faces){JSONArray a=new JSONArray();for(int v:f.vertices)a.put(v);fs.put(a);}
+            JSONArray faceColors=new JSONArray();
+            for(Face f:faces){
+                JSONArray a=new JSONArray();for(int v:f.vertices)a.put(v);fs.put(a);
+                faceColors.put(f.materialColor);
+            }
             for(long s:seams)ss.put(Long.toString(s));for(long pin:pins)ps.put(Long.toString(pin));
-            o.put("vertices",vs);o.put("faces",fs);o.put("seams",ss);o.put("pins",ps);o.put("selectMode",selectMode.name());
+            o.put("vertices",vs);o.put("faces",fs);o.put("faceColors",faceColors);
+            o.put("seams",ss);o.put("pins",ps);o.put("selectMode",selectMode.name());
             o.put("textureColor",textureColor);o.put("brushRadius",brushRadius);o.put("brushOpacity",brushOpacity);
             JSONArray masks=new JSONArray();for(float value:sculptMask)masks.put(value);o.put("sculptMask",masks);
             o.put("baseColor",baseColor);o.put("metallic",metallic);o.put("roughness",roughness);
@@ -1889,7 +1909,16 @@ public final class Meshy3DCore {
             ArrayList<float[]> nv=new ArrayList<>();
             for(int i=0;i<vs.length();i++){JSONArray p=vs.getJSONArray(i);if(p.length()!=3)return false;float[] v={(float)p.getDouble(0),(float)p.getDouble(1),(float)p.getDouble(2)};for(float q:v)if(Float.isNaN(q)||Float.isInfinite(q)||Math.abs(q)>100000)return false;nv.add(v);}
             ArrayList<Face> nf=new ArrayList<>();
-            for(int i=0;i<fs.length();i++){JSONArray f=fs.getJSONArray(i);if(f.length()<3)return false;int[] ids=new int[f.length()];for(int j=0;j<ids.length;j++){ids[j]=f.getInt(j);if(ids[j]<0||ids[j]>=nv.size())return false;}nf.add(new Face(ids));}
+            JSONArray savedFaceColors=o.optJSONArray("faceColors");
+            for(int i=0;i<fs.length();i++){
+                JSONArray f=fs.getJSONArray(i);if(f.length()<3)return false;
+                int[] ids=new int[f.length()];
+                for(int j=0;j<ids.length;j++){ids[j]=f.getInt(j);if(ids[j]<0||ids[j]>=nv.size())return false;}
+                Face face=new Face(ids);
+                if(savedFaceColors!=null&&i<savedFaceColors.length())
+                    face.materialColor=savedFaceColors.optInt(i,0);
+                nf.add(face);
+            }
             vertices.clear();vertices.addAll(nv);faces.clear();faces.addAll(nf);texturePixels=null;textureWidth=textureHeight=0;seams.clear();
             String textureData=o.optString("texturePixelsDeflate","");
             if(!textureData.isEmpty()){
