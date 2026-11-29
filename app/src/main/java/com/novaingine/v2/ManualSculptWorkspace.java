@@ -733,6 +733,16 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     meshyViewport.setObjectBoxSelectEnabled(true);
                     meshyViewport.setObjectTransformTool(-1);
                     status.setText("Layout | Box selection active");
+                } else if ("3D Cursor".equals(item)) {
+                    showSceneCursorDialog();
+                } else if ("Add".equals(item) || "Add Primitive".equals(item)) {
+                    showAddMenuDialog();
+                } else if ("Annotate".equals(item)) {
+                    Toast.makeText(activity,"Viewport annotation drawing is not available yet.",
+                            Toast.LENGTH_LONG).show();
+                } else if ("Measure".equals(item)) {
+                    meshyViewport.setMeasureMode(!meshyViewport.isMeasureMode());
+                    status.setText("Layout | Measure tool "+(meshyViewport.isMeasureMode()?"enabled — tap two points":"disabled"));
                 } else if ("Move".equals(item) || "Rotate".equals(item) || "Scale".equals(item)) {
                     meshyViewport.setObjectSelectionEnabled(true);
                     meshyViewport.setObjectBoxSelectEnabled(false);
@@ -742,8 +752,9 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     try { meshyViewport.toggleActiveCameraView(); }
                     catch (RuntimeException error) { status.setText("Layout | "+error.getMessage()); }
                 } else if ("Hide / Show Objects".equals(item)) {
-                    checkpointMeshEdit(); meshyViewport.toggleMeshVisible();
-                    status.setText("Layout | Active object visibility toggled");
+                    checkpointMeshEdit();
+                    meshyViewport.setSelectedObjectsVisible(false);
+                    status.setText("Layout | Selected objects hidden");
                 } else if ("Frame Selected".equals(item)) {
                     meshyViewport.frameSelectedObjects();
                     status.setText("Layout | View framed on selected objects");
@@ -755,7 +766,34 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 } else if ("Move".equals(item) || "Rotate".equals(item) || "Scale".equals(item)
                         || "Transform".equals(item)) showTransformDialog(item.equals("Transform") ? "Move" : item);
                 else if ("Hide Object".equals(item)) meshyViewport.setMeshVisible(false);
-                else showWorkspaceActionInfo(item);
+                else if ("Add Collection".equals(item)) showCreateCollectionDialog();
+                else if ("Filter Objects".equals(item)) showObjectPatternDialog();
+                else if ("Camera".equals(item) || "Cube".equals(item) || "Light".equals(item)) {
+                    boolean found=false;
+                    for(Meshy3DObjectScene.Object3D object:meshyViewport.getObjectScene().getObjects()){
+                        if(object.name.equalsIgnoreCase(item)){
+                            meshyViewport.selectSceneObject(object.id);
+                            found=true;break;
+                        }
+                    }
+                    if(!found)status.setText("Layout | "+item+" object was not found in this scene");
+                    else status.setText("Layout | Selected "+item);
+                } else if ("Current Frame: 1".equals(item) || "Playback Controls".equals(item)
+                        || "Keyframes".equals(item) || "Start Frame: 1".equals(item)
+                        || "End Frame: 250".equals(item)) {
+                    showAnimationTimeline();
+                } else if ("Object".equals(item) || "Collection".equals(item)) {
+                    if("Object".equals(item))showObjectPropertiesDialog();
+                    else showCollectionManagerPicker();
+                } else if ("Modifiers".equals(item)) showObjectModifiersDialog();
+                else if ("Constraints".equals(item)) showObjectConstraintsDialog();
+                else if ("Material".equals(item)) showPaintColorDialog();
+                else if ("Render".equals(item) || "Output".equals(item)) showRenderOutputSettings();
+                else if ("Physics".equals(item) || "Particles".equals(item)
+                        || "View Layer".equals(item) || "World".equals(item)) {
+                    Toast.makeText(activity,item+" properties are not implemented in the current Meshy3D scene system.",
+                            Toast.LENGTH_LONG).show();
+                } else showWorkspaceActionInfo(item);
                 break;
             case 1:
                 if ("Set 3D Cursor".equals(item)) showSceneCursorDialog();
