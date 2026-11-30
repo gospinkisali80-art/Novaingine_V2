@@ -1003,6 +1003,31 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     meshyViewport.selectLoops();status.setText("Modeling | Connected quad edge loops selected");
                 } else if ("Select Similar".equals(item)) {
                     meshyViewport.selectSimilar();status.setText("Modeling | Similar mesh elements selected");
+                } else if ("Select More".equals(item)) {
+                    meshyViewport.selectMoreElements();status.setText("Modeling | Selection expanded by one connected ring");
+                } else if ("Select Less".equals(item)) {
+                    meshyViewport.selectLessElements();status.setText("Modeling | Selection contracted by one connected ring");
+                } else if ("Proportional Editing".equals(item)) {
+                    if(!meshyViewport.isMeshEditMode()){
+                        Toast.makeText(activity,"Enter Edit Mode to use proportional editing.",Toast.LENGTH_SHORT).show();
+                    }else if(meshyViewport.isProportionalEditingEnabled()){
+                        meshyViewport.setProportionalEditing(false,meshyViewport.getProportionalEditingRadius());
+                        status.setText("Modeling | Proportional Editing disabled");
+                    }else{
+                        showAmountDialog("Proportional influence radius",0.1f,20f,
+                                meshyViewport.getProportionalEditingRadius(),value->{
+                                    meshyViewport.setProportionalEditing(true,value);
+                                    status.setText("Modeling | Proportional Editing enabled · radius "+String.format(java.util.Locale.US,"%.2f",value));
+                                });
+                    }
+                } else if ("Duplicate Geometry".equals(item)) {
+                    if(!meshyViewport.isMeshEditMode()||!"FACE".equals(meshyViewport.getSelectionMode())){
+                        Toast.makeText(activity,"Switch to Edit Mode → Face Select and select one or more faces.",Toast.LENGTH_LONG).show();
+                    }else{
+                        checkpointMeshEdit();
+                        int duplicated=meshyViewport.duplicateSelectedGeometry();
+                        status.setText(duplicated>0?"Modeling | "+duplicated+" selected face(s) duplicated as independent geometry":"Modeling | Select faces before duplicating geometry");
+                    }
                 } else if ("Move".equals(item) || "Rotate".equals(item) || "Scale".equals(item)
                         || "Transform".equals(item)) {
                     if ("Edit Mode".equals(activeEditorMode)) {
@@ -3793,7 +3818,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
             case 1:
                 tools = new String[]{"Select", "Select Box", "Move", "Rotate", "Scale", "Add Cube", "Duplicate",
                         "Duplicate Linked", "Delete Object", "Rename Object", "Apply Rotation & Scale",
-                        "Vertex", "Edge", "Face", "Extrude", "Inset", "Bevel", "Loop Cut", "Plane Cut",
+                        "Vertex", "Edge", "Face", "Select More", "Select Less", "Proportional Editing",
+                        "Duplicate Geometry", "Extrude", "Inset", "Bevel", "Loop Cut", "Plane Cut",
                         "Bisect", "Bridge", "Fill", "Subdivide", "Merge", "Dissolve", "Separate"};
                 leftTitle = "Modeling Tools";
                 leftItems = new String[]{
@@ -3808,7 +3834,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         "Add Collection", "Manage Collections", "Move To Collection", "Link To Collection", "Make Single User", "Link Mesh Data",
                         "Set Active Camera", "View Camera", "Camera Settings", "Light Settings", "Object Statistics",
                         "EDIT MODE", "Vertex Select", "Edge Select", "Face Select",
-                        "Select All", "Select Linked", "Select Loops", "Select Similar", "TRANSFORM",
+                        "Select All", "Select Linked", "Select Loops", "Select Similar", "Select More", "Select Less",
+                        "Proportional Editing", "Duplicate Geometry", "TRANSFORM",
                         "Move", "Rotate", "Scale", "Mirror", "Shrink / Fatten", "Shear", "Bend",
                         "To Sphere", "Edge Slide", "Vertex Slide", "MESH EDIT", "Extrude Region",
                         "Extrude Along Normals", "Extrude Individual Faces", "Inset Faces", "Bevel Edges",
@@ -3958,6 +3985,15 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 addModelingBottomButton("BEVEL",()->handleWorkspaceItem("Bevel Edges"));
                 addModelingBottomButton("LOOP CUT",()->handleWorkspaceItem("Loop Cut"));
                 addModelingBottomButton("SUBDIVIDE",()->handleWorkspaceItem("Subdivide"));
+                addModelingBottomButton("DUPLICATE",()->handleWorkspaceItem(
+                        meshyViewport.isMeshEditMode()?"Duplicate Geometry":"Duplicate"));
+                addModelingBottomButton("PROP EDIT",()->handleWorkspaceItem("Proportional Editing"));
+                addModelingBottomButton("SELECT MORE",()->handleWorkspaceItem("Select More"));
+                addModelingBottomButton("SELECT LESS",()->handleWorkspaceItem("Select Less"));
+                addModelingBottomButton("MIRROR",()->handleWorkspaceItem("Mirror"));
+                addModelingBottomButton("MERGE",()->handleWorkspaceItem("Merge by Distance"));
+                addModelingBottomButton("NORMALS",()->handleWorkspaceItem("Recalculate Normals"));
+                addModelingBottomButton("FILL",()->handleWorkspaceItem("Fill"));
                 addModelingBottomButton("DOCKS",()->setModelingDockVisibility(!workspacePanelsOpen));
             }else{
                 TextView heading=dockHeading(bottomTitle);

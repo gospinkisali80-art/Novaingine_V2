@@ -82,6 +82,8 @@ public final class Meshy3DCore {
     private final ArrayList<Node> compositorNodes = new ArrayList<>();
     private final ArrayList<int[]> geometryLinks=new ArrayList<>(),shaderLinks=new ArrayList<>(),compositorLinks=new ArrayList<>();
     private SelectMode selectMode=SelectMode.FACE;
+    private boolean proportionalEditingEnabled;
+    private float proportionalEditingRadius=2.0f;
     private float metallic, roughness=0.65f;
     private int baseColor=0xFF9DAAB7;
     private long revision;
@@ -183,6 +185,157 @@ public final class Meshy3DCore {
     public int getSelectedCount(){
         return selectMode==SelectMode.VERTEX?selectedVertices.cardinality():
                selectMode==SelectMode.EDGE?selectedEdges.cardinality():selectedFaces.cardinality();
+    }
+    public void setProportionalEditing(boolean enabled,float radius){
+        proportionalEditingEnabled=enabled;
+        proportionalEditingRadius=Math.max(0.01f,Math.min(1000.0f,radius));
+        revision++;
+    }
+    public boolean isProportionalEditingEnabled(){return proportionalEditingEnabled;}
+    public float getProportionalEditingRadius(){return proportionalEditingRadius;}
+
+    /** Expand selection by one connected topology ring, like Blender Select More. */
+    public void selectMore(){
+        if(selectMode==SelectMode.VERTEX){
+            for(Edge edge:edges)if(selectedVertices.get(edge.a)||selectedVertices.get(edge.b)){
+                selectedVertices.set(edge.a);selectedVertices.set(edge.b);
+            }
+        }else if(selectMode==SelectMode.EDGE){
+            for(int i=0;i<edges.size();i++){
+                Edge edge=edges.get(i);
+                if(selectedVertices.get(edge.a)||selectedVertices.get(edge.b))selectedEdges.set(i);
+            }
+            for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
+                Edge edge=edges.get(i);selectedVertices.set(edge.a);selectedVertices.set(edge.b);
+            }
+        }else{
+            BitSet expanded=(BitSet)selectedFaces.clone();
+            for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
+                Face face=faces.get(fi);
+                for(int j=0;j<face.vertices.length;j++){
+                    int a=face.vertices[j],b=face.vertices[(j+1)%face.vertices.length];
+                    for(Edge edge:edges)if(edge.a==Math.min(a,b)&&edge.b==Math.max(a,b))
+                        for(int adjacent:edge.faces)expanded.set(adjacent);
+                }
+            }
+            selectedFaces.clear();selectedFaces.or(expanded);
+            selectedVertices.clear();selectedEdges.clear();
+            for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
+                Face face=faces.get(fi);face.selected=true;
+                for(int vertex:face.vertices)selectedVertices.set(vertex);
+            }
+            for(int i=0;i<edges.size();i++){
+                Edge edge=edges.get(i);
+                if(selectedVertices.get(edge.a)&&selectedVertices.get(edge.b))selectedEdges.set(i);
+            }
+        }
+        revision++;
+    }
+
+    /** Contract selection by one exposed topology ring, like Blender Select Less. */
+    public void selectLess(){
+        if(selectMode==SelectMode.VERTEX){
+            BitSet remove=new BitSet();
+            for(int i=selectedVertices.nextSetBit(0);i>=0;i=selectedVertices.nextSetBit(i+1)){
+                for(Edge edge:edges)if((edge.a==i&&!selectedVertices.get(edge.b))
+                        ||(edge.b==i&&!selectedVertices.get(edge.a))){remove.set(i);break;}
+            }
+            selectedVertices.andNot(remove);
+        }else if(selectMode==SelectMode.EDGE){
+            BitSet remove=new BitSet();
+            for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
+                Edge edge=edges.get(i);
+                for(int j=0;j<edges.size();j++)if(j!=i){
+                    Edge other=edges.get(j);
+                    boolean shares=other.a==edge.a||other.b==edge.a||other.a==edge.b||other.b==edge.b;
+                    if(shares&&!selectedEdges.get(j)){remove.set(i);break;}
+                }
+            }
+            selectedEdges.andNot(remove);selectedVertices.clear();
+            for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
+                Edge edge=edges.get(i);selectedVertices.set(edge.a);selectedVertices.set(edge.b);
+            }
+        }else{
+            BitSet remove=new BitSet();
+            for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
+                Face face=faces.get(fi);boolean exposed=false;
+                for(int j=0;j<face.vertices.length&&!exposed;j++){
+                    int a=face.vertices[j],b=face.vertices[(j+1)%face.vertices.length];
+                    for(Edge edge:edges)if(edge.a==Math.min(a,b)&&edge.b==Math.max(a,b)){
+                        for(int adjacent:edge.faces)
+                            if(adjacent!=fi&&!selectedFaces.get(adjacent)){exposed=true;break;}
+                        if(exposed)break;
+                    }
+                }
+                if(exposed)remove.set(fi);
+            }
+            selectedFaces.andNot(remove);selectedVertices.clear();selectedEdges.clear();
+            for(Face face:faces)face.selected=false;
+            for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
+                Face face=faces.get(fi);face.selected=true;
+                for(int vertex:face.vertices)selectedVertices.set(vertex);
+            }
+            for(int i=0;i<edges.size();i++){
+                Edge edge=edges.get(i);
+                if(selectedVertices.get(edge.a)&&selectedVertices.get(edge.b))selectedEdges.set(i);
+            }
+        }
+        revision++;
+    }
+
+    /** Duplicate selected faces with independent vertices and preserved face attributes. */
+    public int duplicateSelectedGeometry(float dx,float dy,float dz){
+        if(selectedFaces.isEmpty())return 0;
+        BitSet sourceFaces=(BitSet)selectedFaces.clone();
+        BitSet sourceVertices=new BitSet(vertices.size());
+        for(int fi=sourceFaces.nextSetBit(0);fi>=0;fi=sourceFaces.nextSetBit(fi+1))
+            if(fi<faces.size())for(int vertex:faces.get(fi).vertices)sourceVertices.set(vertex);
+        if(sourceVertices.isEmpty())return 0;
+
+        int oldFaceCount=faces.size();
+        HashMap<Integer,Integer> remap=new HashMap<>();
+        float[] expandedMask=Arrays.copyOf(sculptMask,vertices.size()+sourceVertices.cardinality());
+        for(int old=sourceVertices.nextSetBit(0);old>=0;old=sourceVertices.nextSetBit(old+1)){
+            float[] point=vertices.get(old);
+            int created=vertices.size();
+            vertices.add(new float[]{point[0]+dx,point[1]+dy,point[2]+dz});
+            expandedMask[created]=old<sculptMask.length?sculptMask[old]:0f;
+            remap.put(old,created);
+            if(pins.contains((long)old))pins.add((long)created);
+        }
+        sculptMask=expandedMask;
+
+        ArrayList<Face> duplicates=new ArrayList<>();
+        ArrayList<float[][]> duplicateUvs=new ArrayList<>();
+        for(int fi=sourceFaces.nextSetBit(0);fi>=0;fi=sourceFaces.nextSetBit(fi+1)){
+            if(fi>=faces.size())continue;
+            Face source=faces.get(fi);
+            int[] ids=source.vertices.clone();
+            for(int j=0;j<ids.length;j++)ids[j]=remap.get(ids[j]);
+            Face duplicate=new Face(ids);
+            duplicate.materialColor=source.materialColor;
+            duplicates.add(duplicate);
+            if(faceUvs!=null&&fi<faceUvs.length&&faceUvs[fi]!=null){
+                float[][] uvCopy=new float[faceUvs[fi].length][2];
+                for(int j=0;j<uvCopy.length;j++)uvCopy[j]=faceUvs[fi][j].clone();
+                duplicateUvs.add(uvCopy);
+            }else duplicateUvs.add(null);
+            for(int j=0;j<source.vertices.length;j++){
+                int a=source.vertices[j],b=source.vertices[(j+1)%source.vertices.length];
+                if(seams.contains(edgeKey(a,b)))seams.add(edgeKey(remap.get(a),remap.get(b)));
+            }
+        }
+        faces.addAll(duplicates);
+        if(faceUvs!=null){
+            float[][][] allUvs=new float[oldFaceCount+duplicates.size()][][];
+            System.arraycopy(faceUvs,0,allUvs,0,oldFaceCount);
+            for(int i=0;i<duplicateUvs.size();i++)allUvs[oldFaceCount+i]=duplicateUvs.get(i);
+            faceUvs=allUvs;rebuildIslands();
+        }
+        rebuildEdges();clearSelection();
+        for(int i=0;i<duplicates.size();i++)selectFace(oldFaceCount+i,true);
+        revision++;
+        return duplicates.size();
     }
     private static long edgeKey(int a,int b){int lo=Math.min(a,b),hi=Math.max(a,b);return (((long)lo)<<32)|(hi&0xffffffffL);}
     private void createDenseCube(int subdivisions){
@@ -287,31 +440,73 @@ public final class Meshy3DCore {
     public void transformSelected(float x,float y,float z,int operation){
         BitSet targets=(BitSet)selectedVertices.clone();
         if(targets.isEmpty())targets.set(0,vertices.size());
-        // Edit Mode transforms use the median of the selected components as
-        // their pivot, matching the expected vertex/edge/face editing behavior.
+        boolean useFalloff=proportionalEditingEnabled
+                &&!targets.isEmpty()&&targets.cardinality()<vertices.size();
         float pivotX=0f,pivotY=0f,pivotZ=0f;
         if(operation==1||operation==2){
             int count=targets.cardinality();
-            if(count>0)for(int i=targets.nextSetBit(0);i>=0;i=targets.nextSetBit(i+1)){
-                float[] p=vertices.get(i);pivotX+=p[0]/count;pivotY+=p[1]/count;pivotZ+=p[2]/count;
+            for(int i=targets.nextSetBit(0);i>=0;i=targets.nextSetBit(i+1)){
+                float[] point=vertices.get(i);
+                pivotX+=point[0]/count;pivotY+=point[1]/count;pivotZ+=point[2]/count;
             }
         }
-        for(int i=targets.nextSetBit(0);i>=0;i=targets.nextSetBit(i+1)){
-            float[] p=vertices.get(i);
-            if(operation==0){p[0]+=x;p[1]+=y;p[2]+=z;}
-            else if(operation==1){
-                float ox=p[0]-pivotX,oy=p[1]-pivotY,oz=p[2]-pivotZ;
-                double rx=Math.toRadians(x),ry=Math.toRadians(y),rz=Math.toRadians(z);
-                float yy=(float)(oy*Math.cos(rx)-oz*Math.sin(rx)),zz=(float)(oy*Math.sin(rx)+oz*Math.cos(rx));
-                float xx=(float)(ox*Math.cos(ry)+zz*Math.sin(ry)),z2=(float)(-ox*Math.sin(ry)+zz*Math.cos(ry));
-                p[0]=pivotX+(float)(xx*Math.cos(rz)-yy*Math.sin(rz));
-                p[1]=pivotY+(float)(xx*Math.sin(rz)+yy*Math.cos(rz));
-                p[2]=pivotZ+z2;
-            }else if(operation==2){
-                p[0]=pivotX+(p[0]-pivotX)*x;
-                p[1]=pivotY+(p[1]-pivotY)*y;
-                p[2]=pivotZ+(p[2]-pivotZ)*z;
+
+        float[] influence=new float[vertices.size()];
+        for(int i=targets.nextSetBit(0);i>=0;i=targets.nextSetBit(i+1))influence[i]=1f;
+        if(useFalloff){
+            // Dijkstra distance along connected mesh edges produces a surface-following
+            // influence radius instead of affecting unrelated vertices through empty space.
+            ArrayList<ArrayList<Integer>> adjacency=new ArrayList<>(vertices.size());
+            for(int i=0;i<vertices.size();i++)adjacency.add(new ArrayList<>());
+            for(Edge edge:edges){adjacency.get(edge.a).add(edge.b);adjacency.get(edge.b).add(edge.a);}
+            float[] distance=new float[vertices.size()];
+            Arrays.fill(distance,Float.POSITIVE_INFINITY);
+            java.util.PriorityQueue<float[]> queue=new java.util.PriorityQueue<>(
+                    (a,b)->Float.compare(a[0],b[0]));
+            for(int seed=targets.nextSetBit(0);seed>=0;seed=targets.nextSetBit(seed+1)){
+                distance[seed]=0f;queue.add(new float[]{0f,seed});
             }
+            while(!queue.isEmpty()){
+                float[] entry=queue.poll();
+                float currentDistance=entry[0];int current=(int)entry[1];
+                if(currentDistance>distance[current]||currentDistance>proportionalEditingRadius)continue;
+                for(int neighbor:adjacency.get(current)){
+                    float[] a=vertices.get(current),b=vertices.get(neighbor);
+                    float dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
+                    float candidate=currentDistance+(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
+                    if(candidate<distance[neighbor]&&candidate<=proportionalEditingRadius){
+                        distance[neighbor]=candidate;queue.add(new float[]{candidate,neighbor});
+                    }
+                }
+            }
+            for(int i=0;i<vertices.size();i++)if(!targets.get(i)&&distance[i]<proportionalEditingRadius){
+                float t=1f-distance[i]/proportionalEditingRadius;
+                influence[i]=t*t*(3f-2f*t);
+            }
+        }
+
+        double rx=Math.toRadians(x),ry=Math.toRadians(y),rz=Math.toRadians(z);
+        for(int i=0;i<vertices.size();i++){
+            float weight=influence[i];if(weight<=0f)continue;
+            float[] point=vertices.get(i);
+            float ox=point[0],oy=point[1],oz=point[2];
+            float nextX=ox,nextY=oy,nextZ=oz;
+            if(operation==0){nextX=ox+x;nextY=oy+y;nextZ=oz+z;}
+            else if(operation==1){
+                float px=ox-pivotX,py=oy-pivotY,pz=oz-pivotZ;
+                float rotatedY=(float)(py*Math.cos(rx)-pz*Math.sin(rx));
+                float rotatedZ=(float)(py*Math.sin(rx)+pz*Math.cos(rx));
+                float rotatedX=(float)(px*Math.cos(ry)+rotatedZ*Math.sin(ry));
+                float finalZ=(float)(-px*Math.sin(ry)+rotatedZ*Math.cos(ry));
+                nextX=pivotX+(float)(rotatedX*Math.cos(rz)-rotatedY*Math.sin(rz));
+                nextY=pivotY+(float)(rotatedX*Math.sin(rz)+rotatedY*Math.cos(rz));
+                nextZ=pivotZ+finalZ;
+            }else if(operation==2){
+                nextX=pivotX+(ox-pivotX)*x;nextY=pivotY+(oy-pivotY)*y;nextZ=pivotZ+(oz-pivotZ)*z;
+            }
+            point[0]=ox+(nextX-ox)*weight;
+            point[1]=oy+(nextY-oy)*weight;
+            point[2]=oz+(nextZ-oz)*weight;
         }
         revision++;
     }
@@ -1190,6 +1385,11 @@ public final class Meshy3DCore {
         boolean sameTopology=v.length==vertices.size()&&f.length==faces.size();
         if(sameTopology)for(int fi=0;fi<f.length;fi++)
             if(!java.util.Arrays.equals(f[fi],faces.get(fi).vertices)){sameTopology=false;break;}
+        int[] savedFaceColors=null;
+        if(sameTopology){
+            savedFaceColors=new int[faces.size()];
+            for(int fi=0;fi<faces.size();fi++)savedFaceColors[fi]=faces.get(fi).materialColor;
+        }
         vertices.clear();for(float[] p:v){
             if(p==null||p.length<3||!Float.isFinite(p[0])||!Float.isFinite(p[1])||!Float.isFinite(p[2]))
                 throw new IllegalArgumentException("Mesh vertices must contain finite XYZ coordinates");
@@ -1198,7 +1398,9 @@ public final class Meshy3DCore {
         faces.clear();for(int[] ids:f){
             if(ids==null||ids.length<3)throw new IllegalArgumentException("Mesh faces need at least three vertices");
             int[] copy=ids.clone();for(int id:copy)if(id<0||id>=vertices.size())throw new IllegalArgumentException("Mesh face index is out of range");
-            faces.add(new Face(copy));
+            Face rebuilt=new Face(copy);
+            if(sameTopology&&savedFaceColors!=null)rebuilt.materialColor=savedFaceColors[faces.size()];
+            faces.add(rebuilt);
         }
         if(!sameTopology)clearSelection();
         if(replaceUvs){
@@ -1848,6 +2050,8 @@ public final class Meshy3DCore {
             for(long s:seams)ss.put(Long.toString(s));for(long pin:pins)ps.put(Long.toString(pin));
             o.put("vertices",vs);o.put("faces",fs);o.put("faceColors",faceColors);
             o.put("seams",ss);o.put("pins",ps);o.put("selectMode",selectMode.name());
+            o.put("proportionalEditing",proportionalEditingEnabled);
+            o.put("proportionalRadius",proportionalEditingRadius);
             o.put("textureColor",textureColor);o.put("brushRadius",brushRadius);o.put("brushOpacity",brushOpacity);
             JSONArray masks=new JSONArray();for(float value:sculptMask)masks.put(value);o.put("sculptMask",masks);
             o.put("baseColor",baseColor);o.put("metallic",metallic);o.put("roughness",roughness);
@@ -1931,6 +2135,8 @@ public final class Meshy3DCore {
             }
             JSONArray sm=o.optJSONArray("seams");if(sm!=null)for(int i=0;i<sm.length();i++)seams.add(Long.parseLong(sm.getString(i)));
             pins.clear();JSONArray pn=o.optJSONArray("pins");if(pn!=null)for(int i=0;i<pn.length();i++)pins.add(Long.parseLong(pn.getString(i)));
+            proportionalEditingEnabled=o.optBoolean("proportionalEditing",false);
+            proportionalEditingRadius=Math.max(0.01f,Math.min(1000f,(float)o.optDouble("proportionalRadius",2.0f)));
             textureColor=o.optInt("textureColor",textureColor);brushRadius=(float)o.optDouble("brushRadius",brushRadius);brushOpacity=(float)o.optDouble("brushOpacity",brushOpacity);
             JSONArray masks=o.optJSONArray("sculptMask");sculptMask=new float[nv.size()];if(masks!=null&&masks.length()==sculptMask.length)for(int i=0;i<masks.length();i++)sculptMask[i]=Math.max(0,Math.min(1,(float)masks.optDouble(i,0)));
             selectMode=SelectMode.valueOf(o.optString("selectMode","FACE"));

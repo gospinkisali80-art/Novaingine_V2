@@ -2435,6 +2435,19 @@ public final class Meshy3DViewport extends View {
     public void transformMesh(int operation,float x,float y,float z){
         document.transformSelected(x,y,z,operation);syncViewportFromCore();
     }
+    public void setProportionalEditing(boolean enabled,float radius){
+        document.setProportionalEditing(enabled,radius);invalidate();
+    }
+    public boolean isProportionalEditingEnabled(){return document.isProportionalEditingEnabled();}
+    public float getProportionalEditingRadius(){return document.getProportionalEditingRadius();}
+    public int duplicateSelectedGeometry(){
+        if(!meshEditMode||selectionMode!=Meshy3DCore.SelectMode.FACE)return 0;
+        int count=document.duplicateSelectedGeometry(0.18f,0.0f,0.0f);
+        if(count>0)syncViewportFromCore();
+        return count;
+    }
+    public void selectMoreElements(){document.selectMore();invalidate();}
+    public void selectLessElements(){document.selectLess();invalidate();}
 
     /** Laplacian relaxation over each cube-grid surface patch. */
     public void smoothMesh(float amount, int iterations) {
