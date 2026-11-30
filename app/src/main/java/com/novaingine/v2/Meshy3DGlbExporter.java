@@ -69,40 +69,63 @@ final class Meshy3DGlbExporter {
             accessors.put(new JSONObject().put("bufferView",normalView).put("componentType",5126)
                     .put("count",normals.length).put("type","VEC3"));
 
-            align4(binary);
-            int indexOffset = binary.size();
-            ByteBuffer indexBytes = ByteBuffer.allocate(indices.length * 4).order(ByteOrder.LITTLE_ENDIAN);
-            for (int index : indices) indexBytes.putInt(index);
-            binary.write(indexBytes.array());
-            int indexView = bufferViews.length();
-            bufferViews.put(new JSONObject().put("buffer",0).put("byteOffset",indexOffset)
-                    .put("byteLength",binary.size()-indexOffset).put("target",34963));
-            int indexAccessor = accessors.length();
-            accessors.put(new JSONObject().put("bufferView",indexView).put("componentType",5125)
-                    .put("count",indices.length).put("type","SCALAR")
-                    .put("min",new JSONArray().put(0))
-                    .put("max",new JSONArray().put(maxIndex(indices))));
-
-            int materialIndex = materials.length();
-            int argb = object.baseColor;
-            JSONArray baseColor = new JSONArray()
-                    .put(((argb >>> 16) & 255) / 255.0)
-                    .put(((argb >>> 8) & 255) / 255.0)
-                    .put((argb & 255) / 255.0)
-                    .put(((argb >>> 24) & 255) / 255.0);
-            JSONObject pbr = new JSONObject()
-                    .put("baseColorFactor",baseColor)
-                    .put("metallicFactor",object.metallic)
-                    .put("roughnessFactor",object.roughness);
             String meshName = (markForNovaSync ? "Meshy3D: " : "") + safeName(object.name);
-            materials.put(new JSONObject().put("name",meshName+"_Material")
-                    .put("pbrMetallicRoughness",pbr));
+            java.util.LinkedHashMap<Integer, ArrayList<Integer>> facesByColor = new java.util.LinkedHashMap<>();
+            for (int faceIndex = 0; faceIndex < object.faces.length; faceIndex++) {
+                int color = object.faceColors != null && faceIndex < object.faceColors.length
+                        ? object.faceColors[faceIndex] : object.baseColor;
+                ArrayList<Integer> group = facesByColor.get(color);
+                if (group == null) { group = new ArrayList<>(); facesByColor.put(color, group); }
+                int[] face = object.faces[faceIndex];
+                if (face == null || face.length < 3) continue;
+                for (int corner = 1; corner + 1 < face.length; corner++) {
+                    int a = face[0], b = face[corner], c = face[corner + 1];
+                    if (a < 0 || b < 0 || c < 0 || a >= positions.length
+                            || b >= positions.length || c >= positions.length)
+                        throw new IllegalArgumentException("A mesh face references an invalid vertex.");
+                    group.add(a); group.add(b); group.add(c);
+                }
+            }
+            JSONArray primitives = new JSONArray();
+            for (java.util.Map.Entry<Integer, ArrayList<Integer>> entry : facesByColor.entrySet()) {
+                ArrayList<Integer> group = entry.getValue();
+                if (group.isEmpty()) continue;
+                int[] groupIndices = new int[group.size()];
+                for (int i = 0; i < groupIndices.length; i++) groupIndices[i] = group.get(i);
+                align4(binary);
+                int indexOffset = binary.size();
+                ByteBuffer indexBytes = ByteBuffer.allocate(groupIndices.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+                for (int index : groupIndices) indexBytes.putInt(index);
+                binary.write(indexBytes.array());
+                int indexView = bufferViews.length();
+                bufferViews.put(new JSONObject().put("buffer",0).put("byteOffset",indexOffset)
+                        .put("byteLength",binary.size()-indexOffset).put("target",34963));
+                int indexAccessor = accessors.length();
+                accessors.put(new JSONObject().put("bufferView",indexView).put("componentType",5125)
+                        .put("count",groupIndices.length).put("type","SCALAR")
+                        .put("min",new JSONArray().put(0))
+                        .put("max",new JSONArray().put(maxIndex(groupIndices))));
+
+                int argb = entry.getKey();
+                JSONArray baseColor = new JSONArray()
+                        .put(((argb >>> 16) & 255) / 255.0)
+                        .put(((argb >>> 8) & 255) / 255.0)
+                        .put((argb & 255) / 255.0)
+                        .put(((argb >>> 24) & 255) / 255.0);
+                JSONObject pbr = new JSONObject()
+                        .put("baseColorFactor",baseColor)
+                        .put("metallicFactor",object.metallic)
+                        .put("roughnessFactor",object.roughness);
+                int materialIndex = materials.length();
+                materials.put(new JSONObject().put("name",meshName+"_Material_"+materialIndex)
+                        .put("pbrMetallicRoughness",pbr));
+                primitives.put(new JSONObject()
+                        .put("attributes",new JSONObject().put("POSITION",positionAccessor).put("NORMAL",normalAccessor))
+                        .put("indices",indexAccessor).put("material",materialIndex).put("mode",4));
+            }
+            if (primitives.length() == 0) continue;
             int meshIndex = meshes.length();
-            JSONObject primitive = new JSONObject()
-                    .put("attributes",new JSONObject().put("POSITION",positionAccessor).put("NORMAL",normalAccessor))
-                    .put("indices",indexAccessor).put("material",materialIndex).put("mode",4);
-            meshes.put(new JSONObject().put("name",meshName)
-                    .put("primitives",new JSONArray().put(primitive)));
+            meshes.put(new JSONObject().put("name",meshName).put("primitives",primitives));
             nodes.put(new JSONObject().put("name",meshName).put("mesh",meshIndex));
             sceneNodes.put(nodes.length()-1);
             if (binary.size() > MAX_BINARY_BYTES)
