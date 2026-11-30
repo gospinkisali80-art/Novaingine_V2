@@ -322,7 +322,9 @@ public final class ViewportInput extends View {
         // bottom-right button overlapped the look-stick hit area, so one
         // finger press could be interpreted as camera look instead of jump.
         float right = getWidth() - 18.0f * density;
-        float bottom = centerY - joystickRadius - 16.0f * density;
+        // Leave clearance for the expanded LOOK-stick touch radius, not just
+        // the visible joystick ring, so the two controls cannot overlap.
+        float bottom = centerY - joystickRadius * 1.65f - 12.0f * density;
         float width = 88.0f * density;
         float height = 58.0f * density;
         return new RectF(right - width, bottom - height, right, bottom);
