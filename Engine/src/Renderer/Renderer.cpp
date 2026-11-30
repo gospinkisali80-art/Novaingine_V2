@@ -1634,9 +1634,11 @@ void Renderer::renderSelectionMask(
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
-
+    // Match the two-sided scene pass so the selection mask covers interior faces too.
+    glDisable(GL_CULL_FACE);
     renderAllObjects(scene, camera, true, false);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
