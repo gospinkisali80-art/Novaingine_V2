@@ -461,10 +461,10 @@ void main() {
     }
 
     float outline = max(edge - center, 0.0);
-    vec3 orange = vec3(1.0, 0.36, 0.0);
+    vec3 selectionBlue = vec3(0.12, 0.62, 1.0);
 
     fragColor = vec4(
-        mix(sceneColor.rgb, orange, clamp(outline, 0.0, 1.0)),
+        mix(sceneColor.rgb, selectionBlue, clamp(outline, 0.0, 1.0)),
         sceneColor.a
     );
 }
