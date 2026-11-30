@@ -2357,6 +2357,11 @@ public final class MainActivity extends Activity
 
     private void openTerrainBrush() {
         if (rootLayout == null || engineSurface == null) return;
+        if (!engineSurface.hasTerrain()) {
+            android.widget.Toast.makeText(this, "Generate terrain first, then open the finger brush.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         if (viewportInput != null) viewportInput.setVisibility(View.GONE);
         final TerrainBrushOverlay[] holder = new TerrainBrushOverlay[1];
         holder[0] = new TerrainBrushOverlay(this, engineSurface, () -> {
