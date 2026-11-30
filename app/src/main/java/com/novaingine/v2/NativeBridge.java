@@ -126,6 +126,7 @@ public final class NativeBridge {
     public static native boolean nativeSculptTerrainAtScreen(
             float screenX, float screenY, float radius, float strength, int mode
     );
+    public static native boolean nativeHasTerrain();
     public static native void nativeBeginTerrainStroke();
     public static native void nativeEndTerrainStroke();
 
