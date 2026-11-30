@@ -332,8 +332,11 @@ public final class EngineSurface extends GLSurfaceView
         return NativeBridge.nativeClearFoliage();
     }
 
-    public boolean createTerrain() {
-        return NativeBridge.nativeCreateTerrain();
+    public void createTerrainAsync(java.util.function.Consumer<Boolean> callback) {
+        queueEvent(() -> {
+            boolean created = NativeBridge.nativeCreateTerrain();
+            if (callback != null) post(() -> callback.accept(created));
+        });
     }
 
     public boolean sculptTerrain(
