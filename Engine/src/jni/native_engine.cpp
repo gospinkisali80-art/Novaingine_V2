@@ -2832,6 +2832,19 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
     );
 }
 
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeHasTerrain(
+    JNIEnv*, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    for (const nova::SceneObject& object : gScene.getObjects()) {
+        if (object.name == "Terrain Landscape" && gCustomMeshes.find(object.id) != gCustomMeshes.end())
+            return JNI_TRUE;
+    }
+    return JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeBeginTerrainStroke(
     JNIEnv*, jclass
