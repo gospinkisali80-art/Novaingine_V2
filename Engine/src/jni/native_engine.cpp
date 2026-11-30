@@ -2276,8 +2276,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptSelectedMesh(
     const float cz = std::clamp(static_cast<float>(czValue), -1000.0f, 1000.0f);
     const float radius = std::clamp(static_cast<float>(radiusValue), 0.01f, 100.0f);
     const float strength = std::clamp(static_cast<float>(strengthValue), 0.001f, 2.0f);
-    const int mode = std::clamp(static_cast<int>(modeValue), 0, 5);
-    const int falloff = std::clamp(static_cast<int>(falloffValue), 0, 2);
+    const int mode = std::clamp(static_cast<int>(modeValue), 0, 3);
     const bool symmetry = symmetryValue == JNI_TRUE;
     const nova::Mesh& source = found->second;
     std::vector<nova::Vertex> vertices = source.getVertices();
