@@ -2386,7 +2386,7 @@ public final class MainActivity extends Activity
         float z = terrainValue(fields[1], -4.0f);
         float radius = terrainValue(fields[2], 3.0f);
         float strength = terrainValue(fields[3], 0.45f);
-        boolean changed = engineSurface.sculptTerrain(x, z, radius, strength, mode);
+        boolean changed = engineSurface.sculptTerrain(x, z, radius, strength, mode, 0);
         android.widget.Toast.makeText(this,
                 changed ? "Terrain sculpted" : "No terrain found or no change",
                 android.widget.Toast.LENGTH_SHORT).show();
