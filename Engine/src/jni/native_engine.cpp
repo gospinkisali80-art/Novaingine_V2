@@ -1727,6 +1727,22 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     recordUndo(true);
     for (cgltf_size mi = 0; mi < data->meshes_count && imported < 200; ++mi) {
         const cgltf_mesh& src = data->meshes[mi];
+        // Blender stores object transforms on glTF nodes, not in POSITION
+        // accessors. Apply the first node's complete parent/world transform
+        // before calculating bounds and uploading vertices.
+        float nodeMatrix[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+        for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+            if (data->nodes[ni].mesh == &src) {
+                cgltf_node_transform_world(&data->nodes[ni], nodeMatrix);
+                break;
+            }
+        }
+        auto transformPosition = [&](const cgltf_float p[3]) {
+            return nova::Vec3(
+                nodeMatrix[0]*p[0] + nodeMatrix[4]*p[1] + nodeMatrix[8]*p[2] + nodeMatrix[12],
+                nodeMatrix[1]*p[0] + nodeMatrix[5]*p[1] + nodeMatrix[9]*p[2] + nodeMatrix[13],
+                nodeMatrix[2]*p[0] + nodeMatrix[6]*p[1] + nodeMatrix[10]*p[2] + nodeMatrix[14]);
+        };
         for (cgltf_size pi = 0; pi < src.primitives_count && imported < 200; ++pi) {
             const cgltf_primitive& prim = src.primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
@@ -1757,9 +1773,11 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             for (size_t i=0;i<count;i++) {
                 cgltf_float sample[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos,i,sample,3)) { valid=false; break; }
+                const nova::Vec3 worldSample = transformPosition(sample);
+                const float worldValues[3] = {worldSample.x, worldSample.y, worldSample.z};
                 for(int axis=0;axis<3;axis++) {
-                    minP[axis]=std::min(minP[axis],sample[axis]);
-                    maxP[axis]=std::max(maxP[axis],sample[axis]);
+                    minP[axis]=std::min(minP[axis],worldValues[axis]);
+                    maxP[axis]=std::max(maxP[axis],worldValues[axis]);
                 }
             }
             if(!valid)continue;
@@ -1774,20 +1792,29 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
                 if (norm) cgltf_accessor_read_float(norm, i, n, 3);
                 if (uv) cgltf_accessor_read_float(uv, i, t, 2);
+                const nova::Vec3 worldPosition = transformPosition(p);
+                // Transform normals with the node's linear basis and normalize.
+                const nova::Vec3 worldNormal = nova::normalize(nova::Vec3(
+                    nodeMatrix[0]*n[0] + nodeMatrix[4]*n[1] + nodeMatrix[8]*n[2],
+                    nodeMatrix[1]*n[0] + nodeMatrix[5]*n[1] + nodeMatrix[9]*n[2],
+                    nodeMatrix[2]*n[0] + nodeMatrix[6]*n[1] + nodeMatrix[10]*n[2]));
                 mesh.addVertex(nova::Vertex(nova::Vec3(
-                    p[0]-centerX,p[1]-centerY,p[2]-centerZ
-                ),nova::normalize(nova::Vec3(n[0],n[1],n[2])),t[0],t[1]));
+                    worldPosition.x-centerX, worldPosition.y-centerY, worldPosition.z-centerZ
+                ),worldNormal,t[0],t[1]));
             }
             if (!valid) continue;
             if (prim.indices) {
                 const size_t ic = static_cast<size_t>(prim.indices->count);
-                if (ic < 3 || ic > 750000 || ic % 3) continue;
-                for (size_t i=0; i<ic; i+=3) {
-                    cgltf_size a=cgltf_accessor_read_index(prim.indices,i);
-                    cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
-                    cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
-                    if (a>=count || b>=count || d>=count) { valid=false; break; }
-                    mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
+                if (ic < 3 || ic > 750000) continue;
+                if (prim.type == cgltf_primitive_type_triangles) {
+                    if (ic % 3) continue;
+                    for (size_t i=0; i<ic; i+=3) {
+                        cgltf_size a=cgltf_accessor_read_index(prim.indices,i);
+                        cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
+                        cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
+                        if (a>=count || b>=count || d>=count) { valid=false; break; }
+                        mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
+                    }
                 }
             } else {
                 if (count % 3) continue;
