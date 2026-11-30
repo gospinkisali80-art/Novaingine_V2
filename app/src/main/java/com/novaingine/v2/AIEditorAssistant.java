@@ -890,7 +890,9 @@ public final class AIEditorAssistant {
                             : a.optString("mode","raise").equals("smooth") ? 2
                             : a.optString("mode","raise").equals("flatten") ? 3 : 0;
                     float x=number(a,"x",0), z=number(a,"z",-4), radius=number(a,"radius",3), strength=number(a,"strength",0.4f);
-                    boolean sculpted = runOnRenderThread(() -> NativeBridge.nativeSculptTerrain(x,z,radius,strength,mode));
+                    String falloffName = a.optString("falloff", "soft").toLowerCase(java.util.Locale.US);
+                    int falloff = falloffName.equals("linear") ? 1 : falloffName.equals("hard") ? 2 : 0;
+                    boolean sculpted = runOnRenderThread(() -> NativeBridge.nativeSculptTerrain(x,z,radius,strength,mode,falloff));
                     return sculpted ? "Terrain sculpted successfully." : "No terrain changed. Generate terrain first or adjust the brush.";
                 }
                 case "create_lathe_mesh": return createLatheMesh(a);
