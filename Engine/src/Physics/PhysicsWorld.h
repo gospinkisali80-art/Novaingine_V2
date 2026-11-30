@@ -110,6 +110,40 @@ public:
         return result;
     }
 
+    static bool terrainHeightAt(
+        const SceneObject& object, const Mesh& mesh,
+        float worldX, float worldZ, float& worldHeight
+    ) {
+        const auto& vertices = mesh.getVertices();
+        const Bounds& bounds = mesh.getBounds();
+        const int grid = static_cast<int>(std::sqrt(static_cast<double>(vertices.size())));
+        if (!bounds.valid || grid < 2 || static_cast<size_t>(grid * grid) != vertices.size()) return false;
+        const float sx = std::max(0.0001f, std::fabs(object.transform.scale.x));
+        const float sz = std::max(0.0001f, std::fabs(object.transform.scale.z));
+        const float localX = (worldX - object.transform.position.x) / object.transform.scale.x;
+        const float localZ = (worldZ - object.transform.position.z) / object.transform.scale.z;
+        const float u = (localX - bounds.minimum.x) / std::max(0.0001f, bounds.maximum.x - bounds.minimum.x);
+        const float v = (localZ - bounds.minimum.z) / std::max(0.0001f, bounds.maximum.z - bounds.minimum.z);
+        if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return false;
+        const float gx = u * (grid - 1);
+        const float gz = v * (grid - 1);
+        const int x0 = std::clamp(static_cast<int>(gx), 0, grid - 2);
+        const int z0 = std::clamp(static_cast<int>(gz), 0, grid - 2);
+        const float tx = gx - x0;
+        const float tz = gz - z0;
+        const float h00 = vertices[static_cast<size_t>(z0 * grid + x0)].position.y;
+        const float h10 = vertices[static_cast<size_t>(z0 * grid + x0 + 1)].position.y;
+        const float h01 = vertices[static_cast<size_t>((z0 + 1) * grid + x0)].position.y;
+        const float h11 = vertices[static_cast<size_t>((z0 + 1) * grid + x0 + 1)].position.y;
+        const float h0 = h00 + (h10 - h00) * tx;
+        const float h1 = h01 + (h11 - h01) * tx;
+        worldHeight = object.transform.position.y
+            + (h0 + (h1 - h0) * tz) * object.transform.scale.y;
+        (void)sx;
+        (void)sz;
+        return true;
+    }
+
     static bool overlapsHorizontal(
         float x, float z, const Aabb& box
     ) {
@@ -135,7 +169,7 @@ public:
     ) {
         for (const SceneObject& object : scene.getObjects()) {
             if (!object.visible || !object.isStatic) continue;
-            if (object.primitive == PrimitiveType::Plane) continue;
+            if (object.primitive == PrimitiveType::Plane || object.name == "Terrain Landscape") continue;
 
             auto meshIt = customMeshes.find(object.id);
             const Mesh* customMesh = meshIt == customMeshes.end() ? nullptr : &meshIt->second;
@@ -211,6 +245,16 @@ public:
             if (!object.visible || !object.isStatic) continue;
             auto meshIt = customMeshes.find(object.id);
             const Mesh* customMesh = meshIt == customMeshes.end() ? nullptr : &meshIt->second;
+            if (object.name == "Terrain Landscape" && customMesh) {
+                float terrainY = 0.0f;
+                if (terrainHeightAt(object, *customMesh, camera.position.x, camera.position.z, terrainY)
+                        && verticalVelocity <= 0.0f && oldFoot >= terrainY - 0.18f && foot <= terrainY) {
+                    foot = terrainY;
+                    verticalVelocity = 0.0f;
+                    grounded = true;
+                }
+                continue;
+            }
             const Aabb box = boundsFor(object, customMesh);
             if (!box.valid || box.max.y-box.min.y<=0.12f
                     || !overlapsHorizontal(camera.position.x,camera.position.z,box)) {
