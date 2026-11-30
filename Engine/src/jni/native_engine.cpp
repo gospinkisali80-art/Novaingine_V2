@@ -2276,7 +2276,8 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptSelectedMesh(
     const float cz = std::clamp(static_cast<float>(czValue), -1000.0f, 1000.0f);
     const float radius = std::clamp(static_cast<float>(radiusValue), 0.01f, 100.0f);
     const float strength = std::clamp(static_cast<float>(strengthValue), 0.001f, 2.0f);
-    const int mode = std::clamp(static_cast<int>(modeValue), 0, 3);
+    const int mode = std::clamp(static_cast<int>(modeValue), 0, 5);
+    const int falloff = std::clamp(static_cast<int>(falloffValue), 0, 2);
     const bool symmetry = symmetryValue == JNI_TRUE;
     const nova::Mesh& source = found->second;
     std::vector<nova::Vertex> vertices = source.getVertices();
@@ -2708,14 +2709,14 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateTerrain(
 JNIEXPORT jboolean JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
     JNIEnv*, jclass, jfloat centerXValue, jfloat centerZValue,
-    jfloat radiusValue, jfloat strengthValue, jint modeValue
+    jfloat radiusValue, jfloat strengthValue, jint modeValue, jint falloffValue
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return JNI_FALSE;
 
     const float centerX = static_cast<float>(centerXValue);
     const float centerZ = static_cast<float>(centerZValue);
-    const float radius = std::clamp(static_cast<float>(radiusValue), 0.5f, 12.0f);
+    const float radius = std::clamp(static_cast<float>(radiusValue), 0.5f, 18.0f);
     const float strength = std::clamp(static_cast<float>(strengthValue), 0.02f, 1.5f);
     const int mode = std::clamp(static_cast<int>(modeValue), 0, 3);
 
@@ -2758,22 +2759,34 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
             const float distance = std::sqrt(dx * dx + dz * dz);
             if (distance > radius) continue;
             const float t = std::clamp(1.0f - distance / radius, 0.0f, 1.0f);
-            const float falloff = t * t * (3.0f - 2.0f * t);
+            const float softFalloff = t * t * (3.0f - 2.0f * t);
+            const float brushWeight = falloff == 0 ? softFalloff
+                : (falloff == 1 ? t : (t >= 0.88f ? 1.0f : 0.0f));
             float nextY = vertices[i].position.y;
             if (mode == 0) {
-                nextY += strength * falloff;
+                nextY += strength * brushWeight;
             } else if (mode == 1) {
-                nextY -= strength * falloff;
-            } else if (mode == 2) {
+                nextY -= strength * brushWeight;
+            } else {
                 float sum = 0.0f;
                 int count = 0;
                 if (x > 0) { sum += sourceVertices[i - 1].position.y; ++count; }
                 if (x + 1 < grid) { sum += sourceVertices[i + 1].position.y; ++count; }
                 if (z > 0) { sum += sourceVertices[i - grid].position.y; ++count; }
                 if (z + 1 < grid) { sum += sourceVertices[i + grid].position.y; ++count; }
-                if (count > 0) nextY += (sum / count - nextY) * std::clamp(strength, 0.0f, 1.0f) * falloff;
-            } else {
-                nextY += (targetHeight - nextY) * std::clamp(strength, 0.0f, 1.0f) * falloff;
+                const float average = count > 0 ? sum / count : nextY;
+                if (mode == 2) {
+                    nextY += (average - nextY) * std::clamp(strength, 0.0f, 1.0f) * brushWeight;
+                } else if (mode == 3) {
+                    nextY += (targetHeight - nextY) * std::clamp(strength, 0.0f, 1.0f) * brushWeight;
+                } else if (mode == 4) {
+                    const float peak = std::max(0.0f, nextY - average);
+                    nextY -= peak * std::clamp(strength * 1.35f, 0.0f, 1.0f) * brushWeight;
+                } else {
+                    const float terraceStep = 0.35f;
+                    const float terraced = std::round(nextY / terraceStep) * terraceStep;
+                    nextY += (terraced - nextY) * std::clamp(strength, 0.0f, 1.0f) * brushWeight;
+                }
             }
             nextY = std::clamp(nextY, -2.5f, 4.5f);
             if (std::fabs(nextY - vertices[i].position.y) > 0.0001f) {
@@ -2796,7 +2809,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
 JNIEXPORT jboolean JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
     JNIEnv*, jclass, jfloat screenX, jfloat screenY,
-    jfloat radius, jfloat strength, jint mode
+    jfloat radius, jfloat strength, jint mode, jint falloffValue
 ) {
     float hitX = 0.0f;
     float hitZ = 0.0f;
@@ -2857,7 +2870,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
         if (!hitFound) return JNI_FALSE;
     }
     return Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
-        nullptr, nullptr, hitX, hitZ, radius, strength, mode
+        nullptr, nullptr, hitX, hitZ, radius, strength, mode, falloffValue
     );
 }
 
