@@ -218,7 +218,8 @@ public final class TerrainBrushOverlay extends FrameLayout {
                     strokeActive = true;
                     engine.beginTerrainStroke();
                 }
-                engine.sculptTerrainAtScreen(cursorX, cursorY, radius, strength, mode, falloff);
+                engine.sculptTerrainAtScreenFromView(
+                        cursorX, cursorY, this, radius, strength, mode, falloff);
                 invalidate();
                 return true;
             }
