@@ -162,6 +162,73 @@ public:
             foot < box.max.y - 0.001f;
     }
 
+    static float segmentDistanceSquaredXZ(
+        float px, float pz, const Vec3& a, const Vec3& b
+    ) {
+        const float dx = b.x - a.x;
+        const float dz = b.z - a.z;
+        const float lengthSquared = dx * dx + dz * dz;
+        const float t = lengthSquared > 0.0000001f
+            ? std::clamp(((px - a.x) * dx + (pz - a.z) * dz) / lengthSquared, 0.0f, 1.0f)
+            : 0.0f;
+        const float ex = px - (a.x + dx * t);
+        const float ez = pz - (a.z + dz * t);
+        return ex * ex + ez * ez;
+    }
+
+    static bool triangleTouchesPlayer(
+        float x, float foot, float z,
+        const Vec3& a, const Vec3& b, const Vec3& c
+    ) {
+        const float minY = std::min(a.y, std::min(b.y, c.y));
+        const float maxY = std::max(a.y, std::max(b.y, c.y));
+        if (maxY <= foot + 0.05f || minY >= foot + PLAYER_HEIGHT - 0.05f) return false;
+
+        const float minX = std::min(a.x, std::min(b.x, c.x)) - PLAYER_RADIUS;
+        const float maxX = std::max(a.x, std::max(b.x, c.x)) + PLAYER_RADIUS;
+        const float minZ = std::min(a.z, std::min(b.z, c.z)) - PLAYER_RADIUS;
+        const float maxZ = std::max(a.z, std::max(b.z, c.z)) + PLAYER_RADIUS;
+        if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
+
+        const float ab = (b.x-a.x)*(z-a.z) - (b.z-a.z)*(x-a.x);
+        const float bc = (c.x-b.x)*(z-b.z) - (c.z-b.z)*(x-b.x);
+        const float ca = (a.x-c.x)*(z-c.z) - (a.z-c.z)*(x-c.x);
+        const bool inside = (ab >= 0.0f && bc >= 0.0f && ca >= 0.0f) ||
+                            (ab <= 0.0f && bc <= 0.0f && ca <= 0.0f);
+        if (inside) return true;
+
+        const float radiusSquared = PLAYER_RADIUS * PLAYER_RADIUS;
+        return segmentDistanceSquaredXZ(x,z,a,b) <= radiusSquared ||
+               segmentDistanceSquaredXZ(x,z,b,c) <= radiusSquared ||
+               segmentDistanceSquaredXZ(x,z,c,a) <= radiusSquared;
+    }
+
+    static bool customMeshWallCollision(
+        const SceneObject& object, const Mesh& mesh,
+        float x, float foot, float z
+    ) {
+        const auto& vertices = mesh.getVertices();
+        const auto& indices = mesh.getIndices();
+        const Aabb broad = boundsFor(object, &mesh);
+        if (!broad.valid || !overlapsBody(x, foot, z, broad)) return false;
+
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const uint32_t ia = indices[i], ib = indices[i+1], ic = indices[i+2];
+            if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
+            auto toWorld = [&](const Vec3& local) {
+                Vec3 scaled(local.x*object.transform.scale.x,
+                            local.y*object.transform.scale.y,
+                            local.z*object.transform.scale.z);
+                return rotatePoint(scaled, object.transform.rotation) + object.transform.position;
+            };
+            const Vec3 a = toWorld(vertices[ia].position);
+            const Vec3 b = toWorld(vertices[ib].position);
+            const Vec3 c = toWorld(vertices[ic].position);
+            if (triangleTouchesPlayer(x, foot, z, a, b, c)) return true;
+        }
+        return false;
+    }
+
     static bool hasWallCollision(
         const Scene& scene,
         const std::unordered_map<uint32_t, Mesh>& customMeshes,
@@ -172,14 +239,18 @@ public:
             if (object.primitive == PrimitiveType::Plane || object.name == "Terrain Landscape") continue;
 
             auto meshIt = customMeshes.find(object.id);
-            const Mesh* customMesh = meshIt == customMeshes.end() ? nullptr : &meshIt->second;
-            const Aabb box = boundsFor(object, customMesh);
+            if (meshIt != customMeshes.end()) {
+                // Imported/edited meshes collide only where triangles actually
+                // exist. The old whole-object AABB incorrectly filled every
+                // doorway, arch and extruded hollow with invisible collision.
+                if (customMeshWallCollision(object, meshIt->second, x, foot, z)) return true;
+                continue;
+            }
+
+            const Aabb box = boundsFor(object);
             if (!box.valid) continue;
-            // Decorative floor seams, trim strips and other shallow surface
-            // details must not become invisible vertical barriers around the
-            // player. They remain visible and can still provide ground contact.
-            const float objectHeight=box.max.y-box.min.y;
-            if(objectHeight<=0.12f)continue;
+            const float objectHeight = box.max.y - box.min.y;
+            if (objectHeight <= 0.12f) continue;
             if (overlapsBody(x, foot, z, box)) return true;
         }
         return false;
