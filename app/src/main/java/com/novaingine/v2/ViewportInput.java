@@ -38,6 +38,8 @@ public final class ViewportInput extends View {
     private float selectionDownX, selectionDownY;
     private boolean transformGizmoDragging;
     private int transformGizmoAxis = -1;
+    // 0 = Move, 2 = Rotate, 3 = Scale (matches the native transform modes).
+    private int transformMode = 0;
     private float transformGizmoLastX, transformGizmoLastY;
     private float[] transformGizmoStart;
     private float[] transformGizmoAxisScreen;
@@ -87,6 +89,7 @@ public final class ViewportInput extends View {
         drawStick(canvas, rightCenterX, rightKnobX, rightKnobY, lookActive, "LOOK");
         drawVerticalButtons(canvas);
         drawMoveGizmo(canvas);
+        if (showMoveGizmo) drawTransformModeBar(canvas);
     }
 
     private float[] projectedGizmo() {
@@ -154,6 +157,37 @@ public final class ViewportInput extends View {
         }
     }
 
+    private RectF transformModeButton(int index) {
+        float width = 50.0f * density, height = 28.0f * density, gap = 4.0f * density;
+        float right = getWidth() - 12.0f * density;
+        float top = 54.0f * density;
+        float left = right - (3.0f * width + 2.0f * gap) + index * (width + gap);
+        return new RectF(left, top, left + width, top + height);
+    }
+
+    private void drawTransformModeBar(Canvas canvas) {
+        String[] labels = {"MOVE", "ROT", "SCALE"};
+        int[] modes = {0, 2, 3};
+        for (int i = 0; i < 3; i++) {
+            RectF r = transformModeButton(i);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(transformMode == modes[i] ? 0xFF1676C5 : 0xDD202832);
+            canvas.drawRoundRect(r, 7.0f*density, 7.0f*density, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.0f*density);
+            paint.setColor(transformMode == modes[i] ? 0xFF8DD3FF : 0xFF667482);
+            canvas.drawRoundRect(r, 7.0f*density, 7.0f*density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            paint.setTextSize(10.0f*density);
+            canvas.drawText(labels[i], r.centerX(), r.centerY() + 3.5f*density, paint);
+        }
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+    }
+
     private int hitMoveGizmo(float x, float y) {
         float[] p = projectedGizmo();
         if (p == null) return -1;
@@ -217,20 +251,29 @@ public final class ViewportInput extends View {
         if (transformGizmoAxis == 3) {
             float screenDx = x - transformGizmoLastX;
             float screenDy = y - transformGizmoLastY;
-            float dx = screenDx * 0.018f;
-            float dz = screenDy * 0.018f;
-            if (transformGizmoPlaneBasis != null) {
-                float ax = transformGizmoPlaneBasis[0], ay = transformGizmoPlaneBasis[1];
-                float bx = transformGizmoPlaneBasis[2], by = transformGizmoPlaneBasis[3];
-                float determinant = ax * by - ay * bx;
-                if (Math.abs(determinant) > 0.0001f) {
-                    dx = (screenDx * by - screenDy * bx) / determinant;
-                    dz = (ax * screenDy - ay * screenDx) / determinant;
-                }
-            }
             float[] next = transformGizmoStart.clone();
-            next[0] += dx;
-            next[2] += dz;
+            if (transformMode == 0) {
+                float dx = screenDx * 0.018f;
+                float dz = screenDy * 0.018f;
+                if (transformGizmoPlaneBasis != null) {
+                    float ax = transformGizmoPlaneBasis[0], ay = transformGizmoPlaneBasis[1];
+                    float bx = transformGizmoPlaneBasis[2], by = transformGizmoPlaneBasis[3];
+                    float determinant = ax * by - ay * bx;
+                    if (Math.abs(determinant) > 0.0001f) {
+                        dx = (screenDx * by - screenDy * bx) / determinant;
+                        dz = (ax * screenDy - ay * screenDx) / determinant;
+                    }
+                }
+                next[0] += dx;
+                next[2] += dz;
+            } else if (transformMode == 2) {
+                next[4] += screenDx * 0.6f;
+            } else {
+                float factor = 1.0f + (-screenDy * 0.01f);
+                next[6] = Math.max(0.01f, next[6] * factor);
+                next[7] = Math.max(0.01f, next[7] * factor);
+                next[8] = Math.max(0.01f, next[8] * factor);
+            }
             transformGizmoStart = next;
             transformGizmoLastX = x;
             transformGizmoLastY = y;
@@ -245,7 +288,14 @@ public final class ViewportInput extends View {
         float delta = ((x - transformGizmoLastX) * ax + (y - transformGizmoLastY) * ay)
                 / lengthSquared;
         float[] next = transformGizmoStart.clone();
-        next[transformGizmoAxis] += delta;
+        if (transformMode == 0) {
+            next[transformGizmoAxis] += delta;
+        } else if (transformMode == 2) {
+            next[3 + transformGizmoAxis] += delta * 2.0f;
+        } else {
+            next[6 + transformGizmoAxis] = Math.max(0.01f,
+                    next[6 + transformGizmoAxis] * (1.0f + delta * 0.02f));
+        }
         transformGizmoStart = next;
         transformGizmoLastX = x;
         transformGizmoLastY = y;
@@ -445,6 +495,17 @@ public final class ViewportInput extends View {
         int pointerId = event.getPointerId(index);
         float x = event.getX(index);
         float y = event.getY(index);
+        if (action == MotionEvent.ACTION_DOWN && showMoveGizmo) {
+            int[] modes = {0, 2, 3};
+            for (int i = 0; i < 3; i++) {
+                if (transformModeButton(i).contains(x, y)) {
+                    transformMode = modes[i];
+                    engineSurface.setTransformMode(transformMode);
+                    invalidate();
+                    return true;
+                }
+            }
+        }
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
