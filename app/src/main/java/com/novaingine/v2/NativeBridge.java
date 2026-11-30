@@ -123,6 +123,11 @@ public final class NativeBridge {
     public static native boolean nativeSculptTerrain(
             float centerX, float centerZ, float radius, float strength, int mode
     );
+    public static native boolean nativeSculptTerrainAtScreen(
+            float screenX, float screenY, float radius, float strength, int mode
+    );
+    public static native void nativeBeginTerrainStroke();
+    public static native void nativeEndTerrainStroke();
 
     public static native int nativeImportGlb(String path);
     public static native int nativeClearMeshyImported();
