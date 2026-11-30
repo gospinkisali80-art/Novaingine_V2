@@ -2643,7 +2643,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateTerrain(
         gRenderer.releaseMesh(id);
     }
 
-    constexpr int GRID = 97;
+    constexpr int GRID = 129;
     constexpr float HALF_EXTENT = 16.0f;
     nova::Mesh terrain;
     terrain.reserve(GRID * GRID, (GRID - 1) * (GRID - 1) * 6);
