@@ -40,6 +40,7 @@ public final class ViewportInput extends View {
     private float transformGizmoLastX, transformGizmoLastY;
     private float[] transformGizmoStart;
     private float[] transformGizmoAxisScreen;
+    private float[] transformGizmoPlaneBasis;
 
     private final RectF upButton = new RectF();
     private final RectF downButton = new RectF();
@@ -108,8 +109,14 @@ public final class ViewportInput extends View {
         if (p == null) return;
         float ox = screenX(p[0]), oy = screenY(p[1]);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xFFF3F6FA);
-        canvas.drawCircle(ox, oy, 7.0f * density, paint);
+        paint.setColor(0xAA38BDF8);
+        canvas.drawRoundRect(ox - 8.0f*density, oy - 8.0f*density,
+                ox + 8.0f*density, oy + 8.0f*density, 3.0f*density, 3.0f*density, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.5f*density);
+        paint.setColor(0xFFEAF6FF);
+        canvas.drawRoundRect(ox - 8.0f*density, oy - 8.0f*density,
+                ox + 8.0f*density, oy + 8.0f*density, 3.0f*density, 3.0f*density, paint);
         int[] colors = {0xFFFF5555, 0xFF63D879, 0xFF579BFF};
         for (int axis = 0; axis < 3; axis++) {
             int o = (axis + 1) * 4;
@@ -125,7 +132,15 @@ public final class ViewportInput extends View {
             paint.setStrokeCap(Paint.Cap.ROUND);
             canvas.drawLine(ox, oy, ex, ey, paint);
             paint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(ex, ey, 6f * density, paint);
+            float head = 11.0f * density;
+            float ux = dx / length, uy = dy / length;
+            float bx = ex - ux * head, by = ey - uy * head;
+            Path arrow = new Path();
+            arrow.moveTo(ex, ey);
+            arrow.lineTo(bx - uy * head * 0.48f, by + ux * head * 0.48f);
+            arrow.lineTo(bx + uy * head * 0.48f, by - ux * head * 0.48f);
+            arrow.close();
+            canvas.drawPath(arrow, paint);
         }
     }
 
@@ -169,6 +184,17 @@ public final class ViewportInput extends View {
         if (current == null || current.length < 9) return false;
         transformGizmoStart = current.clone();
         transformGizmoAxis = axis;
+        transformGizmoPlaneBasis = null;
+        if (axis == 3) {
+            float[] projected = projectedGizmo();
+            if (projected != null) {
+                float ox = screenX(projected[0]), oy = screenY(projected[1]);
+                transformGizmoPlaneBasis = new float[]{
+                        screenX(projected[4]) - ox, screenY(projected[5]) - oy,
+                        screenX(projected[12]) - ox, screenY(projected[13]) - oy
+                };
+            }
+        }
         transformGizmoLastX = x;
         transformGizmoLastY = y;
         transformGizmoDragging = true;
@@ -179,8 +205,19 @@ public final class ViewportInput extends View {
     private void updateMoveGizmo(float x, float y) {
         if (!transformGizmoDragging || transformGizmoStart == null || transformGizmoAxis < 0) return;
         if (transformGizmoAxis == 3) {
-            float dx = (x - transformGizmoLastX) * 0.018f;
-            float dz = (y - transformGizmoLastY) * 0.018f;
+            float screenDx = x - transformGizmoLastX;
+            float screenDy = y - transformGizmoLastY;
+            float dx = screenDx * 0.018f;
+            float dz = screenDy * 0.018f;
+            if (transformGizmoPlaneBasis != null) {
+                float ax = transformGizmoPlaneBasis[0], ay = transformGizmoPlaneBasis[1];
+                float bx = transformGizmoPlaneBasis[2], by = transformGizmoPlaneBasis[3];
+                float determinant = ax * by - ay * bx;
+                if (Math.abs(determinant) > 0.0001f) {
+                    dx = (screenDx * by - screenDy * bx) / determinant;
+                    dz = (ax * screenDy - ay * screenDx) / determinant;
+                }
+            }
             float[] next = transformGizmoStart.clone();
             next[0] += dx;
             next[2] += dz;
@@ -211,6 +248,7 @@ public final class ViewportInput extends View {
         transformGizmoAxis = -1;
         transformGizmoStart = null;
         transformGizmoAxisScreen = null;
+        transformGizmoPlaneBasis = null;
     }
 
     private void finishObjectSelectionTap(float x, float y) {
