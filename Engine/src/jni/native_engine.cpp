@@ -2762,12 +2762,12 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
             const float t = std::clamp(1.0f - distance / radius, 0.0f, 1.0f);
             const float softFalloff = t * t * (3.0f - 2.0f * t);
             const float brushWeight = falloff == 0 ? softFalloff
-                : (falloff == 1 ? t : (t >= 0.88f ? 1.0f : 0.0f));
+                : (falloff == 1 ? t : 1.0f);
             float nextY = vertices[i].position.y;
             if (mode == 0) {
-                nextY += strength * brushWeight;
+                nextY += strength * 0.08f * brushWeight;
             } else if (mode == 1) {
-                nextY -= strength * brushWeight;
+                nextY -= strength * 0.08f * brushWeight;
             } else {
                 float sum = 0.0f;
                 int count = 0;
