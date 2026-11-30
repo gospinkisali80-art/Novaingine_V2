@@ -126,6 +126,7 @@ bool gPhysicsEnabled = false;
 bool gPhysicsGrounded = false;
 bool gJumpWasPressed = false;
 float gVerticalVelocity = 0.0f;
+bool gTerrainStrokeOpen = false;
 
 int gTransformMode = 0;
 
@@ -2754,7 +2755,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
     }
     if (!changed) return JNI_FALSE;
 
-    recordUndo(true);
+    if (!gTerrainStrokeOpen) recordUndo(true);
     nova::Mesh updated;
     updated.setData(std::move(vertices), indices);
     updated.recalculateNormals();
@@ -2762,6 +2763,104 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
     gRenderer.uploadMesh(terrainObject->id, meshIt->second);
     return JNI_TRUE;
 }
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
+    JNIEnv*, jclass, jfloat screenX, jfloat screenY,
+    jfloat radius, jfloat strength, jint mode
+) {
+    float hitX = 0.0f;
+    float hitZ = 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(engineMutex);
+        if (!gInitialized || gViewportWidth <= 0 || gViewportHeight <= 0) return JNI_FALSE;
+        const nova::SceneObject* terrainObject = nullptr;
+        const nova::Mesh* terrainMesh = nullptr;
+        for (const nova::SceneObject& object : gScene.getObjects()) {
+            if (object.name != "Terrain Landscape" || !object.visible) continue;
+            auto it = gCustomMeshes.find(object.id);
+            if (it != gCustomMeshes.end()) {
+                terrainObject = &object;
+                terrainMesh = &it->second;
+                break;
+            }
+        }
+        if (!terrainObject || !terrainMesh) return JNI_FALSE;
+
+        const float nx = 2.0f * static_cast<float>(screenX) / gViewportWidth - 1.0f;
+        const float ny = 1.0f - 2.0f * static_cast<float>(screenY) / gViewportHeight;
+        const float aspect = static_cast<float>(gViewportWidth) / gViewportHeight;
+        const float tangent = std::tan(gCamera.fieldOfView * 0.008726646259971648f);
+        const nova::Vec3 direction = nova::normalize(
+            gCamera.forward()
+            + gCamera.right() * (nx * aspect * tangent)
+            + gCamera.up() * (ny * tangent)
+        );
+        if (direction.y >= -0.0001f) return JNI_FALSE;
+
+        float previousDistance = 0.15f;
+        float previousDifference = 0.0f;
+        bool havePrevious = false;
+        for (float distance = 0.30f; distance <= 180.0f; distance += 0.18f) {
+            const nova::Vec3 point = gCamera.position + direction * distance;
+            float surfaceY = 0.0f;
+            if (!nova::PhysicsWorld::terrainHeightAt(
+                    *terrainObject, *terrainMesh, point.x, point.z, surfaceY)) {
+                havePrevious = false;
+                continue;
+            }
+            const float difference = point.y - surfaceY;
+            if (havePrevious && previousDifference > 0.0f && difference <= 0.0f) {
+                const float blend = previousDifference /
+                    std::max(0.0001f, previousDifference - difference);
+                const float hitDistance = previousDistance + (distance - previousDistance) * blend;
+                const nova::Vec3 hit = gCamera.position + direction * hitDistance;
+                hitX = hit.x;
+                hitZ = hit.z;
+                break;
+            }
+            previousDistance = distance;
+            previousDifference = difference;
+            havePrevious = true;
+        }
+        if (!havePrevious || (hitX == 0.0f && hitZ == 0.0f)) {
+            // The exact terrain origin is valid, so verify a final ray sample
+            // rather than treating zero coordinates as an automatic miss.
+            bool found = false;
+            for (float distance = 0.30f; distance <= 180.0f; distance += 0.18f) {
+                const nova::Vec3 point = gCamera.position + direction * distance;
+                float surfaceY = 0.0f;
+                if (nova::PhysicsWorld::terrainHeightAt(*terrainObject, *terrainMesh,
+                        point.x, point.z, surfaceY) && std::fabs(point.y - surfaceY) < 0.10f) {
+                    hitX = point.x; hitZ = point.z; found = true; break;
+                }
+            }
+            if (!found) return JNI_FALSE;
+        }
+    }
+    return Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
+        nullptr, nullptr, hitX, hitZ, radius, strength, mode
+    );
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeBeginTerrainStroke(
+    JNIEnv*, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || gTerrainStrokeOpen) return;
+    recordUndo(true);
+    gTerrainStrokeOpen = true;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeEndTerrainStroke(
+    JNIEnv*, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gTerrainStrokeOpen = false;
+}
+
 
 JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeGetFps(
