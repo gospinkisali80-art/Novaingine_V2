@@ -55,7 +55,7 @@ public final class TerrainBrushOverlay extends FrameLayout {
         heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = label("TERRAIN BRUSH", 0xFFF2F7FC, 13, true);
         heading.addView(title, new LinearLayout.LayoutParams(0, dp(34), 1));
-        TextView close = label("DONE  ✕", 0xFFFFFFFF, 11, true);
+        TextView close = label("EXIT  ✕", 0xFFFFFFFF, 11, true);
         close.setGravity(Gravity.CENTER);
         close.setPadding(dp(12), 0, dp(12), 0);
         close.setBackground(roundRect(0xFF36516B, dp(8)));
@@ -112,11 +112,11 @@ public final class TerrainBrushOverlay extends FrameLayout {
         }
         panel.addView(falloffs);
 
-        addSlider(panel, "BRUSH SIZE", 100, 25, progress -> {
+        addSlider(panel, "BRUSH SIZE", 100, 14, progress -> {
             radius = 0.5f + progress / 100.0f * 17.5f;
             brushSurface.invalidate();
         });
-        addSlider(panel, "STRENGTH", 100, 24, progress -> {
+        addSlider(panel, "STRENGTH", 100, 44, progress -> {
             strength = 0.02f + progress / 100.0f * 0.98f;
         });
 
