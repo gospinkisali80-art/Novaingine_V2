@@ -199,7 +199,7 @@ float shadowAmount(vec4 position) {
         normalize(gl_FrontFacing ? vNormal : -vNormal),
         normalize(-uLightDirection)
     ), 0.0);
-    float bias = max(0.0028 * (1.0 - NdotL), 0.0008);
+    float bias = max(0.0038 * (1.0 - NdotL), 0.0012);
 
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
     float blocked = 0.0;
