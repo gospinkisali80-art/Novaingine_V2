@@ -1375,7 +1375,11 @@ public final class Meshy3DViewport extends View {
         float[] q=cameraPoint(x,y,z);
         float depth=projectionDistance-q[2];
         float nearLimit=Math.max(0.1f,projectionDistance*0.035f);
-        float perspective=projectionDistance/Math.max(nearLimit,depth);
+        // A moved object can approach the virtual camera. Bound the projection
+        // factor so vertices near/behind the near plane cannot explode across the
+        // viewport and look like the mesh is tearing or flickering.
+        float perspective=Math.min(6.0f,
+                projectionDistance/Math.max(nearLimit,depth));
         return new float[]{cx+q[0]*unit*perspective,cy-q[1]*unit*perspective,q[2]};
     }
 
@@ -1398,7 +1402,9 @@ public final class Meshy3DViewport extends View {
                         +Math.max(0.1f,object.displaySize));
             }
         }
-        projectionDistance=Math.max(5.2f,maxRadius*3.0f+2.0f);
+        // Keep extra depth clearance so ordinary object moves do not push
+        // geometry into the virtual near plane during a drag.
+        projectionDistance=Math.max(12.0f,maxRadius*4.0f+8.0f);
     }
 
     public void frameSelectedObjects(){cameraViewActive=false;frameObjects(false);}
