@@ -350,7 +350,12 @@ public final class EngineSurface extends GLSurfaceView
         return NativeBridge.nativeHasTerrain();
     }
 
+    private boolean terrainStrokeHasLastPoint;
+    private float terrainStrokeLastX;
+    private float terrainStrokeLastY;
+
     public void beginTerrainStroke() {
+        terrainStrokeHasLastPoint = false;
         queueEvent(() -> NativeBridge.nativeBeginTerrainStroke());
     }
 
@@ -360,7 +365,49 @@ public final class EngineSurface extends GLSurfaceView
                 x, y, radius, strength, mode, falloff));
     }
 
+    /**
+     * Converts a finger point from an overlay's coordinate space into the
+     * actual GL viewport, then fills gaps between touch events with brush dabs.
+     */
+    public void sculptTerrainAtScreenFromView(float x, float y, View sourceView,
+                                              float radius, float strength,
+                                              int mode, int falloff) {
+        float offsetX = 0f;
+        float offsetY = 0f;
+        if (sourceView != null) {
+            int[] sourceLocation = new int[2];
+            int[] surfaceLocation = new int[2];
+            sourceView.getLocationOnScreen(sourceLocation);
+            getLocationOnScreen(surfaceLocation);
+            offsetX = sourceLocation[0] - surfaceLocation[0];
+            offsetY = sourceLocation[1] - surfaceLocation[1];
+        }
+        final float targetX = x + offsetX;
+        final float targetY = y + offsetY;
+        if (terrainStrokeHasLastPoint) {
+            float dx = targetX - terrainStrokeLastX;
+            float dy = targetY - terrainStrokeLastY;
+            int steps = Math.max(1, (int)Math.ceil((float)Math.hypot(dx, dy) / 14f));
+            final float startX = terrainStrokeLastX;
+            final float startY = terrainStrokeLastY;
+            for (int step = 1; step <= steps; step++) {
+                final float t = step / (float)steps;
+                final float dabX = startX + dx * t;
+                final float dabY = startY + dy * t;
+                queueEvent(() -> NativeBridge.nativeSculptTerrainAtScreen(
+                        dabX, dabY, radius, strength, mode, falloff));
+            }
+        } else {
+            queueEvent(() -> NativeBridge.nativeSculptTerrainAtScreen(
+                    targetX, targetY, radius, strength, mode, falloff));
+        }
+        terrainStrokeLastX = targetX;
+        terrainStrokeLastY = targetY;
+        terrainStrokeHasLastPoint = true;
+    }
+
     public void endTerrainStroke() {
+        terrainStrokeHasLastPoint = false;
         queueEvent(() -> NativeBridge.nativeEndTerrainStroke());
     }
 
