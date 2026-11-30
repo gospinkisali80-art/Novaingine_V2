@@ -2718,7 +2718,8 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
     const float centerZ = static_cast<float>(centerZValue);
     const float radius = std::clamp(static_cast<float>(radiusValue), 0.5f, 18.0f);
     const float strength = std::clamp(static_cast<float>(strengthValue), 0.02f, 1.5f);
-    const int mode = std::clamp(static_cast<int>(modeValue), 0, 3);
+    const int mode = std::clamp(static_cast<int>(modeValue), 0, 5);
+    const int falloff = std::clamp(static_cast<int>(falloffValue), 0, 2);
 
     nova::SceneObject* terrainObject = nullptr;
     for (nova::SceneObject& object : gScene.getObjects()) {
