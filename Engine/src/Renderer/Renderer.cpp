@@ -1593,14 +1593,18 @@ void Renderer::renderScenePass(
 
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
+    // Treat imported architectural meshes as two-sided solid geometry.
+    // Blender exports can contain open walls and interior-facing surfaces;
+    // back-face culling made those surfaces vanish when viewed from inside.
+    glDisable(GL_CULL_FACE);
 
     renderSky(camera);
 
     glClear(GL_DEPTH_BUFFER_BIT);
 
     renderAllObjects(scene, camera, false, false);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
     renderGrid(camera);
 
     if (settings_.showBounds) {
