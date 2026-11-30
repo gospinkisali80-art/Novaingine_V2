@@ -1056,7 +1056,7 @@ public final class Meshy3DViewport extends View {
         float bestDistance=Float.MAX_VALUE;
         float bestDepth=-Float.MAX_VALUE;
         if(selectionMode==Meshy3DCore.SelectMode.VERTEX){
-            float tolerance= Math.max(12f*density,7f*density/Math.max(.25f,zoom));
+            float tolerance= Math.max(18f*density,9f*density/Math.max(.25f,zoom));
             float limit=tolerance*tolerance;
             for(int i=0;i<screen.length;i++){
                 float dx=screen[i][0]-x,dy=screen[i][1]-y,distance=dx*dx+dy*dy;
@@ -1622,7 +1622,7 @@ public final class Meshy3DViewport extends View {
                     ?renderData.materialColors[f]:meshTint;
             int shaded=baseMaterialColor;
             if(meshEditMode&&document.isFaceSelected(f))
-                shaded=blendColor(baseMaterialColor,0xFFFFA52B,0.28f);
+                shaded=blendColor(baseMaterialColor,0xFF28A9F2,0.34f);
             if(!meshEditMode && f<renderData.activeFaces.length && renderData.activeFaces[f]) shaded=blendColor(shaded,0xFFFFB34D,0.20f);
             if(hasActiveTexture)shaded=blendColor(shaded,document.sampleFaceTextureColor(f),0.72f);
             if(meshEditMode&&sculpting&&vertexMask.length==vertices.length){
@@ -1648,13 +1648,25 @@ public final class Meshy3DViewport extends View {
             for(int i=0;i<document.getEdges().size();i++)if(document.isEdgeSelected(i)||document.isSeam(i)){
                 Meshy3DCore.Edge e=document.getEdges().get(i);float[] a=p[e.a],b=p[e.b];
                 boolean selected=document.isEdgeSelected(i);paint.setStrokeWidth(selected?2.4f:1.5f);
-                paint.setColor(selected?0xFFFFA52B:0xFFE05252);canvas.drawLine(a[0],a[1],b[0],b[1],paint);
+                paint.setColor(selected?0xFF37B9FF:0xFFE05252);canvas.drawLine(a[0],a[1],b[0],b[1],paint);
             }
             if(selectionMode==Meshy3DCore.SelectMode.VERTEX){
                 paint.setStyle(Paint.Style.FILL);float density=getResources().getDisplayMetrics().density;
                 for(int i=0;i<drawVertices.length;i++){
-                    paint.setColor(document.isVertexSelected(i)?0xFFFFA52B:0xFFDBE2E9);
-                    canvas.drawCircle(p[i][0],p[i][1],(document.isVertexSelected(i)?4.5f:2.1f)*density,paint);
+                    boolean selectedVertex=document.isVertexSelected(i);
+                    if(selectedVertex){
+                        paint.setColor(0x6638BDF8);
+                        canvas.drawCircle(p[i][0],p[i][1],8.0f*density,paint);
+                    }
+                    paint.setColor(selectedVertex?0xFF38BDF8:0xFFE5ECF3);
+                    canvas.drawCircle(p[i][0],p[i][1],(selectedVertex?5.0f:2.7f)*density,paint);
+                    if(selectedVertex){
+                        paint.setStyle(Paint.Style.STROKE);
+                        paint.setStrokeWidth(1.25f*density);
+                        paint.setColor(0xFFF7FCFF);
+                        canvas.drawCircle(p[i][0],p[i][1],5.0f*density,paint);
+                        paint.setStyle(Paint.Style.FILL);
+                    }
                 }
             }
         }
