@@ -689,13 +689,13 @@ Java_com_novaingine_v2_NativeBridge_nativeInit(
         // old context. Rebuild renderer resources without resetting the scene.
         gRenderer.shutdown();
         if (!gRenderer.initialize()) {
-            NOVA_LOGE("Renderer reinitialization after EGL context recreation failed");
+            NOVA_LOG("Renderer reinitialization after EGL context recreation failed");
             gInitialized = false;
             return;
         }
         for (const auto& entry : gCustomMeshes) {
             if (!gRenderer.uploadMesh(entry.first, entry.second)) {
-                NOVA_LOGE("Failed to restore custom mesh %u after EGL context recreation", entry.first);
+                NOVA_LOG("Failed to restore custom mesh %u after EGL context recreation", entry.first);
             }
         }
         gRenderer.setClearColor(0.12f, 0.22f, 0.38f, 1.0f);
