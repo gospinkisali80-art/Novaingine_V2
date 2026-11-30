@@ -214,7 +214,7 @@ public:
 
         fieldOfView = 76.0f;
 
-        nearPlane = 0.05f;
+        nearPlane = 0.10f;
         farPlane = 180.0f;
 
         movementSpeed = 7.5f;
