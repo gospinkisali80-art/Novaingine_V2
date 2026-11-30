@@ -24,6 +24,7 @@ public final class TerrainBrushOverlay extends FrameLayout {
     private float radius = 3.0f;
     private float strength = 0.45f;
     private int mode = 0;
+    private int falloff = 0;
     private boolean strokeActive;
     private TextView[] modeButtons;
 
@@ -63,29 +64,60 @@ public final class TerrainBrushOverlay extends FrameLayout {
         panel.addView(heading);
 
         LinearLayout modes = new LinearLayout(context);
+        modes.setOrientation(LinearLayout.VERTICAL);
         modes.setGravity(Gravity.CENTER_VERTICAL);
-        modeButtons = new TextView[4];
-        String[] names = {"RAISE", "LOWER", "SMOOTH", "FLATTEN"};
-        for (int i = 0; i < names.length; i++) {
-            final int selectedMode = i;
-            TextView button = label(names[i], Color.WHITE, 10, true);
-            button.setGravity(Gravity.CENTER);
-            button.setPadding(dp(5), 0, dp(5), 0);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1);
-            lp.setMargins(dp(2), dp(5), dp(2), dp(5));
-            modes.addView(button, lp);
-            modeButtons[i] = button;
-            button.setOnClickListener(v -> setMode(selectedMode));
+        modeButtons = new TextView[6];
+        String[][] modeNames = {{"RAISE", "LOWER", "SMOOTH"}, {"FLATTEN", "ERODE", "TERRACE"}};
+        for (int row = 0; row < modeNames.length; row++) {
+            LinearLayout modeRow = new LinearLayout(context);
+            modeRow.setGravity(Gravity.CENTER_VERTICAL);
+            for (int col = 0; col < modeNames[row].length; col++) {
+                final int selectedMode = row * 3 + col;
+                TextView button = label(modeNames[row][col], Color.WHITE, 10, true);
+                button.setGravity(Gravity.CENTER);
+                button.setPadding(dp(4), 0, dp(4), 0);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1);
+                lp.setMargins(dp(2), dp(3), dp(2), dp(3));
+                modeRow.addView(button, lp);
+                modeButtons[selectedMode] = button;
+                button.setOnClickListener(v -> setMode(selectedMode));
+            }
+            modes.addView(modeRow);
         }
         panel.addView(modes);
         setMode(0);
 
-        addSlider(panel, "BRUSH SIZE", 100, 22, progress -> {
-            radius = 0.5f + progress / 100.0f * 11.5f;
+        TextView falloffTitle = label("BRUSH FALLOFF", 0xFFD5E1EC, 10, true);
+        falloffTitle.setPadding(dp(2), dp(5), 0, 0);
+        panel.addView(falloffTitle);
+        LinearLayout falloffs = new LinearLayout(context);
+        falloffs.setGravity(Gravity.CENTER_VERTICAL);
+        String[] falloffNames = {"SOFT", "LINEAR", "HARD"};
+        TextView[] falloffButtons = new TextView[3];
+        for (int i = 0; i < falloffNames.length; i++) {
+            final int selectedFalloff = i;
+            TextView button = label(falloffNames[i], Color.WHITE, 10, true);
+            button.setGravity(Gravity.CENTER);
+            button.setBackground(roundRect(i == 0 ? 0xFF1678B8 : 0xFF2B3948, dp(7)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(32), 1);
+            lp.setMargins(dp(2), dp(3), dp(2), dp(3));
+            falloffs.addView(button, lp);
+            falloffButtons[i] = button;
+            button.setOnClickListener(v -> {
+                falloff = selectedFalloff;
+                for (int j = 0; j < falloffButtons.length; j++) {
+                    falloffButtons[j].setBackground(roundRect(j == falloff ? 0xFF1678B8 : 0xFF2B3948, dp(7)));
+                }
+            });
+        }
+        panel.addView(falloffs);
+
+        addSlider(panel, "BRUSH SIZE", 100, 25, progress -> {
+            radius = 0.5f + progress / 100.0f * 17.5f;
             brushSurface.invalidate();
         });
-        addSlider(panel, "STRENGTH", 100, 29, progress -> {
-            strength = 0.02f + progress / 100.0f * 1.48f;
+        addSlider(panel, "STRENGTH", 100, 24, progress -> {
+            strength = 0.02f + progress / 100.0f * 0.98f;
         });
 
         TextView hint = label("Drag on the terrain to sculpt. Use two fingers only for camera navigation after closing this brush.", 0xFFB9C7D5, 10, false);
@@ -161,7 +193,7 @@ public final class TerrainBrushOverlay extends FrameLayout {
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             if (!cursorVisible) return;
-            float r = Math.max(dp(14), Math.min(dp(190), radius * dp(16)));
+            float r = Math.max(dp(14), Math.min(dp(220), radius * dp(9)));
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0x183BB9F5);
             canvas.drawCircle(cursorX, cursorY, r, paint);
@@ -186,7 +218,7 @@ public final class TerrainBrushOverlay extends FrameLayout {
                     strokeActive = true;
                     engine.beginTerrainStroke();
                 }
-                engine.sculptTerrainAtScreen(cursorX, cursorY, radius, strength, mode);
+                engine.sculptTerrainAtScreen(cursorX, cursorY, radius, strength, mode, falloff);
                 invalidate();
                 return true;
             }
