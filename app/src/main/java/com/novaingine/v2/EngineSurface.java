@@ -343,6 +343,10 @@ public final class EngineSurface extends GLSurfaceView
         );
     }
 
+    public boolean hasTerrain() {
+        return NativeBridge.nativeHasTerrain();
+    }
+
     public void beginTerrainStroke() {
         queueEvent(() -> NativeBridge.nativeBeginTerrainStroke());
     }
