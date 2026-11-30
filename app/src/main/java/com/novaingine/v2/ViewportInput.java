@@ -50,7 +50,9 @@ public final class ViewportInput extends View {
         super(context);
         this.engineSurface = engineSurface;
         density = getResources().getDisplayMetrics().density;
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        // Keep this transparent overlay in the normal hardware-composited layer.
+        // A cached software layer can leave stale rectangular artifacts after app resume.
+        setLayerType(View.LAYER_TYPE_NONE, null);
         setClickable(true);
     }
 
