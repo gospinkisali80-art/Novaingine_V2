@@ -144,6 +144,13 @@ public final class ViewportInput extends View {
             arrow.lineTo(bx + uy * head * 0.48f, by - ux * head * 0.48f);
             arrow.close();
             canvas.drawPath(arrow, paint);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            paint.setTextSize(10.0f * density);
+            canvas.drawText(axis == 0 ? "X" : axis == 1 ? "Y" : "Z",
+                    ex + ux * 10.0f * density, ey + uy * 10.0f * density - 2.0f * density, paint);
+            paint.setTypeface(android.graphics.Typeface.DEFAULT);
+            paint.setTextAlign(Paint.Align.LEFT);
         }
     }
 
