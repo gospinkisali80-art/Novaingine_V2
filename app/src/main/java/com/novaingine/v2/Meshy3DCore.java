@@ -197,9 +197,12 @@ public final class Meshy3DCore {
     /** Expand selection by one connected topology ring, like Blender Select More. */
     public void selectMore(){
         if(selectMode==SelectMode.VERTEX){
-            for(Edge edge:edges)if(selectedVertices.get(edge.a)||selectedVertices.get(edge.b)){
-                selectedVertices.set(edge.a);selectedVertices.set(edge.b);
+            BitSet previous=(BitSet)selectedVertices.clone();
+            BitSet expanded=(BitSet)previous.clone();
+            for(Edge edge:edges)if(previous.get(edge.a)||previous.get(edge.b)){
+                expanded.set(edge.a);expanded.set(edge.b);
             }
+            selectedVertices.clear();selectedVertices.or(expanded);
         }else if(selectMode==SelectMode.EDGE){
             for(int i=0;i<edges.size();i++){
                 Edge edge=edges.get(i);
@@ -330,9 +333,11 @@ public final class Meshy3DCore {
             float[][][] allUvs=new float[oldFaceCount+duplicates.size()][][];
             System.arraycopy(faceUvs,0,allUvs,0,oldFaceCount);
             for(int i=0;i<duplicateUvs.size();i++)allUvs[oldFaceCount+i]=duplicateUvs.get(i);
-            faceUvs=allUvs;rebuildIslands();
+            faceUvs=allUvs;
         }
-        rebuildEdges();clearSelection();
+        rebuildEdges();
+        if(faceUvs!=null)rebuildIslands();
+        clearSelection();
         for(int i=0;i<duplicates.size();i++)selectFace(oldFaceCount+i,true);
         revision++;
         return duplicates.size();
