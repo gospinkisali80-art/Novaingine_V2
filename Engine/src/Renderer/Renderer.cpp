@@ -196,7 +196,7 @@ float shadowAmount(vec4 position) {
     }
 
     float NdotL = max(dot(
-        normalize(vNormal),
+        normalize(gl_FrontFacing ? vNormal : -vNormal),
         normalize(-uLightDirection)
     ), 0.0);
     float bias = max(0.0028 * (1.0 - NdotL), 0.0008);
@@ -254,7 +254,9 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
 }
 
 void main() {
-    vec3 N = normalize(vNormal);
+    // Two-sided solid shading: interior faces keep their lighting instead of
+    // appearing black when the camera enters an open architectural mesh.
+    vec3 N = normalize(gl_FrontFacing ? vNormal : -vNormal);
     vec3 L = normalize(-uLightDirection);
     vec3 V = normalize(uCameraPosition - vWorldPosition);
     vec3 H = normalize(V + L);
