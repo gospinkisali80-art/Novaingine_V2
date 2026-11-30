@@ -683,6 +683,25 @@ Java_com_novaingine_v2_NativeBridge_nativeInit(
     std::lock_guard<std::mutex> lock(engineMutex);
 
     if (gInitialized) {
+        // Android may recreate the EGL context after the app is backgrounded.
+        // CPU scene data remains valid, but every GL object name belongs to the
+        // old context. Rebuild renderer resources without resetting the scene.
+        gRenderer.shutdown();
+        if (!gRenderer.initialize()) {
+            NOVA_LOGE("Renderer reinitialization after EGL context recreation failed");
+            gInitialized = false;
+            return;
+        }
+        for (const auto& entry : gCustomMeshes) {
+            if (!gRenderer.uploadMesh(entry.first, entry.second)) {
+                NOVA_LOGE("Failed to restore custom mesh %u after EGL context recreation", entry.first);
+            }
+        }
+        gRenderer.setClearColor(0.12f, 0.22f, 0.38f, 1.0f);
+        gRenderer.setViewportEnabled(true);
+        gRenderer.setViewMode(0);
+        gRenderer.resize(gViewportWidth, gViewportHeight);
+        NOVA_LOG("Renderer resources restored after EGL context recreation");
         return;
     }
 
