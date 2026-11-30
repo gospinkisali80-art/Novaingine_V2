@@ -2336,51 +2336,36 @@ public final class MainActivity extends Activity
 
     private void showTerrainSculptor() {
         closeToolsDrawer();
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(18), dp(8), dp(18), dp(4));
-
-        TextView info = new TextView(this);
-        info.setText("Create an editable 11 x 11 terrain patch, then sculpt around a world X/Z position. The patch is centered near the arena.");
-        info.setTextColor(Color.DKGRAY);
-        info.setTextSize(12);
-        content.addView(info);
-
-        String[] labels = {"Brush center X", "Brush center Z", "Brush radius", "Brush strength"};
-        EditText[] fields = new EditText[4];
-        String[] defaults = {"0", "-4", "3.0", "0.45"};
-        for (int i = 0; i < fields.length; i++) {
-            TextView label = new TextView(this);
-            label.setText(labels[i]);
-            label.setTextColor(Color.DKGRAY);
-            label.setTextSize(11);
-            content.addView(label);
-
-            EditText field = new EditText(this);
-            field.setSingleLine(true);
-            field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
-                    | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                    | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-            field.setText(defaults[i]);
-            content.addView(field);
-            fields[i] = field;
-        }
-
         new AlertDialog.Builder(this)
-                .setTitle("Terrain Sculpting")
-                .setView(content)
-                .setNeutralButton("Generate", (dialog, which) -> {
-                    boolean ok = engineSurface.createTerrain();
-                    android.widget.Toast.makeText(this,
-                            ok ? "Terrain generated" : "Terrain generation failed",
-                            android.widget.Toast.LENGTH_SHORT).show();
-                })
-                .setPositiveButton("Raise", (dialog, which) ->
-                        applyTerrainBrush(fields, 0))
-                .setNegativeButton("More Tools", (dialog, which) ->
-                        showTerrainModes(fields))
+                .setTitle("Terrain Workshop")
+                .setMessage("Generate a continuous terrain surface, then open the finger brush. Drag directly over the terrain to sculpt it. Brush size and strength are adjustable.")
+                .setItems(new String[]{"Generate / Replace Terrain", "Open Finger Brush"},
+                        (dialog, which) -> {
+                            if (which == 0) {
+                                boolean ok = engineSurface.createTerrain();
+                                android.widget.Toast.makeText(this,
+                                        ok ? "Terrain generated. Open the finger brush to sculpt."
+                                                : "Terrain generation failed",
+                                        android.widget.Toast.LENGTH_LONG).show();
+                            } else {
+                                openTerrainBrush();
+                            }
+                        })
+                .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void openTerrainBrush() {
+        if (rootLayout == null || engineSurface == null) return;
+        if (viewportInput != null) viewportInput.setVisibility(View.GONE);
+        final TerrainBrushOverlay[] holder = new TerrainBrushOverlay[1];
+        holder[0] = new TerrainBrushOverlay(this, engineSurface, () -> {
+            if (holder[0] != null) rootLayout.removeView(holder[0]);
+            if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
+        });
+        rootLayout.addView(holder[0], new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     private float terrainValue(EditText field, float fallback) {
