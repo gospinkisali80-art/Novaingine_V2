@@ -3472,6 +3472,7 @@ public final class MainActivity extends Activity
             engineSurface.setLookJoystick(0.0f,0.0f);
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(true);
+            if (viewportInput != null) viewportInput.setGameplayMode(true);
             editorToolbar.setVisibility(View.GONE);
             if (editorPanels != null) editorPanels.setVisibility(View.GONE);
             updateViewportStatus("PLAY MODE  •  LIVE");
@@ -3500,6 +3501,7 @@ public final class MainActivity extends Activity
         } else {
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(false);
+            if (viewportInput != null) viewportInput.setGameplayMode(false);
             editorToolbar.setVisibility(View.VISIBLE);
             if (editorPanels != null) editorPanels.setVisibility(View.GONE);
             if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
