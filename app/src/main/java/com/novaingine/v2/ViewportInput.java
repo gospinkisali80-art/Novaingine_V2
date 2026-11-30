@@ -318,10 +318,14 @@ public final class ViewportInput extends View {
     }
 
     private RectF jumpButtonBounds() {
-        return new RectF(getWidth() - 108.0f * density,
-                getHeight() - 124.0f * density,
-                getWidth() - 18.0f * density,
-                getHeight() - 34.0f * density);
+        // Keep Jump above the right LOOK stick with a clear gap. The old
+        // bottom-right button overlapped the look-stick hit area, so one
+        // finger press could be interpreted as camera look instead of jump.
+        float right = getWidth() - 18.0f * density;
+        float bottom = centerY - joystickRadius - 16.0f * density;
+        float width = 88.0f * density;
+        float height = 58.0f * density;
+        return new RectF(right - width, bottom - height, right, bottom);
     }
 
     private void drawVerticalButtons(Canvas canvas) {
@@ -482,7 +486,13 @@ public final class ViewportInput extends View {
                 }
                 if (viewportTouchActive) engineSurface.handleSculptTouchFromView(event, this);
                 if (viewportTouchActive && !controlTouch) engineSurface.dispatchTouchEvent(event);
-                if (movePointerId == -1 && insideStick(x, y, leftCenterX)) {
+                // In Play mode Jump is tested before either joystick so a
+                // control hit can never be swallowed by the LOOK stick.
+                if (gameplayMode && upPointerId == -1 && activeJumpButton.contains(x, y)) {
+                    upPointerId = pointerId;
+                    movingUp = true;
+                    updateVerticalMovement();
+                } else if (movePointerId == -1 && insideStick(x, y, leftCenterX)) {
                     movePointerId = pointerId;
                     moveActive = true;
                     updateStick(x, y, false);
@@ -490,7 +500,7 @@ public final class ViewportInput extends View {
                     lookPointerId = pointerId;
                     lookActive = true;
                     updateStick(x, y, true);
-                } else if (upPointerId == -1 && activeJumpButton.contains(x, y)) {
+                } else if (!gameplayMode && upPointerId == -1 && upButton.contains(x, y)) {
                     upPointerId = pointerId;
                     movingUp = true;
                     updateVerticalMovement();
