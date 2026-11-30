@@ -24,6 +24,7 @@ public final class ViewportInput extends View {
 
     private boolean moveActive;
     private boolean lookActive;
+    private boolean gameplayMode;
     private boolean movingUp;
     private boolean movingDown;
     private boolean viewportTouchActive;
@@ -243,18 +244,46 @@ public final class ViewportInput extends View {
         paint.setTextAlign(Paint.Align.LEFT);
     }
 
+    public void setGameplayMode(boolean enabled) {
+        gameplayMode = enabled;
+        invalidate();
+    }
+
+    private RectF jumpButtonBounds() {
+        return new RectF(getWidth() - 108.0f * density,
+                getHeight() - 124.0f * density,
+                getWidth() - 18.0f * density,
+                getHeight() - 34.0f * density);
+    }
+
     private void drawVerticalButtons(Canvas canvas) {
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(movingUp ? 0xFFFF9A00 : 0x88303030);
-        canvas.drawRoundRect(upButton, 7.0f * density, 7.0f * density, paint);
-        paint.setColor(movingDown ? 0xFFFF9A00 : 0x88303030);
-        canvas.drawRoundRect(downButton, 7.0f * density, 7.0f * density, paint);
-
-        paint.setColor(Color.WHITE);
-        paint.setTextSize(18.0f * density);
-        paint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("+", upButton.centerX(), upButton.centerY() + 6.0f * density, paint);
-        canvas.drawText("-", downButton.centerX(), downButton.centerY() + 6.0f * density, paint);
+        if (gameplayMode) {
+            RectF jump = jumpButtonBounds();
+            paint.setColor(movingUp ? 0xFFFFB13B : 0xCC24364A);
+            canvas.drawRoundRect(jump, 22.0f * density, 22.0f * density, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.0f * density);
+            paint.setColor(0xDDFFFFFF);
+            canvas.drawRoundRect(jump, 22.0f * density, 22.0f * density, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            paint.setTextSize(14.0f * density);
+            paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText("JUMP", jump.centerX(), jump.centerY() + 5.0f * density, paint);
+            paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        } else {
+            paint.setColor(movingUp ? 0xFFFF9A00 : 0x88303030);
+            canvas.drawRoundRect(upButton, 7.0f * density, 7.0f * density, paint);
+            paint.setColor(movingDown ? 0xFFFF9A00 : 0x88303030);
+            canvas.drawRoundRect(downButton, 7.0f * density, 7.0f * density, paint);
+            paint.setColor(Color.WHITE);
+            paint.setTextSize(18.0f * density);
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText("+", upButton.centerX(), upButton.centerY() + 6.0f * density, paint);
+            canvas.drawText("-", downButton.centerX(), downButton.centerY() + 6.0f * density, paint);
+        }
         paint.setTextAlign(Paint.Align.LEFT);
     }
 
@@ -346,9 +375,11 @@ public final class ViewportInput extends View {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
+                RectF activeJumpButton = gameplayMode ? jumpButtonBounds() : upButton;
                 boolean controlTouch = insideStick(x, y, leftCenterX)
                         || insideStick(x, y, rightCenterX)
-                        || upButton.contains(x, y) || downButton.contains(x, y);
+                        || activeJumpButton.contains(x, y)
+                        || (!gameplayMode && downButton.contains(x, y));
                 if (action == MotionEvent.ACTION_DOWN && !controlTouch && beginMoveGizmo(x, y)) {
                     showMoveGizmo = true;
                     selectionTapCandidate = false;
@@ -391,11 +422,11 @@ public final class ViewportInput extends View {
                     lookPointerId = pointerId;
                     lookActive = true;
                     updateStick(x, y, true);
-                } else if (upPointerId == -1 && upButton.contains(x, y)) {
+                } else if (upPointerId == -1 && activeJumpButton.contains(x, y)) {
                     upPointerId = pointerId;
                     movingUp = true;
                     updateVerticalMovement();
-                } else if (downPointerId == -1 && downButton.contains(x, y)) {
+                } else if (!gameplayMode && downPointerId == -1 && downButton.contains(x, y)) {
                     downPointerId = pointerId;
                     movingDown = true;
                     updateVerticalMovement();
