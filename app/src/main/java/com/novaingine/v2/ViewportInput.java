@@ -107,6 +107,9 @@ public final class ViewportInput extends View {
         float[] p = projectedGizmo();
         if (p == null) return;
         float ox = screenX(p[0]), oy = screenY(p[1]);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xFFF3F6FA);
+        canvas.drawCircle(ox, oy, 7.0f * density, paint);
         int[] colors = {0xFFFF5555, 0xFF63D879, 0xFF579BFF};
         for (int axis = 0; axis < 3; axis++) {
             int o = (axis + 1) * 4;
@@ -130,6 +133,10 @@ public final class ViewportInput extends View {
         float[] p = projectedGizmo();
         if (p == null) return -1;
         float ox = screenX(p[0]), oy = screenY(p[1]);
+        if (Math.hypot(x - ox, y - oy) <= 20.0f * density) {
+            transformGizmoAxisScreen = new float[6];
+            return 3;
+        }
         float best = 18f * density;
         int selected = -1;
         transformGizmoAxisScreen = new float[6];
@@ -171,6 +178,19 @@ public final class ViewportInput extends View {
 
     private void updateMoveGizmo(float x, float y) {
         if (!transformGizmoDragging || transformGizmoStart == null || transformGizmoAxis < 0) return;
+        if (transformGizmoAxis == 3) {
+            float dx = (x - transformGizmoLastX) * 0.018f;
+            float dz = (y - transformGizmoLastY) * 0.018f;
+            float[] next = transformGizmoStart.clone();
+            next[0] += dx;
+            next[2] += dz;
+            transformGizmoStart = next;
+            transformGizmoLastX = x;
+            transformGizmoLastY = y;
+            engineSurface.updateSelectedTransform(next);
+            invalidate();
+            return;
+        }
         float ax = transformGizmoAxisScreen[transformGizmoAxis * 2];
         float ay = transformGizmoAxisScreen[transformGizmoAxis * 2 + 1];
         float lengthSquared = ax * ax + ay * ay;
