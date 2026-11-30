@@ -121,10 +121,10 @@ public final class NativeBridge {
     public static native int nativeClearFoliage();
     public static native boolean nativeCreateTerrain();
     public static native boolean nativeSculptTerrain(
-            float centerX, float centerZ, float radius, float strength, int mode
+            float centerX, float centerZ, float radius, float strength, int mode, int falloff
     );
     public static native boolean nativeSculptTerrainAtScreen(
-            float screenX, float screenY, float radius, float strength, int mode
+            float screenX, float screenY, float radius, float strength, int mode, int falloff
     );
     public static native boolean nativeHasTerrain();
     public static native void nativeBeginTerrainStroke();
