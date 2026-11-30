@@ -90,6 +90,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private int modelingNumericAxis = -1;
     private boolean modelingNumericPending;
     private TextView modeButton;
+    private TextView vertexSelectButton, edgeSelectButton, faceSelectButton;
     private boolean orbitMode = false;
     private TextView orbitButton;
     private EditText[] positionInputs = new EditText[3];
@@ -3971,9 +3972,9 @@ public final class ManualSculptWorkspace extends FrameLayout {
             workspaceBottomDock.setBackgroundColor(0xF0181D24);
             if(index==1){
                 addModelingBottomButton("OBJECT / EDIT",()->toggleMeshyModeFromPhone());
-                addModelingBottomButton("VERTEX",()->setModelingSelectionMode("Vertex"));
-                addModelingBottomButton("EDGE",()->setModelingSelectionMode("Edge"));
-                addModelingBottomButton("FACE",()->setModelingSelectionMode("Face"));
+                vertexSelectButton=addModelingBottomButton("VERTEX",()->setModelingSelectionMode("Vertex"));
+                edgeSelectButton=addModelingBottomButton("EDGE",()->setModelingSelectionMode("Edge"));
+                faceSelectButton=addModelingBottomButton("FACE",()->setModelingSelectionMode("Face"));
                 addModelingBottomButton("SELECT ALL",()->{meshyViewport.selectAllElements();status.setText("Modeling | All "+meshyViewport.getSelectionMode().toLowerCase()+" elements selected");});
                 addModelingBottomButton("ADD MESH",this::showAddMeshMenuDialog);
                 addModelingBottomButton("MOVE",()->runModelingTransform("Move"));
@@ -4050,7 +4051,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         return tab;
     }
 
-    private void addModelingBottomButton(String label,Runnable action){
+    private TextView addModelingBottomButton(String label,Runnable action){
         TextView button=dockItem(label,false);
         button.setGravity(Gravity.CENTER);
         button.setTextSize(9);
@@ -4060,6 +4061,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         lp.setMargins(dp(2),0,dp(2),0);
         workspaceBottomDock.addView(button,lp);
         button.setOnClickListener(v->{action.run();requestFocus();});
+        return button;
     }
 
     private void applyModelingViewportInsets(boolean sideDocksOpen){
@@ -4347,7 +4349,11 @@ public final class ManualSculptWorkspace extends FrameLayout {
             meshyViewport.setObjectSelectionEnabled(false);
         }
         meshyViewport.setSelectionMode(mode);
-        status.setText("Modeling | "+mode+" selection mode — tap mesh elements to select");
+        int activeColor=0xFF176FA5, idleColor=0xFF293542;
+        if(vertexSelectButton!=null)vertexSelectButton.setBackgroundColor("Vertex".equals(mode)?activeColor:idleColor);
+        if(edgeSelectButton!=null)edgeSelectButton.setBackgroundColor("Edge".equals(mode)?activeColor:idleColor);
+        if(faceSelectButton!=null)faceSelectButton.setBackgroundColor("Face".equals(mode)?activeColor:idleColor);
+        status.setText("Modeling | "+mode+" selection · tap components · Shift-style multi-select supported");
     }
 
     private void toggleWorkspacePanels() {
