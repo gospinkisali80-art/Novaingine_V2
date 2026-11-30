@@ -2580,7 +2580,8 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateTerrain(
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return JNI_FALSE;
 
-    // Remove the previous generated landscape and its GPU/custom-mesh data.
+    // Capture the existing scene before replacing the generated landscape.
+    recordUndo(true);
     std::vector<uint32_t> oldTerrain;
     for (const nova::SceneObject& object : gScene.getObjects()) {
         if (object.name == "Terrain Landscape") oldTerrain.push_back(object.id);
@@ -2632,7 +2633,6 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateTerrain(
     }
     terrain.recalculateNormals();
 
-    recordUndo(true);
     nova::Transform transform;
     transform.position = nova::Vec3(0.0f, 0.0f, 0.0f);
     const nova::Color grass(0.28f, 0.39f, 0.19f, 1.0f);
