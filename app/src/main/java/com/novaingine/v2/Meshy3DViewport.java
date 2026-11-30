@@ -1069,7 +1069,7 @@ public final class Meshy3DViewport extends View {
             if(best>=0)document.selectVertex(best,additive);
         }else if(selectionMode==Meshy3DCore.SelectMode.EDGE){
             java.util.List<Meshy3DCore.Edge> edges=document.getEdges();
-            float tolerance= Math.max(12f*density,7f*density/Math.max(.25f,zoom));
+            float tolerance= Math.max(18f*density,9f*density/Math.max(.25f,zoom));
             float limit=tolerance*tolerance;
             for(int i=0;i<edges.size();i++){
                 Meshy3DCore.Edge edge=edges.get(i);
