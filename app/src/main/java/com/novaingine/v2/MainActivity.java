@@ -2337,21 +2337,38 @@ public final class MainActivity extends Activity
     private void showTerrainSculptor() {
         closeToolsDrawer();
         new AlertDialog.Builder(this)
-                .setTitle("Terrain Workshop")
-                .setMessage("Generate a continuous terrain surface, then open the finger brush. Drag directly over the terrain to sculpt it. Brush size and strength are adjustable.")
-                .setItems(new String[]{"Generate / Replace Terrain", "Open Finger Brush"},
-                        (dialog, which) -> {
-                            if (which == 0) {
-                                boolean ok = engineSurface.createTerrain();
+                .setTitle("Terrain Sculpting")
+                .setMessage("Raise, lower, smooth, flatten, erode or terrace the terrain with a finger brush. Brush size, strength and falloff are adjustable.")
+                .setPositiveButton("OPEN TERRAIN BRUSH", (dialog, which) -> {
+                    if (engineSurface.hasTerrain()) {
+                        openTerrainBrush();
+                    } else {
+                        engineSurface.createTerrainAsync(created -> {
+                            if (created) {
                                 android.widget.Toast.makeText(this,
-                                        ok ? "Terrain generated. Open the finger brush to sculpt."
-                                                : "Terrain generation failed",
-                                        android.widget.Toast.LENGTH_LONG).show();
-                            } else {
+                                        "Terrain created. Drag on it to sculpt.",
+                                        android.widget.Toast.LENGTH_SHORT).show();
                                 openTerrainBrush();
+                            } else {
+                                android.widget.Toast.makeText(this,
+                                        "Terrain could not be created.",
+                                        android.widget.Toast.LENGTH_LONG).show();
                             }
-                        })
-                .setNegativeButton("Cancel", null)
+                        });
+                    }
+                })
+                .setNegativeButton("CANCEL", null)
+                .setNeutralButton("REPLACE TERRAIN", (dialog, which) ->
+                        new AlertDialog.Builder(this)
+                                .setTitle("Replace terrain?")
+                                .setMessage("This replaces the current terrain surface.")
+                                .setNegativeButton("CANCEL", null)
+                                .setPositiveButton("REPLACE", (confirm, choice) ->
+                                        engineSurface.createTerrainAsync(created ->
+                                                android.widget.Toast.makeText(this,
+                                                        created ? "Terrain replaced." : "Terrain replacement failed.",
+                                                        android.widget.Toast.LENGTH_LONG).show()))
+                                .show())
                 .show();
     }
 
