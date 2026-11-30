@@ -43,7 +43,7 @@ public final class Meshy3DViewport extends View {
     private boolean meshVisible = true;
     private boolean showFloorGrid = true;
     private boolean showTopology = false;
-    private int meshTint = 0xFF9DAAB7;
+    private int meshTint = 0xFFE5E8ED;
     private float metallic = 0.0f;
     private float roughness = 0.65f;
     private final float[][] originalVertices = document.copyVertices();
@@ -1620,6 +1620,10 @@ public final class Meshy3DViewport extends View {
             }
             int baseMaterialColor=renderData.materialColors!=null&&f<renderData.materialColors.length
                     ?renderData.materialColors[f]:meshTint;
+            // Older Meshy3D documents used this muted blue-gray as the default
+            // material. Render that legacy default as Blender-style light solid
+            // gray, while leaving deliberately painted/custom material colors intact.
+            if(baseMaterialColor==0xFF9DAAB7)baseMaterialColor=0xFFE5E8ED;
             int shaded=baseMaterialColor;
             if(meshEditMode&&document.isFaceSelected(f))
                 shaded=blendColor(baseMaterialColor,0xFF28A9F2,0.34f);
