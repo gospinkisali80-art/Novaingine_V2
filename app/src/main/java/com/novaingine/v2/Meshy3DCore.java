@@ -85,7 +85,8 @@ public final class Meshy3DCore {
     private boolean proportionalEditingEnabled;
     private float proportionalEditingRadius=2.0f;
     private float metallic, roughness=0.65f;
-    private int baseColor=0xFF9DAAB7;
+    // Blender-like neutral solid viewport material for new meshes.
+    private int baseColor=0xFFE5E8ED;
     private long revision;
 
     public Meshy3DCore(){createDenseCube(1);}
