@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 #include "../Scene/Scene.h"
+#include "../Geometry/Mesh.h"
 
 namespace nova {
 
@@ -47,7 +49,7 @@ public:
         );
     }
 
-    static Aabb boundsFor(const SceneObject& object) {
+    static Aabb boundsFor(const SceneObject& object, const Mesh* customMesh = nullptr) {
         Aabb result;
         const Vec3 half(
             std::fabs(object.transform.scale.x) * 0.5f,
@@ -74,17 +76,26 @@ public:
         result.min = Vec3(maxFloat, maxFloat, maxFloat);
         result.max = Vec3(-maxFloat, -maxFloat, -maxFloat);
 
-        for (int ix = -1; ix <= 1; ix += 2) {
-            for (int iy = -1; iy <= 1; iy += 2) {
-                for (int iz = -1; iz <= 1; iz += 2) {
+        Vec3 localMin(-0.5f, -0.5f, -0.5f);
+        Vec3 localMax(0.5f, 0.5f, 0.5f);
+        if (customMesh && customMesh->getBounds().valid) {
+            localMin = customMesh->getBounds().minimum;
+            localMax = customMesh->getBounds().maximum;
+        }
+
+        // Imported GLB objects use their real vertex bounds rather than the
+        // default unit-cube primitive bounds. This keeps collision aligned
+        // with the visible model after centering and object transforms.
+        for (int ix = 0; ix <= 1; ++ix) {
+            for (int iy = 0; iy <= 1; ++iy) {
+                for (int iz = 0; iz <= 1; ++iz) {
                     Vec3 corner(
-                        half.x * static_cast<float>(ix),
-                        half.y * static_cast<float>(iy),
-                        half.z * static_cast<float>(iz)
+                        (ix ? localMax.x : localMin.x) * object.transform.scale.x,
+                        (iy ? localMax.y : localMin.y) * object.transform.scale.y,
+                        (iz ? localMax.z : localMin.z) * object.transform.scale.z
                     );
                     corner = rotatePoint(corner, object.transform.rotation);
                     corner = corner + object.transform.position;
-
                     result.min.x = std::min(result.min.x, corner.x);
                     result.min.y = std::min(result.min.y, corner.y);
                     result.min.z = std::min(result.min.z, corner.z);
@@ -119,13 +130,16 @@ public:
 
     static bool hasWallCollision(
         const Scene& scene,
+        const std::unordered_map<uint32_t, Mesh>& customMeshes,
         float x, float foot, float z
     ) {
         for (const SceneObject& object : scene.getObjects()) {
             if (!object.visible || !object.isStatic) continue;
             if (object.primitive == PrimitiveType::Plane) continue;
 
-            const Aabb box = boundsFor(object);
+            auto meshIt = customMeshes.find(object.id);
+            const Mesh* customMesh = meshIt == customMeshes.end() ? nullptr : &meshIt->second;
+            const Aabb box = boundsFor(object, customMesh);
             if (!box.valid) continue;
             // Decorative floor seams, trim strips and other shallow surface
             // details must not become invisible vertical barriers around the
@@ -139,6 +153,7 @@ public:
 
     static void step(
         const Scene& scene,
+        const std::unordered_map<uint32_t, Mesh>& customMeshes,
         Camera& camera,
         float forwardInput,
         float rightInput,
@@ -178,12 +193,12 @@ public:
         float foot = camera.position.y - PLAYER_HEIGHT;
 
         float nextX = camera.position.x + dx;
-        if (!hasWallCollision(scene, nextX, foot, camera.position.z)) {
+        if (!hasWallCollision(scene, customMeshes, nextX, foot, camera.position.z)) {
             camera.position.x = nextX;
         }
 
         float nextZ = camera.position.z + dz;
-        if (!hasWallCollision(scene, camera.position.x, foot, nextZ)) {
+        if (!hasWallCollision(scene, customMeshes, camera.position.x, foot, nextZ)) {
             camera.position.z = nextZ;
         }
 
@@ -194,7 +209,9 @@ public:
 
         for (const SceneObject& object : scene.getObjects()) {
             if (!object.visible || !object.isStatic) continue;
-            const Aabb box = boundsFor(object);
+            auto meshIt = customMeshes.find(object.id);
+            const Mesh* customMesh = meshIt == customMeshes.end() ? nullptr : &meshIt->second;
+            const Aabb box = boundsFor(object, customMesh);
             if (!box.valid || box.max.y-box.min.y<=0.12f
                     || !overlapsHorizontal(camera.position.x,camera.position.z,box)) {
                 continue;
