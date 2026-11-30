@@ -337,9 +337,9 @@ public final class EngineSurface extends GLSurfaceView
     }
 
     public boolean sculptTerrain(
-            float centerX, float centerZ, float radius, float strength, int mode) {
+            float centerX, float centerZ, float radius, float strength, int mode, int falloff) {
         return NativeBridge.nativeSculptTerrain(
-                centerX, centerZ, radius, strength, mode
+                centerX, centerZ, radius, strength, mode, falloff
         );
     }
 
@@ -352,9 +352,9 @@ public final class EngineSurface extends GLSurfaceView
     }
 
     public void sculptTerrainAtScreen(float x, float y, float radius,
-                                      float strength, int mode) {
+                                      float strength, int mode, int falloff) {
         queueEvent(() -> NativeBridge.nativeSculptTerrainAtScreen(
-                x, y, radius, strength, mode));
+                x, y, radius, strength, mode, falloff));
     }
 
     public void endTerrainStroke() {
