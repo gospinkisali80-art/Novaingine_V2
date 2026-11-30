@@ -2801,6 +2801,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
         float previousDistance = 0.15f;
         float previousDifference = 0.0f;
         bool havePrevious = false;
+        bool hitFound = false;
         for (float distance = 0.30f; distance <= 180.0f; distance += 0.18f) {
             const nova::Vec3 point = gCamera.position + direction * distance;
             float surfaceY = 0.0f;
@@ -2817,26 +2818,14 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
                 const nova::Vec3 hit = gCamera.position + direction * hitDistance;
                 hitX = hit.x;
                 hitZ = hit.z;
+                hitFound = true;
                 break;
             }
             previousDistance = distance;
             previousDifference = difference;
             havePrevious = true;
         }
-        if (!havePrevious || (hitX == 0.0f && hitZ == 0.0f)) {
-            // The exact terrain origin is valid, so verify a final ray sample
-            // rather than treating zero coordinates as an automatic miss.
-            bool found = false;
-            for (float distance = 0.30f; distance <= 180.0f; distance += 0.18f) {
-                const nova::Vec3 point = gCamera.position + direction * distance;
-                float surfaceY = 0.0f;
-                if (nova::PhysicsWorld::terrainHeightAt(*terrainObject, *terrainMesh,
-                        point.x, point.z, surfaceY) && std::fabs(point.y - surfaceY) < 0.10f) {
-                    hitX = point.x; hitZ = point.z; found = true; break;
-                }
-            }
-            if (!found) return JNI_FALSE;
-        }
+        if (!hitFound) return JNI_FALSE;
     }
     return Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
         nullptr, nullptr, hitX, hitZ, radius, strength, mode
