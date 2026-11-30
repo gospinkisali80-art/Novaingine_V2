@@ -11,16 +11,18 @@ final class Meshy3DGeometryExporter {
         final int[][] faces;
         final double[] world;
         final int baseColor;
+        final int[] faceColors;
         final float metallic;
         final float roughness;
 
         ObjectSnapshot(String name, float[][] vertices, int[][] faces, double[] world,
-                       int baseColor, float metallic, float roughness) {
+                       int baseColor, int[] faceColors, float metallic, float roughness) {
             this.name = name;
             this.vertices = vertices;
             this.faces = faces;
             this.world = world;
             this.baseColor = baseColor | 0xFF000000;
+            this.faceColors = faceColors == null ? new int[0] : faceColors.clone();
             this.metallic = Math.max(0f, Math.min(1f, metallic));
             this.roughness = Math.max(0.04f, Math.min(1f, roughness));
         }
@@ -56,9 +58,15 @@ final class Meshy3DGeometryExporter {
             faces += meshFaces.length;
             if (vertices > MAX_VERTICES || faces > MAX_TRIANGLES)
                 throw new IllegalArgumentException("Export is limited to 500,000 vertices and faces for mobile memory safety.");
+            int[] faceColors = new int[meshFaces.length];
+            for (int faceIndex = 0; faceIndex < meshFaces.length; faceIndex++) {
+                int override = exportMesh.getFaceMaterialColor(faceIndex);
+                faceColors[faceIndex] = override != 0
+                        ? (override | 0xFF000000) : (exportMesh.getBaseColor() | 0xFF000000);
+            }
             result.add(new ObjectSnapshot(object.name, meshVertices, meshFaces,
-                    scene.getWorldMatrixCopy(object.id), object.mesh.getBaseColor(),
-                    object.mesh.getMetallic(), object.mesh.getRoughness()));
+                    scene.getWorldMatrixCopy(object.id), exportMesh.getBaseColor(), faceColors,
+                    exportMesh.getMetallic(), exportMesh.getRoughness()));
         }
         if (result.isEmpty()) throw new IllegalStateException("There are no mesh objects to export.");
         return result;
