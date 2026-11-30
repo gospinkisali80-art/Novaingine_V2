@@ -1594,7 +1594,11 @@ void Renderer::renderScenePass(
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
+    // Reject fragments at exactly the same depth instead of allowing
+    // coplanar duplicate faces to overwrite each other frame after frame.
+    // This reduces z-fighting on overlapping/extruded mesh surfaces.
     // Treat imported architectural meshes as two-sided solid geometry.
     // Blender exports can contain open walls and interior-facing surfaces;
     // back-face culling made those surfaces vanish when viewed from inside.
