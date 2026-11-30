@@ -4353,7 +4353,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         if(vertexSelectButton!=null)vertexSelectButton.setBackgroundColor("Vertex".equals(mode)?activeColor:idleColor);
         if(edgeSelectButton!=null)edgeSelectButton.setBackgroundColor("Edge".equals(mode)?activeColor:idleColor);
         if(faceSelectButton!=null)faceSelectButton.setBackgroundColor("Face".equals(mode)?activeColor:idleColor);
-        status.setText("Modeling | "+mode+" selection · tap components · Shift-style multi-select supported");
+        status.setText("Modeling | "+mode+" selection · tap to select · long-press to add components");
     }
 
     private void toggleWorkspacePanels() {
