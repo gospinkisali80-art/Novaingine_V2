@@ -1822,7 +1822,9 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                     mesh.addTriangle(static_cast<uint32_t>(i),static_cast<uint32_t>(i+1),static_cast<uint32_t>(i+2));
             }
             if (!valid || !mesh.isValid()) continue;
-            if (!norm) mesh.recalculateNormals();
+            // Rebuild normals after applying the node transform. This also
+            // repairs missing, zero-length or inconsistent exporter normals.
+            mesh.recalculateNormals();
             nova::Color color(0.72f,0.74f,0.78f,1.0f);
             float roughness=0.65f, metallic=0.0f;
             if (prim.material) {
