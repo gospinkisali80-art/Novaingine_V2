@@ -42,6 +42,7 @@ public final class TerrainBrushOverlay extends FrameLayout {
         LinearLayout panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        panel.setClickable(true);
         panel.setBackground(roundRect(0xEE172330, dp(12)));
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
