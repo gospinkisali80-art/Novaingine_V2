@@ -2395,7 +2395,7 @@ public final class MainActivity extends Activity
     private void showTerrainModes(EditText[] fields) {
         new AlertDialog.Builder(this)
                 .setTitle("Terrain Brush")
-                .setItems(new String[]{"Lower", "Smooth", "Flatten"},
+                .setItems(new String[]{"Lower", "Smooth", "Flatten", "Erode", "Terrace"},
                         (dialog, which) -> applyTerrainBrush(fields, which + 1))
                 .setNegativeButton("Cancel", null)
                 .show();
