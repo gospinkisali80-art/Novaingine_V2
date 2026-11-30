@@ -2580,42 +2580,79 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateTerrain(
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return JNI_FALSE;
 
-    recordUndo();
+    // Remove the previous generated landscape and its GPU/custom-mesh data.
     std::vector<uint32_t> oldTerrain;
     for (const nova::SceneObject& object : gScene.getObjects()) {
-        if (object.name.rfind("Terrain Tile ", 0) == 0) {
-            oldTerrain.push_back(object.id);
-        }
+        if (object.name == "Terrain Landscape") oldTerrain.push_back(object.id);
     }
-    for (uint32_t id : oldTerrain) gScene.removeObject(id);
+    for (uint32_t id : oldTerrain) {
+        gScene.removeObject(id);
+        gCustomMeshes.erase(id);
+        gSculptMasks.erase(id);
+        gRenderer.releaseMesh(id);
+    }
 
-    const nova::Color grass(0.25f, 0.42f, 0.17f, 1.0f);
-    for (int z = -5; z <= 5; ++z) {
-        for (int x = -5; x <= 5; ++x) {
-            const float height = 0.15f;
-            nova::Transform transform;
-            transform.position = nova::Vec3(
-                static_cast<float>(x),
-                -0.08f + height * 0.5f,
-                -4.0f + static_cast<float>(z)
-            );
-            transform.scale = nova::Vec3(0.96f, height, 0.96f);
-            uint32_t id = gScene.addObject(
-                "Terrain Tile " + std::to_string(x) + " " + std::to_string(z),
-                nova::PrimitiveType::Cube,
-                transform,
-                grass
-            );
-            nova::SceneObject* tile = gScene.find(id);
-            if (tile) {
-                tile->material.baseColor = nova::Vec3(grass.r, grass.g, grass.b);
-                tile->material.roughness = 0.96f;
-                tile->material.metallic = 0.0f;
-            }
+    constexpr int GRID = 49;
+    constexpr float HALF_EXTENT = 16.0f;
+    nova::Mesh terrain;
+    terrain.reserve(GRID * GRID, (GRID - 1) * (GRID - 1) * 6);
+
+    // A continuous height-field mesh replaces the old 11x11 stack of cubes.
+    // Low-amplitude layered waves create broad natural rolling ground.
+    for (int z = 0; z < GRID; ++z) {
+        for (int x = 0; x < GRID; ++x) {
+            const float wx = -HALF_EXTENT + (2.0f * HALF_EXTENT * x) / (GRID - 1);
+            const float wz = -HALF_EXTENT + (2.0f * HALF_EXTENT * z) / (GRID - 1);
+            const float broad = 0.20f * std::sin(wx * 0.19f) * std::cos(wz * 0.17f);
+            const float ridge = 0.11f * std::sin((wx + wz) * 0.23f)
+                              + 0.07f * std::cos((wx - wz) * 0.31f);
+            const float moundA = 0.42f * std::exp(-((wx - 5.0f) * (wx - 5.0f)
+                                      + (wz + 3.0f) * (wz + 3.0f)) / 34.0f);
+            const float moundB = 0.25f * std::exp(-((wx + 7.0f) * (wx + 7.0f)
+                                      + (wz - 6.0f) * (wz - 6.0f)) / 22.0f);
+            const float y = broad + ridge + moundA + moundB;
+            const float u = static_cast<float>(x) / (GRID - 1);
+            const float v = static_cast<float>(z) / (GRID - 1);
+            terrain.addVertex(nova::Vertex(
+                nova::Vec3(wx, y, wz), nova::Vec3(0.0f, 1.0f, 0.0f),
+                u * 8.0f, v * 8.0f
+            ));
         }
     }
-    gScene.deselect();
-    gRenderer.releaseAllMeshes();
+    for (int z = 0; z < GRID - 1; ++z) {
+        for (int x = 0; x < GRID - 1; ++x) {
+            const uint32_t a = static_cast<uint32_t>(z * GRID + x);
+            const uint32_t b = a + 1;
+            const uint32_t c0 = a + GRID;
+            const uint32_t d = c0 + 1;
+            // Counter-clockwise winding as viewed from above.
+            terrain.addTriangle(a, c0, b);
+            terrain.addTriangle(b, c0, d);
+        }
+    }
+    terrain.recalculateNormals();
+
+    recordUndo(true);
+    nova::Transform transform;
+    transform.position = nova::Vec3(0.0f, 0.0f, 0.0f);
+    const nova::Color grass(0.28f, 0.39f, 0.19f, 1.0f);
+    const uint32_t id = gScene.addObject(
+        "Terrain Landscape", nova::PrimitiveType::Cube, transform, grass
+    );
+    nova::SceneObject* object = gScene.find(id);
+    if (object) {
+        object->material.baseColor = nova::Vec3(0.28f, 0.39f, 0.19f);
+        object->material.roughness = 0.98f;
+        object->material.metallic = 0.0f;
+        object->isStatic = true;
+    }
+    if (!gRenderer.uploadMesh(id, terrain)) {
+        gScene.removeObject(id);
+        return JNI_FALSE;
+    }
+    gCustomMeshes[id] = std::move(terrain);
+    gSculptMasks[id] = std::vector<float>(GRID * GRID, 0.0f);
+    gScene.select(id);
     return JNI_TRUE;
 }
 
@@ -2629,75 +2666,82 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
 
     const float centerX = static_cast<float>(centerXValue);
     const float centerZ = static_cast<float>(centerZValue);
-    const float radius = std::clamp(static_cast<float>(radiusValue), 0.5f, 8.0f);
+    const float radius = std::clamp(static_cast<float>(radiusValue), 0.5f, 12.0f);
     const float strength = std::clamp(static_cast<float>(strengthValue), 0.02f, 1.5f);
     const int mode = std::clamp(static_cast<int>(modeValue), 0, 3);
 
-    std::vector<nova::SceneObject*> tiles;
+    nova::SceneObject* terrainObject = nullptr;
     for (nova::SceneObject& object : gScene.getObjects()) {
-        if (object.name.rfind("Terrain Tile ", 0) == 0) tiles.push_back(&object);
+        if (object.name == "Terrain Landscape") {
+            terrainObject = &object;
+            break;
+        }
     }
-    if (tiles.empty()) return JNI_FALSE;
+    if (!terrainObject) return JNI_FALSE;
+    auto meshIt = gCustomMeshes.find(terrainObject->id);
+    if (meshIt == gCustomMeshes.end()) return JNI_FALSE;
 
-    const SceneSnapshot beforeSculpt = captureScene();
-    std::vector<float> oldHeights;
-    oldHeights.reserve(tiles.size());
-    for (const nova::SceneObject* tile : tiles) {
-        oldHeights.push_back(tile->transform.scale.y);
-    }
+    const nova::Mesh& source = meshIt->second;
+    const auto& sourceVertices = source.getVertices();
+    const auto& indices = source.getIndices();
+    const int grid = static_cast<int>(std::sqrt(static_cast<double>(sourceVertices.size())));
+    if (grid < 3 || static_cast<size_t>(grid * grid) != sourceVertices.size()) return JNI_FALSE;
+
+    std::vector<nova::Vertex> vertices = sourceVertices;
+    const float targetHeight = [&]() {
+        float best = std::numeric_limits<float>::max();
+        float height = 0.0f;
+        for (const auto& vertex : sourceVertices) {
+            const float dx = vertex.position.x - centerX;
+            const float dz = vertex.position.z - centerZ;
+            const float d2 = dx * dx + dz * dz;
+            if (d2 < best) { best = d2; height = vertex.position.y; }
+        }
+        return height;
+    }();
 
     bool changed = false;
-    for (size_t i = 0; i < tiles.size(); ++i) {
-        nova::SceneObject& tile = *tiles[i];
-        const float dx = tile.transform.position.x - centerX;
-        const float dz = tile.transform.position.z - centerZ;
-        const float distance = std::sqrt(dx * dx + dz * dz);
-        if (distance > radius) continue;
-
-        const float falloff = 1.0f - distance / radius;
-        const float smoothFalloff = falloff * falloff * (3.0f - 2.0f * falloff);
-        float height = oldHeights[i];
-
-        if (mode == 0) {
-            height += strength * smoothFalloff;
-        } else if (mode == 1) {
-            height -= strength * smoothFalloff;
-        } else if (mode == 2) {
-            float sum = 0.0f;
-            int count = 0;
-            for (size_t j = 0; j < tiles.size(); ++j) {
-                const float nx = tiles[j]->transform.position.x - tile.transform.position.x;
-                const float nz = tiles[j]->transform.position.z - tile.transform.position.z;
-                if (nx * nx + nz * nz <= 2.1f) {
-                    sum += oldHeights[j];
-                    ++count;
-                }
+    for (int z = 0; z < grid; ++z) {
+        for (int x = 0; x < grid; ++x) {
+            const size_t i = static_cast<size_t>(z * grid + x);
+            const float dx = vertices[i].position.x - centerX;
+            const float dz = vertices[i].position.z - centerZ;
+            const float distance = std::sqrt(dx * dx + dz * dz);
+            if (distance > radius) continue;
+            const float t = std::clamp(1.0f - distance / radius, 0.0f, 1.0f);
+            const float falloff = t * t * (3.0f - 2.0f * t);
+            float nextY = vertices[i].position.y;
+            if (mode == 0) {
+                nextY += strength * falloff;
+            } else if (mode == 1) {
+                nextY -= strength * falloff;
+            } else if (mode == 2) {
+                float sum = 0.0f;
+                int count = 0;
+                if (x > 0) { sum += sourceVertices[i - 1].position.y; ++count; }
+                if (x + 1 < grid) { sum += sourceVertices[i + 1].position.y; ++count; }
+                if (z > 0) { sum += sourceVertices[i - grid].position.y; ++count; }
+                if (z + 1 < grid) { sum += sourceVertices[i + grid].position.y; ++count; }
+                if (count > 0) nextY += (sum / count - nextY) * std::clamp(strength, 0.0f, 1.0f) * falloff;
+            } else {
+                nextY += (targetHeight - nextY) * std::clamp(strength, 0.0f, 1.0f) * falloff;
             }
-            if (count > 0) {
-                const float average = sum / static_cast<float>(count);
-                height += (average - height) * std::clamp(strength, 0.0f, 1.0f) * smoothFalloff;
+            nextY = std::clamp(nextY, -2.5f, 4.5f);
+            if (std::fabs(nextY - vertices[i].position.y) > 0.0001f) {
+                vertices[i].position.y = nextY;
+                changed = true;
             }
-        } else {
-            const float targetHeight = 0.75f;
-            height += (targetHeight - height) * std::clamp(strength, 0.0f, 1.0f) * smoothFalloff;
-        }
-
-        height = std::clamp(height, 0.12f, 4.5f);
-        if (std::fabs(height - oldHeights[i]) > 0.0001f) {
-            tile.transform.scale.y = height;
-            tile.transform.position.y = -0.08f + height * 0.5f;
-            changed = true;
         }
     }
+    if (!changed) return JNI_FALSE;
 
-    if (changed) {
-        gUndoStack.push_back(beforeSculpt);
-        if (gUndoStack.size() > MAX_UNDO_STEPS) {
-            gUndoStack.erase(gUndoStack.begin());
-        }
-        gRedoStack.clear();
-    }
-    return changed ? JNI_TRUE : JNI_FALSE;
+    recordUndo(true);
+    nova::Mesh updated;
+    updated.setData(std::move(vertices), indices);
+    updated.recalculateNormals();
+    meshIt->second = std::move(updated);
+    gRenderer.uploadMesh(terrainObject->id, meshIt->second);
+    return JNI_TRUE;
 }
 
 JNIEXPORT jint JNICALL
