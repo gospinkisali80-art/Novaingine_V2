@@ -904,6 +904,7 @@ Java_com_novaingine_v2_NativeBridge_nativeFly(
     if (gPhysicsEnabled) {
         nova::PhysicsWorld::step(
             gScene,
+            gCustomMeshes,
             gCamera,
             static_cast<float>(forward),
             static_cast<float>(right),
