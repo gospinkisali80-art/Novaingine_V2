@@ -1038,7 +1038,6 @@ public final class Meshy3DViewport extends View {
     /** Screen-space component picking with visible-face testing and depth-aware overlap resolution. */
     public void selectAt(float x,float y,boolean additive){
         if(getWidth()<=0||getHeight()<=0)return;
-        updateProjectionCameraDistance();
         float cx=getWidth()*.5f,cy=getHeight()*.49f;
         float unit=Math.min(getWidth(),getHeight())*.235f*zoom;
         float density=getResources().getDisplayMetrics().density;
@@ -1512,7 +1511,10 @@ public final class Meshy3DViewport extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         final float width=getWidth(), height=getHeight();
-        updateProjectionCameraDistance();
+        // Keep the virtual camera perspective fixed during ordinary redraws and
+        // object transforms. Reframing is performed explicitly by frameObjects().
+        // Recomputing this from every moved vertex caused perspective pumping and
+        // per-frame mesh-array allocations while dragging objects.
         final float cx=width*0.5f, cy=height*0.49f;
         final float unit=Math.min(width,height)*0.235f*zoom;
 
