@@ -2840,11 +2840,13 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
         );
         if (direction.y >= -0.0001f) return JNI_FALSE;
 
-        float previousDistance = 0.15f;
+        float previousDistance = 0.0f;
         float previousDifference = 0.0f;
         bool havePrevious = false;
         bool hitFound = false;
-        for (float distance = 0.30f; distance <= 180.0f; distance += 0.18f) {
+        // Small world-space steps avoid skipping the heightfield when the
+        // camera ray crosses a steep slope or a narrow raised section.
+        for (float distance = 0.12f; distance <= 180.0f; distance += 0.08f) {
             const nova::Vec3 point = gCamera.position + direction * distance;
             float surfaceY = 0.0f;
             if (!nova::PhysicsWorld::terrainHeightAt(
@@ -2853,15 +2855,38 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrainAtScreen(
                 continue;
             }
             const float difference = point.y - surfaceY;
-            if (havePrevious && previousDifference > 0.0f && difference <= 0.0f) {
-                const float blend = previousDifference /
-                    std::max(0.0001f, previousDifference - difference);
-                const float hitDistance = previousDistance + (distance - previousDistance) * blend;
-                const nova::Vec3 hit = gCamera.position + direction * hitDistance;
-                hitX = hit.x;
-                hitZ = hit.z;
-                hitFound = true;
-                break;
+            if (difference <= 0.0f) {
+                if (havePrevious && previousDifference > 0.0f) {
+                    // Refine the first above-to-below crossing so the brush
+                    // center lands on the visible terrain surface.
+                    float low = previousDistance;
+                    float high = distance;
+                    for (int refine = 0; refine < 10; ++refine) {
+                        const float middle = (low + high) * 0.5f;
+                        const nova::Vec3 sample = gCamera.position + direction * middle;
+                        float sampleHeight = 0.0f;
+                        if (!nova::PhysicsWorld::terrainHeightAt(
+                                *terrainObject, *terrainMesh, sample.x, sample.z, sampleHeight) ||
+                            sample.y > sampleHeight) {
+                            low = middle;
+                        } else {
+                            high = middle;
+                        }
+                    }
+                    const nova::Vec3 hit = gCamera.position + direction * ((low + high) * 0.5f);
+                    hitX = hit.x;
+                    hitZ = hit.z;
+                    hitFound = true;
+                    break;
+                }
+                // If the first valid point is already inside the heightfield,
+                // use it rather than silently dropping the brush dab.
+                if (!havePrevious) {
+                    hitX = point.x;
+                    hitZ = point.z;
+                    hitFound = true;
+                    break;
+                }
             }
             previousDistance = distance;
             previousDifference = difference;
