@@ -343,6 +343,20 @@ public final class EngineSurface extends GLSurfaceView
         );
     }
 
+    public void beginTerrainStroke() {
+        queueEvent(() -> NativeBridge.nativeBeginTerrainStroke());
+    }
+
+    public void sculptTerrainAtScreen(float x, float y, float radius,
+                                      float strength, int mode) {
+        queueEvent(() -> NativeBridge.nativeSculptTerrainAtScreen(
+                x, y, radius, strength, mode));
+    }
+
+    public void endTerrainStroke() {
+        queueEvent(() -> NativeBridge.nativeEndTerrainStroke());
+    }
+
     public String[] getSceneObjects() {
         return NativeBridge.nativeGetSceneObjects();
     }
