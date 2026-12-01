@@ -16,6 +16,8 @@ Meshy3D and Novaingine now operate on the same live native scene inside one Acti
 
 The Meshy3D workspace now adds a scene-object picker that selects objects from that shared scene and prepares supported objects as editable meshes. Its `DRAG ON` placement mode sends touch coordinates through `EngineSurface.queueEvent` to native code. The selected object is translated on a camera-facing plane through its starting position, so the user can drag it around the viewport without changing its depth relative to the current view. Drag start creates one scene undo snapshot; move samples do not flood the undo stack. Switching back with `NOVA` returns to the same scene, not a duplicate or an export/import copy.
 
+Play Mode now takes a native editor snapshot of scene objects, custom mesh data, sculpt masks, selection, camera and physics state before runtime begins. The editor autosave loop skips Play Mode, preventing temporary runtime changes from being written over the authored `.nova` project. Stop restores the captured editor snapshot and camera. This runtime isolation has been implemented in code but still requires Android build and on-device verification.
+
 The next seven integration phases are tracked separately:
 
 1. Shared project/session and stable object identity — existing native scene and `.nova` persistence are reused; formal asset GUIDs and project database migration are future work.
