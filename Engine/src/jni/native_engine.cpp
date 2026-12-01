@@ -51,6 +51,7 @@ bool gMeshModelingMode = false;
 int gMeshComponentMode = 2; // 0 vertex, 1 edge, 2 face
 uint32_t gMeshComponentSelectionObjectId = 0;
 std::vector<int> gMeshComponentSelection;
+bool gMeshComponentHighlightDirty = true;
 bool gManualSculptWorkspaceActive = false;
 bool gSculptWorkspacePreviousShowGrid = false;
 bool gSculptWorkspacePreviousShowBounds = false;
@@ -87,6 +88,7 @@ std::atomic<uint32_t> gSculptJobsPending{0};
 void clearMeshComponentSelection() {
     gMeshComponentSelection.clear();
     gMeshComponentSelectionObjectId = 0;
+    gMeshComponentHighlightDirty = false;
     gRenderer.setComponentSelectionLines({});
 }
 
@@ -368,6 +370,8 @@ nova::Vec3 sculptLocalToWorldNormal(const nova::Vec3& local, const nova::Transfo
 }
 
 void updateMeshComponentHighlight() {
+    if (!gMeshComponentHighlightDirty) return;
+    gMeshComponentHighlightDirty = false;
     std::vector<RenderLine> lines;
     const uint32_t objectId = gScene.selectedId();
     const auto meshIt = gCustomMeshes.find(objectId);
@@ -1122,6 +1126,7 @@ Java_com_novaingine_v2_NativeBridge_nativeMoveSelected(
         static_cast<float>(deltaY),
         static_cast<float>(deltaZ)
     );
+    gMeshComponentHighlightDirty = true;
 }
 
 JNIEXPORT void JNICALL
@@ -1640,6 +1645,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSetSelectedTransform(
         std::max(0.01f, v[7]),
         std::max(0.01f, v[8])
     );
+    gMeshComponentHighlightDirty = true;
 }
 
 
@@ -1662,6 +1668,7 @@ Java_com_novaingine_v2_NativeBridge_nativeUpdateSelectedTransform(JNIEnv* env, j
     object->transform.position=nova::Vec3(v[0],v[1],v[2]);
     object->transform.rotation=nova::Vec3(v[3],v[4],v[5]);
     object->transform.scale=nova::Vec3(std::max(0.01f,v[6]),std::max(0.01f,v[7]),std::max(0.01f,v[8]));
+    gMeshComponentHighlightDirty = true;
 }
 
 JNIEXPORT jint JNICALL
@@ -3019,6 +3026,7 @@ Java_com_novaingine_v2_NativeBridge_nativePickMeshComponent(
         gMeshComponentSelection.push_back(component);
     }
     gMeshComponentSelectionObjectId = id;
+    gMeshComponentHighlightDirty = true;
     updateMeshComponentHighlight();
     return static_cast<jint>(gMeshComponentSelection.size());
 }
