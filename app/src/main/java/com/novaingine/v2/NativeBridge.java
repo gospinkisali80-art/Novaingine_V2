@@ -139,6 +139,8 @@ public final class NativeBridge {
     public static native int nativeAISculptStroke(float[] points, float radius, float strength, int brush, float hardness, int symmetryAxis, boolean subtract, float pressure, float dragX, float dragY, float dragZ);
     // operation: 0 extrude face, 1 inset face, 2 bevel edge, 3 loop cut, 4 subdivision, 5 merge by distance, 6 knife triangle split.
     public static native int nativeModelSelectedMesh(int operation, int elementIndex, float amount);
+    // Component mode: 0 vertex, 1 edge, 2 face. Returns selected component index or -1.
+    public static native int nativePickMeshComponent(float screenX, float screenY, int componentMode);
 
     public static native int nativeAddPrimitive(int primitive, String name, float x, float y, float z, float sx, float sy, float sz, float r, float g, float b);
 
