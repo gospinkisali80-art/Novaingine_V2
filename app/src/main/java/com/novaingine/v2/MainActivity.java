@@ -802,6 +802,7 @@ public final class MainActivity extends Activity
 
     private void closeMeshy3DModeling(boolean saveProject) {
         if (meshy3DModelingWorkspace == null) return;
+        engineSurface.endObjectPlacement();
         engineSurface.setModelingMode(false);
         if (saveProject && activeProjectScene != null) {
             engineSurface.saveSceneAsync(activeProjectScene.getAbsolutePath(), null);
