@@ -87,7 +87,7 @@ std::atomic<uint32_t> gSculptJobsPending{0};
 void clearMeshComponentSelection() {
     gMeshComponentSelection.clear();
     gMeshComponentSelectionObjectId = 0;
-    gRenderer.setComponentHighlightLines({});
+    gRenderer.setComponentSelectionLines({});
 }
 
 void clearSculptQueue() {
@@ -806,7 +806,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
             }
         }
     }
-    gRenderer.setComponentHighlightLines(componentLines);
+    gRenderer.setComponentSelectionLines(std::move(componentLines));
 
     gRenderer.beginFrame();
     gRenderer.render(gScene, gCamera);
