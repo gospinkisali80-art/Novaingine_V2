@@ -14,31 +14,20 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
-import java.util.Collections;
-
-/**
- * Native Meshy3D component-editing workspace.
- *
- * Selection and topology changes are executed by the C++ engine on the
- * GLSurfaceView thread. This workspace is deliberately separate from the
- * sculpt workspace so the two mesh-authority paths cannot overlap.
- */
 public final class Meshy3DModelingWorkspace extends FrameLayout {
-    private static final int BG = 0xFF171B21;
     private static final int PANEL = 0xF0222933;
     private static final int ACCENT = 0xFFFFA52B;
 
     private final Activity activity;
     private final EngineSurface engine;
     private final Runnable onExit;
-    private final ArrayList<Integer> selected = new ArrayList<>();
     private final TextView status;
     private final TextView multiButton;
     private final TextView vertexButton;
     private final TextView edgeButton;
     private final TextView faceButton;
     private int componentMode = 2;
+    private int selectedCount;
     private boolean multiSelect;
 
     public Meshy3DModelingWorkspace(Activity activity, EngineSurface engine, Runnable onExit) {
@@ -48,9 +37,9 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         this.onExit = onExit;
         setBackgroundColor(Color.TRANSPARENT);
 
-        // Keep the current scene and camera. Only disable the sculpt input path;
-        // its CPU-authoritative mesh is still protected by the native edit guard.
         engine.setSculptOptions(false, 0, 0.18f, 0.12f, 0.5f, 0, false, 1.0f);
+        engine.setModelingMode(true);
+        engine.setComponentSelectionMode(componentMode);
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -64,26 +53,28 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         root.addView(top, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, dp(46)));
 
-        TextView home = button("⌂", 42);
+        TextView home = button("BACK", 54);
         top.addView(home);
         home.setOnClickListener(v -> this.onExit.run());
 
-        TextView title = text("MESHY3D  /  MODELLING", 12, Color.WHITE, true);
+        TextView title = text("MESHY3D  /  EDIT MODE", 12, Color.WHITE, true);
         title.setGravity(Gravity.CENTER);
         top.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
 
-        multiButton = button("MULTI: OFF", 90);
+        multiButton = button("MULTI: OFF", 86);
         top.addView(multiButton);
         multiButton.setOnClickListener(v -> {
             multiSelect = !multiSelect;
             multiButton.setText(multiSelect ? "MULTI: ON" : "MULTI: OFF");
             multiButton.setTextColor(multiSelect ? ACCENT : Color.WHITE);
+            engine.clearComponentSelection();
+            selectedCount = 0;
             status.setText(multiSelect
-                    ? "Multi-selection: tap components to add or remove them."
-                    : "Single-selection: the next tap replaces the selection.");
+                    ? "Multi-selection enabled. Tap components to add or toggle them."
+                    : "Single-selection enabled. The next tap replaces the selection.");
         });
 
-        TextView clear = button("CLEAR", 62);
+        TextView clear = button("CLEAR", 56);
         top.addView(clear);
         clear.setOnClickListener(v -> clearSelection());
 
@@ -103,6 +94,7 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         edgeButton = button("EDGE", 62);
         faceButton = button("FACE", 62);
         left.addView(vertexButton, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44)));
+        edgeButton.setPadding(dp(5), dp(4), dp(5), dp(4));
         left.addView(edgeButton, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44)));
         left.addView(faceButton, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44)));
         vertexButton.setOnClickListener(v -> setComponentMode(0));
@@ -114,9 +106,9 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         viewportTouch.setBackgroundColor(Color.TRANSPARENT);
         work.addView(viewportTouch, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
 
-        TextView instruction = text("TAP A MESH COMPONENT TO SELECT\nTwo fingers: orbit / zoom", 12, 0xFFB8C2CF, true);
+        TextView instruction = text("TAP THE MESH TO SELECT\nTwo fingers: orbit / zoom", 12, 0xFFB8C2CF, true);
         instruction.setGravity(Gravity.CENTER);
-        instruction.setAlpha(0.82f);
+        instruction.setAlpha(0.72f);
         viewportTouch.addView(instruction, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         instruction.setClickable(false);
@@ -132,19 +124,23 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
 
         viewportTouch.setOnTouchListener((view, event) -> {
             if (event.getPointerCount() >= 2) {
-                status.setText("Use the scene camera controls for orbit and zoom. Component picking uses single taps.");
+                forwardCameraGesture(event, viewportTouch);
+                status.setText("Camera navigation: pinch to zoom and drag two fingers to pan.");
                 return true;
             }
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 final float x = event.getX();
                 final float y = event.getY();
-                engine.pickMeshComponentFromView(x, y, viewportTouch, componentMode, result -> {
-                    if (result < 0) {
-                        status.setText("No editable component found. Tap a visible mesh or import / add a mesh first.");
-                        return;
-                    }
-                    updatePickedComponent(result);
-                });
+                engine.pickMeshComponentFromView(x, y, viewportTouch, componentMode,
+                        multiSelect, result -> {
+                            if (result < 0) {
+                                status.setText("No component hit. Select an editable mesh in the scene first.");
+                            } else {
+                                selectedCount = result;
+                                status.setText(selectedCount + " component(s) selected. "
+                                        + (multiSelect ? "Tap again to toggle a component." : "Enable Multi to add more."));
+                            }
+                        });
             }
             return true;
         });
@@ -165,20 +161,38 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         addRightAction(right, "BEVEL EDGE", () -> requestAmount(2, "0.05"));
         addRightAction(right, "UNDO", () -> engine.undoScene());
         addRightAction(right, "REDO", () -> engine.redoScene());
-        TextView note = text("Operations modify the native mesh. Face extrusion/inset support multi-selection. Bevel currently requires one edge.", 9, 0xFF9EABB9, false);
+        TextView note = text("Real mesh topology edits. Face operations and selected-edge bevel support multi-selection.", 9, 0xFF9EABB9, false);
         note.setPadding(0, dp(12), 0, 0);
         right.addView(note);
 
-        TextView footer = text("EDIT MODE   •   V / E / F   •   SAVE WITH PROJECT", 10, 0xFFB8C2CF, true);
+        TextView footer = text("EDIT MODE   •   V / E / F   •   SCULPT IS A SEPARATE WORKSPACE", 10, 0xFFB8C2CF, true);
         footer.setGravity(Gravity.CENTER);
         footer.setBackgroundColor(0xF0181B20);
         root.addView(footer, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, dp(28)));
     }
 
+    private void forwardCameraGesture(MotionEvent event, View source) {
+        int[] sourceLocation = new int[2];
+        int[] targetLocation = new int[2];
+        source.getLocationOnScreen(sourceLocation);
+        engine.getLocationOnScreen(targetLocation);
+        MotionEvent forwarded = MotionEvent.obtain(event);
+        forwarded.offsetLocation(sourceLocation[0] - targetLocation[0],
+                sourceLocation[1] - targetLocation[1]);
+        engine.dispatchTouchEvent(forwarded);
+        forwarded.recycle();
+    }
+
+    public void setSelectionCount(int count) {
+        selectedCount = Math.max(0, count);
+        status.setText(selectedCount + " component(s) selected.");
+    }
+
     private void setComponentMode(int mode) {
         componentMode = Math.max(0, Math.min(2, mode));
-        clearSelection();
+        engine.setComponentSelectionMode(componentMode);
+        selectedCount = 0;
         updateModeButtons();
         status.setText((componentMode == 0 ? "VERTEX" : componentMode == 1 ? "EDGE" : "FACE")
                 + " MODE  •  Tap components on the mesh.");
@@ -195,33 +209,14 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         view.setBackground(panelBackground(active ? 0xFF3A3022 : 0xFF303844));
     }
 
-    private void updatePickedComponent(int index) {
-        if (!multiSelect) selected.clear();
-        if (multiSelect && selected.contains(index)) {
-            selected.remove(Integer.valueOf(index));
-        } else if (!selected.contains(index)) {
-            selected.add(index);
-        }
-        Collections.sort(selected);
-        pushSelection();
-        status.setText(selected.size() + " component(s) selected. "
-                + (multiSelect ? "Tap again to remove." : "Enable Multi to select more."));
-    }
-
     private void clearSelection() {
-        selected.clear();
-        pushSelection();
-        if (status != null) status.setText("Selection cleared.");
-    }
-
-    private void pushSelection() {
-        int[] values = new int[selected.size()];
-        for (int i = 0; i < selected.size(); i++) values[i] = selected.get(i);
-        engine.setComponentSelection(componentMode, values);
+        selectedCount = 0;
+        engine.clearComponentSelection();
+        status.setText("Selection cleared.");
     }
 
     private void requestAmount(int operation, String initialValue) {
-        if (selected.isEmpty()) {
+        if (selectedCount <= 0) {
             Toast.makeText(activity, "Select a component first.", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -231,10 +226,6 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         }
         if (operation == 2 && componentMode != 1) {
             Toast.makeText(activity, "Bevel needs Edge selection.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (operation == 2 && selected.size() != 1) {
-            Toast.makeText(activity, "Select one edge for Bevel. Multi-edge bevel needs a shared-corner solver.", Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -265,19 +256,18 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
                         Toast.makeText(activity, "Use a value greater than zero and no more than 5.", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    int[] ids = new int[selected.size()];
-                    for (int i = 0; i < selected.size(); i++) ids[i] = selected.get(i);
-                    engine.modelSelectedMeshBatch(operation, ids, amount, result -> {
-                        if (result > 0) {
-                            selected.clear();
-                            pushSelection();
-                            status.setText("Mesh updated. " + result + " component operation(s) applied.");
+                    engine.modelSelectedComponents(operation, amount, result -> {
+                        if (result == 1) {
+                            selectedCount = 0;
+                            status.setText("Mesh updated. Topology and renderer mesh are synchronised.");
                         } else if (result == -5) {
-                            status.setText("This is the active sculpt mesh. Switch to Sculpt workspace; topology edits are guarded until mesh synchronization is implemented.");
-                        } else if (result == -8) {
-                            status.setText("This operation currently accepts one selected component.");
+                            status.setText("The active sculpt mesh is protected. Return to Sculpt workspace.");
+                        } else if (result == -6) {
+                            status.setText("Select one or more components first.");
+                        } else if (result == -7) {
+                            status.setText("This operation needs a different selection mode.");
                         } else {
-                            status.setText("Mesh operation failed (" + result + "). Selection and mesh were left unchanged.");
+                            status.setText("Mesh operation failed (" + result + "). The previous mesh remains active.");
                         }
                     });
                 }).show();
