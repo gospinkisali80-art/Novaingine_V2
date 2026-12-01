@@ -24,6 +24,7 @@
 #include "../Scene/SceneFactory.h"
 #include "../Renderer/Renderer.h"
 #include "../Physics/PhysicsWorld.h"
+#include "../Animation/AnimationSystem.h"
 #include "../Geometry/Mesh.h"
 #include "../Geometry/PrimitiveBuilder.h"
 #include "../Geometry/MeshSculptor.h"
@@ -184,6 +185,13 @@ bool gPlayEditorPhysicsGrounded = false;
 bool gPlayEditorJumpWasPressed = false;
 bool gPlayEditorVisualScriptStarted = false;
 
+SceneSnapshot gAnimationPreviewSnapshot;
+bool gAnimationPreviewSnapshotActive=false;
+nova::AnimationSystem gAnimationSystem;
+nova::AnimationPlayer gAnimationPlayer;
+nova::AnimationSystem gPlayEditorAnimationSystem;
+nova::AnimationPlayer gPlayEditorAnimationPlayer;
+
 std::vector<SceneSnapshot> gUndoStack;
 std::vector<SceneSnapshot> gRedoStack;
 constexpr size_t MAX_UNDO_STEPS = 64;
@@ -238,6 +246,14 @@ void restoreScene(const SceneSnapshot& snapshot) {
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
 }
+
+void restoreAnimationPreview(){
+ if(!gAnimationPreviewSnapshotActive)return;
+ for(const nova::SceneObject&saved:gAnimationPreviewSnapshot.objects){nova::SceneObject*live=gScene.find(saved.id);if(live)live->transform=saved.transform;}
+ if(gAnimationPreviewSnapshot.selectedId)gScene.select(gAnimationPreviewSnapshot.selectedId);else gScene.deselect();
+ gAnimationPreviewSnapshotActive=false;gAnimationPlayer.playing=false;
+}
+void evaluateAnimationNow(){gAnimationSystem.evaluate(gScene,gAnimationPlayer);}
 
 bool applyUndo(bool undo) {
     std::vector<SceneSnapshot>& source = undo ? gUndoStack : gRedoStack;
@@ -819,6 +835,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
     );
 
     if (gPlaySnapshotActive && !gPaused) {
+        if(!gAnimationSystem.clips.empty()){gAnimationSystem.advance(gAnimationPlayer,dt);evaluateAnimationNow();}
         if (gVisualScript.enabled) {
             if (!gVisualScriptStarted) {
                 gVisualScriptRuntime.execute(gVisualScript, gScene, true, dt);
@@ -827,6 +844,8 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
             gVisualScriptRuntime.execute(gVisualScript, gScene, false, dt);
         }
     }
+
+    if(gAnimationPreviewSnapshotActive&&!gPlaySnapshotActive&&gAnimationPlayer.playing&&!gPaused){gAnimationSystem.advance(gAnimationPlayer,dt);evaluateAnimationNow();}
 
     if(gSculptMaskDirty.load(std::memory_order_acquire)) {
         std::unique_lock<std::mutex> dataLock(gSculptDataMutex,std::try_to_lock);
@@ -1314,8 +1333,11 @@ Java_com_novaingine_v2_NativeBridge_nativeBeginPlayMode(JNIEnv*, jclass) {
             gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
             gSculptMaskDirty.store(false, std::memory_order_release);
         }
-        gPlayEditorSnapshot = captureScene(true);
     }
+    if(gAnimationPreviewSnapshotActive)restoreAnimationPreview();
+    gPlayEditorSnapshot=captureScene(true);
+    gPlayEditorAnimationSystem=gAnimationSystem;
+    gPlayEditorAnimationPlayer=gAnimationPlayer;
     gPlayEditorCamera = gCamera;
     gPlayEditorPhysicsEnabled = gPhysicsEnabled;
     gPlayEditorPaused = gPaused;
@@ -1323,7 +1345,9 @@ Java_com_novaingine_v2_NativeBridge_nativeBeginPlayMode(JNIEnv*, jclass) {
     gPlayEditorPhysicsGrounded = gPhysicsGrounded;
     gPlayEditorJumpWasPressed = gJumpWasPressed;
     gPlayEditorVisualScriptStarted = gVisualScriptStarted;
-    gPlaySnapshotActive = true;
+    gPlaySnapshotActive=true;
+    gAnimationPlayer.clipIndex=gAnimationSystem.activeClip;gAnimationPlayer.time=0.0f;
+    gAnimationPlayer.playing=!gAnimationSystem.clips.empty();
     gVisualScriptStarted = false;
     gPaused = false;
     gPhysicsEnabled = true;
@@ -1349,6 +1373,8 @@ Java_com_novaingine_v2_NativeBridge_nativeEndPlayMode(JNIEnv*, jclass) {
     gJumpWasPressed = gPlayEditorJumpWasPressed;
     gVisualScriptStarted = false;
     gVisualScriptStarted = gPlayEditorVisualScriptStarted;
+    gAnimationSystem=gPlayEditorAnimationSystem;gAnimationPlayer=gPlayEditorAnimationPlayer;
+    gAnimationPreviewSnapshotActive=false;
     gPlaySnapshotActive = false;
 }
 
@@ -1374,15 +1400,16 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file) return JNI_FALSE;
     file << std::setprecision(9);
-    file << "NOVA_PROJECT 2\n";
-    file << gScene.objectCount() << " " << gScene.selectedId() << " "
-         << gSculptMeshId << "\n";
+    const auto& savedObjects=gAnimationPreviewSnapshotActive?gAnimationPreviewSnapshot.objects:gScene.getObjects();
+    const uint32_t savedSelectedId=gAnimationPreviewSnapshotActive?gAnimationPreviewSnapshot.selectedId:gScene.selectedId();
+    file << "NOVA_PROJECT 3\n";
+    file << savedObjects.size() << " " << savedSelectedId << " " << gSculptMeshId << "\n";
     file << gCamera.position.x << " " << gCamera.position.y << " " << gCamera.position.z << " "
          << gCamera.target.x << " " << gCamera.target.y << " " << gCamera.target.z << " "
          << gCamera.yaw << " " << gCamera.pitch << " " << gCamera.fieldOfView << " "
          << gCamera.nearPlane << " " << gCamera.farPlane << " " << gCamera.movementSpeed << "\n";
 
-    for (const nova::SceneObject& o : gScene.getObjects()) {
+    for (const nova::SceneObject& o : savedObjects) {
         file << o.id << " " << static_cast<int>(o.primitive) << " "
              << std::quoted(o.name) << " "
              << o.transform.position.x << " " << o.transform.position.y << " " << o.transform.position.z << " "
@@ -1440,6 +1467,13 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
              << node.vectorValue.x << " " << node.vectorValue.y << " " << node.vectorValue.z << " "
              << node.value << " " << node.compareValue << " " << node.condition << "\n";
     }
+    file << gAnimationSystem.clips.size() << " " << gAnimationSystem.activeClip << "\n";
+    for(const nova::AnimationClip&c:gAnimationSystem.clips){
+      file<<std::quoted(c.name)<<" "<<c.duration<<" "<<c.framesPerSecond<<" "<<c.loop<<" "<<c.tracks.size()<<"\n";
+      for(const nova::AnimationTrack&t:c.tracks){file<<t.objectId<<" "<<t.keyframes.size()<<"\n";
+        for(const nova::AnimationKeyframe&k:t.keyframes)file<<k.time<<" "<<static_cast<int>(k.interpolation)<<" "<<k.value.position.x<<" "<<k.value.position.y<<" "<<k.value.position.z<<" "<<k.value.rotation.x<<" "<<k.value.rotation.y<<" "<<k.value.rotation.z<<" "<<k.value.scale.x<<" "<<k.value.scale.y<<" "<<k.value.scale.z<<"\n";
+      }
+    }
 
     file.flush();
     const bool written = file.good();
@@ -1473,7 +1507,8 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     uint32_t selectedId = 0, sculptMeshId = 0;
     if (!(file >> magic >> version)) return JNI_FALSE;
     const bool legacy = magic == "NOVA_SCENE" && version == 1;
-    const bool current = magic == "NOVA_PROJECT" && version == 2;
+    const bool current = magic == "NOVA_PROJECT" && (version == 2 || version == 3);
+    const bool hasAnimationData = current && version >= 3;
     if (!legacy && !current) return JNI_FALSE;
     if (!(file >> objectCount) || objectCount > 10000) return JNI_FALSE;
     if (current && !(file >> selectedId >> sculptMeshId)) return JNI_FALSE;
@@ -1519,6 +1554,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     std::unordered_map<uint32_t, std::vector<float>> loadedMasks;
     std::unique_ptr<nova::SculptMesh> loadedSculpt;
     nova::VisualScript loadedScript;
+    nova::AnimationSystem loadedAnimation;
 
     if (current) {
         size_t meshCount = 0;
@@ -1620,6 +1656,24 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
             node.type = static_cast<nova::VisualNodeType>(type);
             loadedScript.nodes.push_back(node);
         }
+        if(hasAnimationData){
+          size_t clipCount=0;int activeClip=0;
+          if(!(file>>clipCount>>activeClip)||clipCount>128||(clipCount==0?activeClip!=0:(activeClip<0||(size_t)activeClip>=clipCount)))return JNI_FALSE;
+          loadedAnimation.activeClip=activeClip;
+          for(size_t ci=0;ci<clipCount;++ci){nova::AnimationClip clip;size_t trackCount=0;
+            if(!(file>>std::quoted(clip.name)>>clip.duration>>clip.framesPerSecond>>clip.loop>>trackCount)||clip.name.size()>80||!std::isfinite(clip.duration)||!std::isfinite(clip.framesPerSecond)||clip.duration<0.1f||clip.duration>3600.0f||clip.framesPerSecond<1.0f||clip.framesPerSecond>240.0f||trackCount>10000)return JNI_FALSE;
+            clip.tracks.reserve(trackCount);std::unordered_set<uint32_t> uniqueObjects;
+            for(size_t ti=0;ti<trackCount;++ti){nova::AnimationTrack track;size_t keyCount=0;
+              if(!(file>>track.objectId>>keyCount)||track.objectId==0||!loadedScene.find(track.objectId)||keyCount>100000||!uniqueObjects.insert(track.objectId).second)return JNI_FALSE;
+              track.keyframes.reserve(keyCount);float previous=-1.0f;
+              for(size_t ki=0;ki<keyCount;++ki){nova::AnimationKeyframe key;int interpolation=0;
+                if(!(file>>key.time>>interpolation>>key.value.position.x>>key.value.position.y>>key.value.position.z>>key.value.rotation.x>>key.value.rotation.y>>key.value.rotation.z>>key.value.scale.x>>key.value.scale.y>>key.value.scale.z))return JNI_FALSE;
+                if(!std::isfinite(key.time)||key.time<0||key.time>clip.duration+0.001f||key.time<=previous||interpolation<0||interpolation>2||!nova::AnimationSystem::finiteTransform(key.value))return JNI_FALSE;
+                key.interpolation=(nova::AnimationInterpolation)interpolation;previous=key.time;track.keyframes.push_back(key);
+              }clip.tracks.push_back(std::move(track));
+            }loadedAnimation.clips.push_back(std::move(clip));
+          }
+        }
     }
 
     std::lock_guard<std::mutex> lock(engineMutex);
@@ -1640,6 +1694,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     gSculptMesh = std::move(loadedSculpt);
     gSculptMeshId = current ? sculptMeshId : 0;
     gVisualScript = std::move(loadedScript);
+    gAnimationSystem=std::move(loadedAnimation);gAnimationPlayer=nova::AnimationPlayer();gAnimationPlayer.clipIndex=gAnimationSystem.activeClip;gAnimationPreviewSnapshotActive=false;
     gVisualScriptStarted = false;
     if (current) gCamera = loadedCamera;
     else gCamera.reset();
@@ -2936,6 +2991,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     gCustomMeshes.clear();
     gSculptMasks.clear();
     gVisualScript = nova::VisualScript();
+    gAnimationSystem.clear();gAnimationPlayer=nova::AnimationPlayer();gAnimationPreviewSnapshotActive=false;
     gVisualScriptStarted = false;
     gUndoStack.clear();
     gRedoStack.clear();
@@ -2975,6 +3031,9 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     gSculptMasks.clear();
     gRenderer.releaseAllMeshes();
     gCamera.reset();
+    gAnimationSystem.clear();
+    gAnimationPlayer = nova::AnimationPlayer();
+    gAnimationPreviewSnapshotActive = false;
     gVerticalVelocity = 0.0f;
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
@@ -3363,6 +3422,51 @@ Java_com_novaingine_v2_NativeBridge_nativeRefineSculptMesh(
     gSculptMeshDirty.store(false, std::memory_order_release);
     gSculptMaskDirty.store(false, std::memory_order_release);
     return 1;
+}
+
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationCreateClip(JNIEnv*env,jclass,jstring nameValue,jfloat duration,jfloat fps,jboolean loop){
+ if(!nameValue)return JNI_FALSE;const char*raw=env->GetStringUTFChars(nameValue,nullptr);if(!raw)return JNI_FALSE;std::string name(raw);env->ReleaseStringUTFChars(nameValue,raw);
+ std::lock_guard<std::mutex>lock(engineMutex);if(gPlaySnapshotActive)return JNI_FALSE;if(gAnimationPreviewSnapshotActive)restoreAnimationPreview();gAnimationPlayer=nova::AnimationPlayer();bool ok=gAnimationSystem.addClip(name,duration,fps,loop==JNI_TRUE);if(ok)gAnimationPlayer.clipIndex=gAnimationSystem.activeClip;return ok?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationSelectClip(JNIEnv*,jclass,jint index){
+ std::lock_guard<std::mutex>lock(engineMutex);if(gPlaySnapshotActive||index<0||(size_t)index>=gAnimationSystem.clips.size())return JNI_FALSE;
+ gAnimationPlayer.playing=false;gAnimationSystem.activeClip=index;gAnimationPlayer.clipIndex=index;gAnimationPlayer.time=0;if(gAnimationPreviewSnapshotActive)evaluateAnimationNow();return JNI_TRUE;
+}
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationSetPreview(JNIEnv*,jclass,jboolean enabled){
+ std::lock_guard<std::mutex>lock(engineMutex);if(gPlaySnapshotActive)return;if(enabled==JNI_TRUE){if(!gAnimationPreviewSnapshotActive){gAnimationPreviewSnapshot=captureScene(false);gAnimationPreviewSnapshotActive=true;}evaluateAnimationNow();}else restoreAnimationPreview();
+}
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationSetPlaying(JNIEnv*,jclass,jboolean playing){
+ std::lock_guard<std::mutex>lock(engineMutex);if(gPlaySnapshotActive)return;
+ if(playing==JNI_TRUE){if(!gAnimationSystem.currentClip())return;if(!gAnimationPreviewSnapshotActive){gAnimationPreviewSnapshot=captureScene(false);gAnimationPreviewSnapshotActive=true;}gAnimationPlayer.clipIndex=gAnimationSystem.activeClip;gAnimationPlayer.playing=true;evaluateAnimationNow();}
+ else{gAnimationPlayer.playing=false;if(gAnimationPreviewSnapshotActive)evaluateAnimationNow();}
+}
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationSetTime(JNIEnv*,jclass,jfloat seconds){
+ std::lock_guard<std::mutex>lock(engineMutex);const auto*c=gAnimationSystem.currentClip();if(!c||!std::isfinite(seconds))return;gAnimationPlayer.clipIndex=gAnimationSystem.activeClip;gAnimationPlayer.time=std::clamp((float)seconds,0.0f,c->duration);if(gAnimationPreviewSnapshotActive)evaluateAnimationNow();
+}
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationAddKeyframe(JNIEnv*,jclass,jint objectId,jfloat seconds){
+ std::lock_guard<std::mutex>lock(engineMutex);if(gPlaySnapshotActive)return JNI_FALSE;uint32_t id=objectId>0?(uint32_t)objectId:gScene.selectedId();const auto*o=gScene.find(id);if(!o||!gAnimationSystem.currentClip())return JNI_FALSE;bool ok=gAnimationSystem.setKeyframe(id,seconds,o->transform);if(ok&&gAnimationPreviewSnapshotActive)evaluateAnimationNow();return ok?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationDeleteKeyframe(JNIEnv*,jclass,jint objectId,jfloat seconds){
+ std::lock_guard<std::mutex>lock(engineMutex);if(gPlaySnapshotActive)return JNI_FALSE;uint32_t id=objectId>0?(uint32_t)objectId:gScene.selectedId();const auto*c=gAnimationSystem.currentClip();if(!c||!std::isfinite(seconds))return JNI_FALSE;bool ok=gAnimationSystem.removeKeyframe(id,seconds,0.5f/std::max(1.0f,c->framesPerSecond));if(ok&&gAnimationPreviewSnapshotActive)evaluateAnimationNow();return ok?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jfloatArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationGetState(JNIEnv*env,jclass){
+ std::lock_guard<std::mutex>lock(engineMutex);const auto*c=gAnimationSystem.currentClip();int count=0;if(c)for(const auto&t:c->tracks)if(t.objectId==gScene.selectedId()){count=(int)t.keyframes.size();break;}
+ float v[8]={c?c->duration:5.0f,c?c->framesPerSecond:30.0f,gAnimationPlayer.time,c?gAnimationPlayer.time*c->framesPerSecond:0.0f,gAnimationPlayer.playing?1.0f:0.0f,(float)gAnimationSystem.activeClip,(float)gAnimationSystem.clips.size(),(float)count};
+ jfloatArray out=env->NewFloatArray(8);if(out)env->SetFloatArrayRegion(out,0,8,v);return out;
+}
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAnimationGetClipNames(JNIEnv*env,jclass){
+ std::lock_guard<std::mutex>lock(engineMutex);jclass cls=env->FindClass("java/lang/String");if(!cls)return nullptr;jobjectArray out=env->NewObjectArray((jsize)gAnimationSystem.clips.size(),cls,nullptr);if(!out)return nullptr;
+ for(size_t i=0;i<gAnimationSystem.clips.size();++i){jstring name=env->NewStringUTF(gAnimationSystem.clips[i].name.c_str());if(!name)return out;env->SetObjectArrayElement(out,(jsize)i,name);env->DeleteLocalRef(name);}return out;
 }
 
 } // extern "C"

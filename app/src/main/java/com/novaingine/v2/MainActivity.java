@@ -58,6 +58,7 @@ public final class MainActivity extends Activity
     private float drawerCameraSpeed = 3.07f;
     private ManualSculptWorkspace manualSculptWorkspace;
     private Meshy3DModelingWorkspace meshy3DModelingWorkspace;
+    private AnimationWorkspace animationWorkspace;
     private View projectStartPage;
     private final Handler projectHandler = new Handler(Looper.getMainLooper());
     private File activeProjectDirectory;
@@ -352,7 +353,7 @@ public final class MainActivity extends Activity
         addDrawerItem("Reflections", "Environment and surface reflections", () -> showToolStatus("Reflections"));
 
         addDrawerSection("GAME SYSTEMS");
-        addDrawerItem("Animation", "Keyframes and playback", () -> showToolStatus("Animation"));
+        addDrawerItem("Animation", "Create clips, pose objects, add keyframes and preview playback", this::openAnimationWorkspace);
         addDrawerItem("Audio", "Sound sources and audio controls", () -> showToolStatus("Audio"));
         addDrawerItem("AI Assistant", "Groq-hosted Qwen cloud scene-building assistant", this::openAIAssistant);
         addDrawerItem("Visual Scripting", "Create, connect, edit and run gameplay nodes", this::showVisualScriptingEditor);
@@ -806,6 +807,33 @@ public final class MainActivity extends Activity
             graph.invalidate();
         }).setNegativeButton("Cancel", null).show();
     }
+    private void openAnimationWorkspace() {
+        if (animationWorkspace != null) return;
+        closeToolsDrawer();
+        if (meshy3DModelingWorkspace != null) closeMeshy3DModeling();
+        if (manualSculptWorkspace != null) closeManualSculpting();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        if (editorToolbar != null) editorToolbar.setVisibility(View.GONE);
+        if (viewportInput != null) viewportInput.setVisibility(View.GONE);
+        if (statisticsText != null) statisticsText.setVisibility(View.GONE);
+        if (editorPanels != null) editorPanels.setVisibility(View.GONE);
+        engineSurface.setModelingMode(false);
+        animationWorkspace = new AnimationWorkspace(this, engineSurface, this::closeAnimationWorkspace);
+        rootLayout.addView(animationWorkspace, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void closeAnimationWorkspace() {
+        if (animationWorkspace == null) return;
+        rootLayout.removeView(animationWorkspace);
+        animationWorkspace = null;
+        if (editorToolbar != null) editorToolbar.setVisibility(View.VISIBLE);
+        if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
+        if (statisticsText != null) statisticsText.setVisibility(View.VISIBLE);
+        if (editorPanels != null) editorPanels.setVisibility(View.VISIBLE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    }
+
     private void showMeshSculptor() {
         closeToolsDrawer();
         openManualSculpting();
@@ -906,6 +934,10 @@ public final class MainActivity extends Activity
 
     @Override
     public void onBackPressed() {
+        if (animationWorkspace != null) {
+            animationWorkspace.exit();
+            return;
+        }
         if (meshy3DModelingWorkspace != null) {
             closeMeshy3DModeling();
             return;

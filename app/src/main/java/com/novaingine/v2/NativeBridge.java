@@ -107,6 +107,15 @@ public final class NativeBridge {
 
     public static native boolean nativeSaveScene(String path);
     public static native boolean nativeLoadScene(String path);
+    public static native boolean nativeAnimationCreateClip(String name,float duration,float fps,boolean loop);
+    public static native boolean nativeAnimationSelectClip(int index);
+    public static native void nativeAnimationSetPreview(boolean enabled);
+    public static native void nativeAnimationSetPlaying(boolean playing);
+    public static native void nativeAnimationSetTime(float seconds);
+    public static native boolean nativeAnimationAddKeyframe(int objectId,float seconds);
+    public static native boolean nativeAnimationDeleteKeyframe(int objectId,float seconds);
+    public static native float[] nativeAnimationGetState();
+    public static native String[] nativeAnimationGetClipNames();
 
     public static native String[] nativeGetSceneObjects();
     public static native void nativeSelectObjectById(int objectId);

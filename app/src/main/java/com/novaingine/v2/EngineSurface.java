@@ -260,6 +260,67 @@ public final class EngineSurface extends GLSurfaceView
         return NativeBridge.nativeLoadScene(path);
     }
 
+    public void animationCreateClip(String name, float duration, float fps, boolean loop,
+                                    java.util.function.Consumer<Boolean> callback) {
+        queueEvent(() -> {
+            boolean ok = NativeBridge.nativeAnimationCreateClip(name, duration, fps, loop);
+            if (callback != null) post(() -> callback.accept(ok));
+        });
+    }
+
+    public void animationSelectClip(int index) {
+        queueEvent(() -> NativeBridge.nativeAnimationSelectClip(index));
+    }
+
+    public void animationSetPreview(boolean enabled) {
+        queueEvent(() -> NativeBridge.nativeAnimationSetPreview(enabled));
+    }
+
+    public void animationSetPlaying(boolean playing) {
+        queueEvent(() -> NativeBridge.nativeAnimationSetPlaying(playing));
+    }
+
+    public void animationSetTime(float seconds) {
+        queueEvent(() -> NativeBridge.nativeAnimationSetTime(seconds));
+    }
+
+    public void animationApplyPose(float[] values) {
+        if (values == null || values.length < 9) return;
+        float[] copy = values.clone();
+        queueEvent(() -> {
+            NativeBridge.nativeAnimationSetPreview(false);
+            NativeBridge.nativeSetSelectedTransform(copy);
+        });
+    }
+
+    public void animationAddKeyframe(float seconds, java.util.function.Consumer<Boolean> callback) {
+        queueEvent(() -> {
+            boolean ok = NativeBridge.nativeAnimationAddKeyframe(0, seconds);
+            if (callback != null) post(() -> callback.accept(ok));
+        });
+    }
+
+    public void animationDeleteKeyframe(float seconds, java.util.function.Consumer<Boolean> callback) {
+        queueEvent(() -> {
+            boolean ok = NativeBridge.nativeAnimationDeleteKeyframe(0, seconds);
+            if (callback != null) post(() -> callback.accept(ok));
+        });
+    }
+
+    public void animationGetState(java.util.function.Consumer<float[]> callback) {
+        queueEvent(() -> {
+            float[] state = NativeBridge.nativeAnimationGetState();
+            if (callback != null) post(() -> callback.accept(state));
+        });
+    }
+
+    public void animationGetClipNames(java.util.function.Consumer<String[]> callback) {
+        queueEvent(() -> {
+            String[] names = NativeBridge.nativeAnimationGetClipNames();
+            if (callback != null) post(() -> callback.accept(names));
+        });
+    }
+
     public void saveSceneAsync(String path, java.util.function.Consumer<Boolean> callback) {
         if (!sceneSaveInProgress.compareAndSet(false, true)) {
             if (callback != null) post(() -> callback.accept(false));
