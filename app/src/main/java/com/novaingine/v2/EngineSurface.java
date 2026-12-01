@@ -308,6 +308,13 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    public void pickMeshComponent(float x, float y, int mode, java.util.function.IntConsumer callback) {
+        queueEvent(() -> {
+            int result = NativeBridge.nativePickMeshComponent(x, y, mode);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
     public void sculptSelectedMesh(float x, float y, float z, float radius, float strength, int mode, boolean symmetry, java.util.function.IntConsumer callback) {
         queueEvent(() -> {
             int result = NativeBridge.nativeSculptSelectedMesh(x, y, z, radius, strength, mode, symmetry);
