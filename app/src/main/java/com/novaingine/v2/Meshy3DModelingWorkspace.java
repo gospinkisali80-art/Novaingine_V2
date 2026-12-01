@@ -170,9 +170,11 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         addRightAction(right, "MOVE", () -> requestTransform(0));
         addRightAction(right, "ROTATE", () -> requestTransform(1));
         addRightAction(right, "SCALE", () -> requestTransform(2));
+        right.addView(text("MATERIAL", 10, ACCENT, true));
+        addRightAction(right, "EDIT PBR MATERIAL", this::openMaterialEditor);
         addRightAction(right, "UNDO", () -> engine.undoScene());
         addRightAction(right, "REDO", () -> engine.redoScene());
-        TextView note = text("Native mesh edits. Connected planar faces and selected edges support multi-selection. Transform works on selected component vertices.", 9, 0xFF9EABB9, false);
+        TextView note = text("Native mesh edits, component transforms and per-object PBR base colour, roughness and metallic. Material values are saved with the project.", 9, 0xFF9EABB9, false);
         note.setPadding(0, dp(12), 0, 0);
         right.addView(note);
 
@@ -281,6 +283,86 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
                             status.setText("Mesh operation failed (" + result + "). The previous mesh remains active.");
                         }
                     });
+                }).show();
+    }
+
+    private void openMaterialEditor() {
+        engine.getSelectedMaterial(values -> {
+            if (values == null || values.length < 5) {
+                status.setText("Could not read the selected object's material.");
+                return;
+            }
+            showMaterialDialog(values);
+        });
+    }
+
+    private void showMaterialDialog(float[] current) {
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(6), dp(18), dp(2));
+
+        TextView colorLabel = text("BASE COLOUR  (#RRGGBB)", 10, 0xFF566170, true);
+        content.addView(colorLabel);
+        EditText colorInput = new EditText(activity);
+        colorInput.setSingleLine(true);
+        colorInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        colorInput.setText(String.format(java.util.Locale.US, "#%02X%02X%02X",
+                Math.round(Math.max(0.0f, Math.min(1.0f, current[0])) * 255.0f),
+                Math.round(Math.max(0.0f, Math.min(1.0f, current[1])) * 255.0f),
+                Math.round(Math.max(0.0f, Math.min(1.0f, current[2])) * 255.0f)));
+        content.addView(colorInput);
+
+        TextView roughnessLabel = text("ROUGHNESS  (0.04–1.00)", 10, 0xFF566170, true);
+        content.addView(roughnessLabel);
+        EditText roughnessInput = new EditText(activity);
+        roughnessInput.setSingleLine(true);
+        roughnessInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        roughnessInput.setText(Float.toString(Math.max(0.04f, Math.min(1.0f, current[3]))));
+        content.addView(roughnessInput);
+
+        TextView metallicLabel = text("METALLIC  (0.00–1.00)", 10, 0xFF566170, true);
+        content.addView(metallicLabel);
+        EditText metallicInput = new EditText(activity);
+        metallicInput.setSingleLine(true);
+        metallicInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        metallicInput.setText(Float.toString(Math.max(0.0f, Math.min(1.0f, current[4]))));
+        content.addView(metallicInput);
+
+        new AlertDialog.Builder(activity)
+                .setTitle("PBR Material")
+                .setView(content)
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("APPLY", (dialog, which) -> {
+                    final int color;
+                    final float roughness;
+                    final float metallic;
+                    try {
+                        String hex = colorInput.getText().toString().trim();
+                        if (!hex.matches("#[0-9A-Fa-f]{6}"))
+                            throw new IllegalArgumentException("Use #RRGGBB.");
+                        color = Color.parseColor(hex);
+                        roughness = Float.parseFloat(roughnessInput.getText().toString().trim());
+                        metallic = Float.parseFloat(metallicInput.getText().toString().trim());
+                    } catch (Exception e) {
+                        Toast.makeText(activity, "Check the colour and numeric values.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!Float.isFinite(roughness) || roughness < 0.04f || roughness > 1.0f ||
+                            !Float.isFinite(metallic) || metallic < 0.0f || metallic > 1.0f) {
+                        Toast.makeText(activity, "Roughness must be 0.04–1.00 and Metallic 0.00–1.00.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    engine.setSelectedMaterial(
+                            Color.red(color) / 255.0f,
+                            Color.green(color) / 255.0f,
+                            Color.blue(color) / 255.0f,
+                            roughness, metallic,
+                            success -> status.setText(success
+                                    ? "PBR material updated and included in scene undo/save."
+                                    : "Material update failed. Select a scene object first."));
                 }).show();
     }
 
