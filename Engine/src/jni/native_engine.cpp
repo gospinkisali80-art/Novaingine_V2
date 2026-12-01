@@ -1348,6 +1348,7 @@ Java_com_novaingine_v2_NativeBridge_nativeEndPlayMode(JNIEnv*, jclass) {
     gPhysicsGrounded = gPlayEditorPhysicsGrounded;
     gJumpWasPressed = gPlayEditorJumpWasPressed;
     gVisualScriptStarted = false;
+    gVisualScriptStarted = gPlayEditorVisualScriptStarted;
     gPlaySnapshotActive = false;
 }
 
@@ -1362,6 +1363,8 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     env->ReleaseStringUTFChars(pathValue, rawPath);
 
     std::lock_guard<std::mutex> lock(engineMutex);
+    // Never serialize temporary gameplay mutations over the authored project.
+    if (gPlaySnapshotActive) return JNI_FALSE;
     while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
         std::this_thread::yield();
     }
