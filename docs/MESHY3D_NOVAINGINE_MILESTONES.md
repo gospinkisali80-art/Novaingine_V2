@@ -29,11 +29,11 @@ This document is the engineering scope for the requested large upgrade. It separ
 The modelling implementation supports a **triangulated mesh** representation. The selected-component overlay is submitted as world-space lines and rendered inside the scene framebuffer with depth testing, so hidden components stay occluded:
 
 - Component modes: Vertex, Edge and Face.
-- Face components currently identify triangles, not Blender-style polygon/N-gon faces.
+- Face picking groups connected coplanar triangles into one selectable planar face region, so triangulated quads can be selected/extruded/inset as a single region. The persistent mesh format is still triangles, not Blender-style polygon/N-gon records.
 - Edge IDs use one stable, unique undirected-edge ordering shared by picking and bevel.
 - Multi-selection is stored natively and can add/remove components by tapping in Multi mode.
 - Selection highlights are drawn by the renderer's existing depth-tested component-line path.
-- Face Extrude works on a selected triangle region and creates walls only around the selected region's boundary. Inset now uses connected-region topology rather than independently insetting adjacent triangles.
+- Face picking resolves connected coplanar triangles to a stable region representative. Face Extrude works on that selected planar region and creates walls only around the region boundary. Inset now uses connected-region topology rather than independently insetting adjacent triangles.
 - Inset now groups edge-connected selected triangles into regions, moves shared vertices consistently, and emits walls only along each selected region boundary. It still operates on triangles because the mesh format does not retain polygon/N-gon records; polygon-aware face grouping and exact Blender-style inset offsets remain future work.
 - Bevel currently splits triangles around selected unique edges. It is not yet a production bevel with configurable segments, profiles, miter limits or corner patch solving.
 - The active SculptMesh cannot be edited in this workspace until the two mesh representations can be synchronized safely.
