@@ -830,8 +830,8 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         }
     }
 
-    updateMeshComponentHighlight();
-
+    // Component overlays are refreshed when selection or geometry changes;
+    // reusing the cached lines avoids rebuilding topology adjacency every frame.
     gRenderer.beginFrame();
     gRenderer.render(gScene, gCamera);
     gRenderer.endFrame();
