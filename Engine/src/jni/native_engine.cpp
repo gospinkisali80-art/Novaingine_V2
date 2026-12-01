@@ -172,6 +172,17 @@ struct SceneSnapshot {
     uint32_t selectedId = 0;
 };
 
+// Play Mode runs against the live scene, but keeps an editor snapshot so Stop
+// restores the exact editable project state instead of saving runtime changes.
+SceneSnapshot gPlayEditorSnapshot;
+bool gPlaySnapshotActive = false;
+nova::Camera gPlayEditorCamera;
+bool gPlayEditorPhysicsEnabled = false;
+bool gPlayEditorPaused = false;
+float gPlayEditorVerticalVelocity = 0.0f;
+bool gPlayEditorPhysicsGrounded = false;
+bool gPlayEditorJumpWasPressed = false;
+
 std::vector<SceneSnapshot> gUndoStack;
 std::vector<SceneSnapshot> gRedoStack;
 constexpr size_t MAX_UNDO_STEPS = 64;
@@ -1275,6 +1286,51 @@ Java_com_novaingine_v2_NativeBridge_nativeSetPaused(
 }
 
 
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeBeginPlayMode(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized) return JNI_FALSE;
+    if (gPlaySnapshotActive) return JNI_TRUE;
+    // Do not snapshot a half-finished sculpt stroke.
+    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
+    {
+        std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
+        gPlayEditorSnapshot = captureScene(true);
+    }
+    gPlayEditorCamera = gCamera;
+    gPlayEditorPhysicsEnabled = gPhysicsEnabled;
+    gPlayEditorPaused = gPaused;
+    gPlayEditorVerticalVelocity = gVerticalVelocity;
+    gPlayEditorPhysicsGrounded = gPhysicsGrounded;
+    gPlayEditorJumpWasPressed = gJumpWasPressed;
+    gPlaySnapshotActive = true;
+    gPaused = false;
+    gPhysicsEnabled = true;
+    gVerticalVelocity = 0.0f;
+    gPhysicsGrounded = false;
+    gJumpWasPressed = false;
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeEndPlayMode(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gPlaySnapshotActive) return;
+    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
+    restoreScene(gPlayEditorSnapshot);
+    gCamera = gPlayEditorCamera;
+    gPhysicsEnabled = gPlayEditorPhysicsEnabled;
+    gPaused = gPlayEditorPaused;
+    gVerticalVelocity = gPlayEditorVerticalVelocity;
+    gPhysicsGrounded = gPlayEditorPhysicsGrounded;
+    gJumpWasPressed = gPlayEditorJumpWasPressed;
+    gPlaySnapshotActive = false;
+}
 
 JNIEXPORT jboolean JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
