@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <utility>
 
@@ -42,31 +43,231 @@ public:
         ix.insert(ix.end(),{a,b,B,a,B,A, b,c,C,b,C,B, c,a,A,c,A,C});
         mesh.setData(std::move(v),std::move(ix)); mesh.recalculateNormals(); return mesh.isValid();
     }
-    static bool bevelEdge(Mesh& mesh,size_t edge,float width) {
-        if(!mesh.isValid() || edge>=mesh.triangleCount()*3 || width<=0.0f) return false;
-        auto v=mesh.getVertices(); auto ix=mesh.getIndices();
-        size_t tri=(edge/3), local=edge%3, k=tri*3;
-        uint32_t a=ix[k+local], b=ix[k+(local+1)%3];
-        Vertex m=midpoint(v[a],v[b]);
-        Vec3 center=(v[a].position+v[b].position)*0.5f;
-        Vec3 toward=normalize((v[a].normal+v[b].normal));
-        m.position=center+toward*std::min(width,0.5f);
-        uint32_t mid=(uint32_t)v.size(); v.push_back(m);
-        std::vector<uint32_t> out; out.reserve(ix.size()+12);
-        for(size_t i=0;i<ix.size();i+=3) {
-            uint32_t p=ix[i],q=ix[i+1],r=ix[i+2];
-            bool split=false;
-            for(int j=0;j<3;j++) {
-                uint32_t x=ix[i+j],y=ix[i+(j+1)%3];
-                if((x==a&&y==b)||(x==b&&y==a)) {
-                    uint32_t z=ix[i+(j+2)%3];
-                    out.insert(out.end(),{x,mid,z,mid,y,z}); split=true; break;
+    using Edge = std::pair<uint32_t, uint32_t>;
+
+    static uint64_t edgeKey(uint32_t a, uint32_t b) {
+        if (a > b) std::swap(a, b);
+        return (static_cast<uint64_t>(a) << 32) | b;
+    }
+
+    // Stable first-use ordering shared by component picking, highlights and bevel.
+    static std::vector<Edge> uniqueEdges(const Mesh& mesh) {
+        std::vector<Edge> edges;
+        const auto& indices = mesh.getIndices();
+        std::unordered_set<uint64_t> seen;
+        seen.reserve(indices.size());
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const uint32_t tri[3] = {indices[i], indices[i + 1], indices[i + 2]};
+            for (int e = 0; e < 3; ++e) {
+                const uint32_t a = tri[e], b = tri[(e + 1) % 3];
+                if (seen.insert(edgeKey(a, b)).second) {
+                    edges.emplace_back(std::min(a, b), std::max(a, b));
                 }
             }
-            if(!split) out.insert(out.end(),{p,q,r});
         }
-        mesh.setData(std::move(v),std::move(out)); mesh.recalculateNormals(); return mesh.isValid();
+        return edges;
     }
+
+    static int findUniqueEdgeIndex(const Mesh& mesh, uint32_t a, uint32_t b) {
+        const uint64_t wanted = edgeKey(a, b);
+        const auto edges = uniqueEdges(mesh);
+        for (size_t i = 0; i < edges.size(); ++i) {
+            if (edgeKey(edges[i].first, edges[i].second) == wanted)
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+    // Extrudes a group of selected triangles as one connected region.
+    // Internal selected edges are not given walls; only the region boundary is.
+    static bool extrudeFaces(Mesh& mesh, const std::vector<size_t>& faces, float distance) {
+        if (!mesh.isValid() || faces.empty() || !std::isfinite(distance) ||
+            std::fabs(distance) < 0.0001f) return false;
+
+        const auto& originalVertices = mesh.getVertices();
+        const auto& originalIndices = mesh.getIndices();
+        const size_t triangleCount = mesh.triangleCount();
+        std::vector<uint8_t> selected(triangleCount, 0);
+        for (size_t face : faces) {
+            if (face >= triangleCount) return false;
+            selected[face] = 1;
+        }
+
+        std::vector<Vec3> normalSums(originalVertices.size(), Vec3());
+        std::unordered_map<uint64_t, int> edgeUse;
+        std::unordered_map<uint64_t, Edge> orientedEdges;
+        for (size_t face = 0; face < triangleCount; ++face) {
+            if (!selected[face]) continue;
+            const size_t k = face * 3;
+            const uint32_t a = originalIndices[k], b = originalIndices[k + 1], c = originalIndices[k + 2];
+            const Vec3 n = faceNormal(originalVertices[a], originalVertices[b], originalVertices[c]);
+            if (length(n) < 0.0001f) return false;
+            normalSums[a] = normalSums[a] + n;
+            normalSums[b] = normalSums[b] + n;
+            normalSums[c] = normalSums[c] + n;
+            const uint32_t e[3][2] = {{a,b},{b,c},{c,a}};
+            for (const auto& pair : e) {
+                const uint64_t key = edgeKey(pair[0], pair[1]);
+                ++edgeUse[key];
+                if (orientedEdges.find(key) == orientedEdges.end())
+                    orientedEdges.emplace(key, Edge(pair[0], pair[1]));
+            }
+        }
+
+        std::vector<Vertex> vertices = originalVertices;
+        const uint32_t missing = std::numeric_limits<uint32_t>::max();
+        std::vector<uint32_t> moved(originalVertices.size(), missing);
+        for (size_t i = 0; i < normalSums.size(); ++i) {
+            if (length(normalSums[i]) < 0.0001f) continue;
+            Vertex copy = originalVertices[i];
+            copy.position = copy.position + normalize(normalSums[i]) * distance;
+            moved[i] = static_cast<uint32_t>(vertices.size());
+            vertices.push_back(copy);
+        }
+
+        std::vector<uint32_t> output;
+        output.reserve(originalIndices.size() + faces.size() * 18);
+        for (size_t face = 0; face < triangleCount; ++face) {
+            if (!selected[face]) {
+                const size_t k = face * 3;
+                output.insert(output.end(), {
+                    originalIndices[k], originalIndices[k + 1], originalIndices[k + 2]
+                });
+            }
+        }
+        for (size_t face = 0; face < triangleCount; ++face) {
+            if (!selected[face]) continue;
+            const size_t k = face * 3;
+            const uint32_t a = originalIndices[k], b = originalIndices[k + 1], c = originalIndices[k + 2];
+            if (moved[a] == missing || moved[b] == missing || moved[c] == missing) return false;
+            output.insert(output.end(), {moved[a], moved[b], moved[c]});
+        }
+        for (const auto& entry : edgeUse) {
+            if (entry.second != 1) continue;
+            const auto oriented = orientedEdges.find(entry.first);
+            if (oriented == orientedEdges.end()) continue;
+            const uint32_t a = oriented->second.first, b = oriented->second.second;
+            if (moved[a] == missing || moved[b] == missing) return false;
+            output.insert(output.end(), {a, b, moved[b], a, moved[b], moved[a]});
+        }
+
+        mesh.setData(std::move(vertices), std::move(output));
+        mesh.recalculateNormals();
+        return mesh.isValid();
+    }
+
+    // Insets selected triangles independently while retaining each original face slot.
+    static bool insetFaces(Mesh& mesh, const std::vector<size_t>& faces, float amount) {
+        if (!mesh.isValid() || faces.empty() || !std::isfinite(amount) ||
+            amount <= 0.0f || amount >= 0.95f) return false;
+
+        auto vertices = mesh.getVertices();
+        auto indices = mesh.getIndices();
+        const size_t triangleCount = indices.size() / 3;
+        std::unordered_set<size_t> unique;
+        for (size_t face : faces) {
+            if (face >= triangleCount) return false;
+            unique.insert(face);
+        }
+        if (unique.empty()) return false;
+
+        std::vector<uint32_t> walls;
+        walls.reserve(unique.size() * 18);
+        for (size_t face : unique) {
+            const size_t k = face * 3;
+            const uint32_t a = indices[k], b = indices[k + 1], c = indices[k + 2];
+            const Vec3 center = (vertices[a].position + vertices[b].position + vertices[c].position) / 3.0f;
+            const uint32_t base = static_cast<uint32_t>(vertices.size());
+            for (uint32_t old : {a, b, c}) {
+                Vertex inner = vertices[old];
+                inner.position = center + (inner.position - center) * (1.0f - amount);
+                vertices.push_back(inner);
+            }
+            const uint32_t A = base, B = base + 1, C = base + 2;
+            indices[k] = A; indices[k + 1] = B; indices[k + 2] = C;
+            walls.insert(walls.end(), {a, b, B, a, B, A,
+                                       b, c, C, b, C, B,
+                                       c, a, A, c, A, C});
+        }
+        indices.insert(indices.end(), walls.begin(), walls.end());
+        mesh.setData(std::move(vertices), std::move(indices));
+        mesh.recalculateNormals();
+        return mesh.isValid();
+    }
+
+    // Splits every incident triangle for a group of selected, topological edges in one pass.
+    static bool bevelEdges(Mesh& mesh, const std::vector<size_t>& selectedEdges, float width) {
+        if (!mesh.isValid() || selectedEdges.empty() || !std::isfinite(width) || width <= 0.0f)
+            return false;
+
+        const auto edges = uniqueEdges(mesh);
+        std::unordered_set<uint64_t> selectedKeys;
+        for (size_t index : selectedEdges) {
+            if (index >= edges.size()) return false;
+            selectedKeys.insert(edgeKey(edges[index].first, edges[index].second));
+        }
+        if (selectedKeys.empty()) return false;
+
+        auto vertices = mesh.getVertices();
+        const auto& indices = mesh.getIndices();
+        std::unordered_map<uint64_t, uint32_t> midpoints;
+        midpoints.reserve(selectedKeys.size());
+        for (const auto& edge : edges) {
+            const uint64_t key = edgeKey(edge.first, edge.second);
+            if (selectedKeys.find(key) == selectedKeys.end()) continue;
+            const uint32_t a = edge.first, b = edge.second;
+            Vertex mid = midpoint(vertices[a], vertices[b]);
+            const Vec3 center = (vertices[a].position + vertices[b].position) * 0.5f;
+            Vec3 toward = normalize(vertices[a].normal + vertices[b].normal);
+            if (length(toward) < 0.0001f) toward = normalize(vertices[a].normal);
+            mid.position = center + toward * std::min(width, 0.5f);
+            const uint32_t id = static_cast<uint32_t>(vertices.size());
+            vertices.push_back(mid);
+            midpoints.emplace(key, id);
+        }
+
+        std::vector<uint32_t> output;
+        output.reserve(indices.size() + selectedKeys.size() * 12);
+        auto midFor = [&](uint32_t a, uint32_t b) -> uint32_t {
+            auto found = midpoints.find(edgeKey(a, b));
+            return found == midpoints.end() ? std::numeric_limits<uint32_t>::max() : found->second;
+        };
+
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const uint32_t a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            const uint32_t ab = midFor(a, b), bc = midFor(b, c), ca = midFor(c, a);
+            const bool splitAB = ab != std::numeric_limits<uint32_t>::max();
+            const bool splitBC = bc != std::numeric_limits<uint32_t>::max();
+            const bool splitCA = ca != std::numeric_limits<uint32_t>::max();
+            const int splitCount = static_cast<int>(splitAB) + static_cast<int>(splitBC) + static_cast<int>(splitCA);
+
+            if (splitCount == 0) {
+                output.insert(output.end(), {a, b, c});
+            } else if (splitCount == 1) {
+                if (splitAB) output.insert(output.end(), {a, ab, c, ab, b, c});
+                else if (splitBC) output.insert(output.end(), {a, b, bc, a, bc, c});
+                else output.insert(output.end(), {a, b, ca, ca, b, c});
+            } else if (splitCount == 2) {
+                if (splitAB && splitBC)
+                    output.insert(output.end(), {a, ab, c, ab, bc, c, ab, b, bc});
+                else if (splitBC && splitCA)
+                    output.insert(output.end(), {b, bc, a, bc, ca, a, bc, c, ca});
+                else
+                    output.insert(output.end(), {c, ca, b, ca, ab, b, ca, a, ab});
+            } else {
+                output.insert(output.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
+            }
+        }
+
+        mesh.setData(std::move(vertices), std::move(output));
+        mesh.recalculateNormals();
+        return mesh.isValid();
+    }
+
+    static bool bevelEdge(Mesh& mesh, size_t edge, float width) {
+        return bevelEdges(mesh, std::vector<size_t>{edge}, width);
+    }
+
     static bool loopCut(Mesh& mesh) { return subdivide(mesh,1); }
     static bool subdivide(Mesh& mesh,int levels) {
         if(!mesh.isValid() || levels<1 || levels>3) return false;
