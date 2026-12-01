@@ -1448,6 +1448,8 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     }
     std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
     recordUndo(true);
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
     gRenderer.releaseAllMeshes();
     gScene = std::move(loadedScene);
     if (current && selectedId != 0) gScene.select(selectedId);
@@ -1505,7 +1507,11 @@ Java_com_novaingine_v2_NativeBridge_nativeSelectObjectById(
     JNIEnv*, jclass, jint objectId
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
-    if (gInitialized) gScene.select(static_cast<uint32_t>(objectId));
+    if (gInitialized) {
+        const uint32_t nextId = static_cast<uint32_t>(objectId);
+        if (nextId != gScene.selectedId()) clearMeshComponentSelection();
+        gScene.select(nextId);
+    }
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -2685,6 +2691,8 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return;
     recordUndo(true);
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
     gSculptMode = false;
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
@@ -2722,6 +2730,8 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     }
 
     recordUndo(true);
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
     gSculptMode = false;
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
