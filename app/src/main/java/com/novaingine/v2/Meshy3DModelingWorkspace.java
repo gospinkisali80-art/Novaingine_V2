@@ -89,6 +89,14 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
             }
         });
 
+        TextView exportButton = button("EXPORT", 62);
+        top.addView(exportButton);
+        exportButton.setOnClickListener(v -> {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).exportSelectedMeshFromMeshy3D();
+            }
+        });
+
         TextView saveButton = button("SAVE", 52);
         top.addView(saveButton);
         saveButton.setOnClickListener(v -> {
