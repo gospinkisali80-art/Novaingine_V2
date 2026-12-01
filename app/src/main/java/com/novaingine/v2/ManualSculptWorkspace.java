@@ -87,6 +87,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private View brushDock;
     private View rightDock;
     private View leftResizeHandle;
+    private View leftToolRail;
+    private View leftToolDockTab;
     private View rightResizeHandle;
     private LinearLayout bottomDock;
     private final ArrayList<float[]> transformKeyframes = new ArrayList<>();
@@ -180,6 +182,11 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 brushDock.setVisibility(show ? View.VISIBLE : View.GONE);
                 if (leftResizeHandle != null) leftResizeHandle.setVisibility(show ? View.VISIBLE : View.GONE);
             }
+            if (leftToolRail != null) {
+                boolean showRail = leftToolRail.getVisibility() != View.VISIBLE;
+                leftToolRail.setVisibility(showRail ? View.VISIBLE : View.GONE);
+                if (leftToolDockTab != null) leftToolDockTab.setVisibility(showRail ? View.GONE : View.VISIBLE);
+            }
         });
         TextView bottomDockToggle = button("▤");
         top.addView(bottomDockToggle, new LinearLayout.LayoutParams(dp(38), LayoutParams.MATCH_PARENT));
@@ -205,6 +212,19 @@ public final class ManualSculptWorkspace extends FrameLayout {
         leftRail.setPadding(dp(3), dp(5), dp(3), dp(5));
         leftRail.setBackgroundColor(0xE9161719);
         workArea.addView(leftRail, new LinearLayout.LayoutParams(dp(42), LayoutParams.MATCH_PARENT));
+        leftToolRail = leftRail;
+        LinearLayout dockTab = new LinearLayout(activity);
+        dockTab.setGravity(Gravity.CENTER);
+        dockTab.setBackgroundColor(0xE9161719);
+        TextView reopenRail = button("›");
+        dockTab.addView(reopenRail, new LinearLayout.LayoutParams(dp(22), dp(58)));
+        workArea.addView(dockTab, new LinearLayout.LayoutParams(dp(24), LayoutParams.MATCH_PARENT));
+        leftToolDockTab = dockTab;
+        leftToolDockTab.setVisibility(View.GONE);
+        reopenRail.setOnClickListener(v -> {
+            leftToolRail.setVisibility(View.VISIBLE);
+            leftToolDockTab.setVisibility(View.GONE);
+        });
         TextView activeBrush = button("●");
         leftRail.addView(activeBrush, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
         activeBrush.setOnClickListener(v -> showBrushPicker());

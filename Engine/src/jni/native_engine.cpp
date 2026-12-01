@@ -15,6 +15,7 @@
 #include <vector>
 #include <utility>
 #include <cstdio>
+#include <limits>
 #include <thread>
 
 #include "../Camera/Camera.h"
@@ -46,6 +47,10 @@ std::unordered_map<uint32_t, std::vector<float>> gSculptMasks;
 std::unique_ptr<nova::SculptMesh> gSculptMesh;
 uint32_t gSculptMeshId = 0;
 bool gSculptMode = false;
+bool gMeshModelingMode = false;
+int gMeshComponentMode = 2; // 0 vertex, 1 edge, 2 face
+uint32_t gMeshComponentSelectionObjectId = 0;
+std::vector<int> gMeshComponentSelection;
 bool gManualSculptWorkspaceActive = false;
 bool gSculptWorkspacePreviousShowGrid = false;
 bool gSculptWorkspacePreviousShowBounds = false;
@@ -78,6 +83,23 @@ std::atomic<bool> gSculptMaskDirty{false};
 std::atomic<uint32_t> gSculptJobsPending{0};
 
 
+
+void clearMeshComponentSelection() {
+    gMeshComponentSelection.clear();
+    gMeshComponentSelectionObjectId = 0;
+    gRenderer.setComponentSelectionLines({});
+}
+
+void clearSculptQueue() {
+    std::lock_guard<std::mutex> lock(gSculptQueueMutex);
+    const uint32_t dropped = static_cast<uint32_t>(gSculptQueue.size());
+    gSculptQueue.clear();
+    if (dropped != 0) {
+        // Pending includes queued and currently executing jobs. Only subtract
+        // jobs still in the queue; the worker accounts for its active job.
+        gSculptJobsPending.fetch_sub(dropped, std::memory_order_acq_rel);
+    }
+}
 
 void startSculptWorker() {
     bool expected=false;
@@ -163,6 +185,7 @@ void recordUndo(bool includeCustomMeshes = false) {
 }
 
 void restoreScene(const SceneSnapshot& snapshot) {
+    clearMeshComponentSelection();
     gScene.clear();
     if (snapshot.includesCustomMeshes) { gCustomMeshes = snapshot.customMeshes; gSculptMasks = snapshot.sculptMasks; }
     for (const nova::SceneObject& object : snapshot.objects) {
@@ -173,10 +196,7 @@ void restoreScene(const SceneSnapshot& snapshot) {
     }
     gRenderer.releaseAllMeshes();
     for (const auto& entry : gCustomMeshes) gRenderer.uploadMesh(entry.first, entry.second);
-    {
-        std::lock_guard<std::mutex> qlock(gSculptQueueMutex);
-        { const uint32_t dropped = static_cast<uint32_t>(gSculptQueue.size()); gSculptQueue.clear(); if (dropped) gSculptJobsPending.fetch_sub(dropped, std::memory_order_release); }
-    }
+    clearSculptQueue();
     {
         std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
         auto restored=gCustomMeshes.find(gSculptMeshId);
@@ -346,6 +366,100 @@ nova::Vec3 sculptLocalToWorldNormal(const nova::Vec3& local, const nova::Transfo
     return nova::normalize(rotateByObject(nova::Vec3(local.x/std::max(0.01f,std::fabs(t.scale.x)),
         local.y/std::max(0.01f,std::fabs(t.scale.y)),local.z/std::max(0.01f,std::fabs(t.scale.z))),t.rotation));
 }
+
+void updateMeshComponentHighlight() {
+    std::vector<RenderLine> lines;
+    const uint32_t objectId = gScene.selectedId();
+    const auto meshIt = gCustomMeshes.find(objectId);
+    const nova::SceneObject* object = gScene.selected();
+    if (!gMeshModelingMode || gSculptMode || objectId == 0 ||
+        meshIt == gCustomMeshes.end() || !object ||
+        gMeshComponentSelectionObjectId != objectId ||
+        gMeshComponentSelection.empty()) {
+        gRenderer.setComponentSelectionLines(std::move(lines));
+        return;
+    }
+
+    const nova::Mesh& mesh = meshIt->second;
+    const auto& vertices = mesh.getVertices();
+    const auto& indices = mesh.getIndices();
+    const auto edges = gMeshComponentMode == 1
+        ? nova::MeshModeling::uniqueEdges(mesh)
+        : std::vector<nova::MeshModeling::Edge>{};
+
+    auto world = [&](uint32_t index) {
+        return sculptLocalToWorldPoint(vertices[index].position, object->transform);
+    };
+    auto addLine = [&](const nova::Vec3& a, const nova::Vec3& b,
+                       float red, float green, float blue) {
+        lines.push_back({a.x, a.y, a.z, b.x, b.y, b.z,
+                         red, green, blue, 1.0f});
+    };
+
+    const float objectScale = std::max({
+        std::fabs(object->transform.scale.x),
+        std::fabs(object->transform.scale.y),
+        std::fabs(object->transform.scale.z), 0.25f
+    });
+    const float marker = objectScale * 0.025f;
+
+    for (int raw : gMeshComponentSelection) {
+        if (raw < 0) continue;
+        const size_t element = static_cast<size_t>(raw);
+        if (gMeshComponentMode == 0) {
+            if (element >= vertices.size()) continue;
+            const nova::Vec3 p = world(static_cast<uint32_t>(element));
+            addLine(p - nova::Vec3(marker,0,0), p + nova::Vec3(marker,0,0), 1.0f,0.72f,0.08f);
+            addLine(p - nova::Vec3(0,marker,0), p + nova::Vec3(0,marker,0), 1.0f,0.72f,0.08f);
+            addLine(p - nova::Vec3(0,0,marker), p + nova::Vec3(0,0,marker), 1.0f,0.72f,0.08f);
+        } else if (gMeshComponentMode == 1) {
+            if (element >= edges.size()) continue;
+            const auto edge = edges[element];
+            if (edge.first >= vertices.size() || edge.second >= vertices.size()) continue;
+            addLine(world(edge.first), world(edge.second), 0.08f,0.88f,1.0f);
+        } else {
+            const size_t k = element * 3;
+            if (k + 2 >= indices.size()) continue;
+            const uint32_t a = indices[k], b = indices[k + 1], d = indices[k + 2];
+            if (a >= vertices.size() || b >= vertices.size() || d >= vertices.size()) continue;
+            const nova::Vec3 wa = world(a), wb = world(b), wd = world(d);
+            addLine(wa, wb, 1.0f,0.48f,0.06f);
+            addLine(wb, wd, 1.0f,0.48f,0.06f);
+            addLine(wd, wa, 1.0f,0.48f,0.06f);
+        }
+        if (lines.size() >= 6144) break;
+    }
+    gRenderer.setComponentSelectionLines(std::move(lines));
+}
+
+
+size_t triangleLocalEdgeForPair(const std::vector<uint32_t>& indices,
+                                const std::pair<uint32_t, uint32_t>& edge) {
+    for (size_t tri = 0; tri + 2 < indices.size(); tri += 3) {
+        for (size_t local = 0; local < 3; ++local) {
+            const uint32_t a = indices[tri + local];
+            const uint32_t b = indices[tri + (local + 1) % 3];
+            if (std::min(a, b) == edge.first && std::max(a, b) == edge.second)
+                return (tri / 3) * 3 + local;
+        }
+    }
+    return std::numeric_limits<size_t>::max();
+}
+
+nova::Mesh makeEditablePrimitive(const nova::SceneObject& object) {
+    switch (object.primitive) {
+        case nova::PrimitiveType::Cube: return nova::PrimitiveBuilder::createCube();
+        case nova::PrimitiveType::Cylinder: return nova::PrimitiveBuilder::createCylinder(32, true);
+        case nova::PrimitiveType::Ramp: return nova::PrimitiveBuilder::createRamp();
+        case nova::PrimitiveType::Wedge: return nova::PrimitiveBuilder::createWedge();
+        case nova::PrimitiveType::Sphere: return nova::PrimitiveBuilder::createSphere(16, 24);
+        case nova::PrimitiveType::Plane: return nova::PrimitiveBuilder::createPlane();
+        case nova::PrimitiveType::HalfCylinder: return nova::PrimitiveBuilder::createHalfCylinder(32);
+        case nova::PrimitiveType::Capsule: return nova::PrimitiveBuilder::createCapsule(20);
+    }
+    return nova::Mesh();
+}
+
 float sculptLocalRadius(float worldRadius, const nova::Transform& t) {
     const float sx=std::max(0.01f,std::fabs(t.scale.x));
     const float sy=std::max(0.01f,std::fabs(t.scale.y));
@@ -686,6 +800,8 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         }
     }
 
+    updateMeshComponentHighlight();
+
     gRenderer.beginFrame();
     gRenderer.render(gScene, gCamera);
     gRenderer.endFrame();
@@ -856,10 +972,13 @@ Java_com_novaingine_v2_NativeBridge_nativeSelect(
         return;
     }
 
+    const uint32_t previousSelection = gScene.selectedId();
     selectObjectAt(
         static_cast<float>(screenX),
         static_cast<float>(screenY)
     );
+    if (gScene.selectedId() != previousSelection) clearMeshComponentSelection();
+    updateMeshComponentHighlight();
 }
 
 JNIEXPORT void JNICALL
@@ -1325,6 +1444,8 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     }
     std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
     recordUndo(true);
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
     gRenderer.releaseAllMeshes();
     gScene = std::move(loadedScene);
     if (current && selectedId != 0) gScene.select(selectedId);
@@ -1382,7 +1503,12 @@ Java_com_novaingine_v2_NativeBridge_nativeSelectObjectById(
     JNIEnv*, jclass, jint objectId
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
-    if (gInitialized) gScene.select(static_cast<uint32_t>(objectId));
+    if (gInitialized) {
+        const uint32_t nextId = static_cast<uint32_t>(objectId);
+        if (nextId != gScene.selectedId()) clearMeshComponentSelection();
+        gScene.select(nextId);
+        updateMeshComponentHighlight();
+    }
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -1617,7 +1743,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
             nova::SculptMesh::cubeSphere(shape == 8 ? std::min(128, density * 2) : density, 1.0f));
         if (!sculpt->toMesh(mesh)) return 0;
         sculpt->uploadChunks();
-        { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+        clearSculptQueue();
         std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
         gSculptMesh = std::move(sculpt);
         gSculptMeshId = 0;
@@ -1677,7 +1803,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
         sculpt->buildAdjacency();
         sculpt->buildChunks();
         sculpt->buildBVH();
-        { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+        clearSculptQueue();
         std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
         gSculptMesh = std::move(sculpt);
         gSculptMeshId = 0;
@@ -1726,13 +1852,15 @@ Java_com_novaingine_v2_NativeBridge_nativeEnterSculptMode(JNIEnv*, jclass) {
     gScene.clear();
     gCustomMeshes.clear();
     gSculptMasks.clear();
-    { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+    clearSculptQueue();
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(); }
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMaskDirty.store(false,std::memory_order_release);
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
     gSculptMode = true;
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
 
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(new nova::SculptMesh(nova::SculptMesh::cubeSphere(64, 1.0f))); }
     nova::Mesh renderMesh;
@@ -1875,6 +2003,10 @@ JNIEXPORT void JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSetSculptMode(JNIEnv*, jclass, jboolean enabled) {
     std::lock_guard<std::mutex> lock(engineMutex);
     gSculptMode = enabled == JNI_TRUE;
+    if (gSculptMode) {
+        gMeshModelingMode = false;
+        clearMeshComponentSelection();
+    }
     if (!gSculptMode && gSculptStrokeActive) {
         gSculptStrokeActive=false;gHasPreviousSculptHit=false;
         enqueueSculptJob(SculptDabJob{nova::Vec3(),nova::Vec3(),nova::Vec3(),nova::SculptMesh::Brush{},false,true});
@@ -2556,15 +2688,18 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return;
     recordUndo(true);
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
     gSculptMode = false;
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(); }
-    { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+    clearSculptQueue();
     gSculptMeshDirty.store(false, std::memory_order_release);
     gSculptMaskDirty.store(false, std::memory_order_release);
     gSculptMeshId = 0;
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
+    gRenderer.setComponentSelectionLines({});
     gScene.clear();
     gCustomMeshes.clear();
     gSculptMasks.clear();
@@ -2592,14 +2727,17 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     }
 
     recordUndo(true);
+    gMeshModelingMode = false;
+    clearMeshComponentSelection();
     gSculptMode = false;
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(); }
-    { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+    clearSculptQueue();
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMeshId = 0;
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
+    gRenderer.setComponentSelectionLines({});
     nova::SceneFactory::buildDefaultScene(gScene);
     gCustomMeshes.clear();
     gSculptMasks.clear();
@@ -2617,6 +2755,112 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
 
 
 JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeMakeSelectedMeshEditable(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized) return -2;
+    if (gSculptMode) return -5;
+
+    const uint32_t id = gScene.selectedId();
+    const nova::SceneObject* object = gScene.selected();
+    if (id == 0 || !object) return -1;
+    if (id == gSculptMeshId && gSculptMesh) return -5;
+
+    auto existing = gCustomMeshes.find(id);
+    if (existing == gCustomMeshes.end()) {
+        nova::Mesh mesh;
+        switch (object->primitive) {
+            case nova::PrimitiveType::Cube: mesh = nova::PrimitiveBuilder::createCube(); break;
+            case nova::PrimitiveType::Cylinder: mesh = nova::PrimitiveBuilder::createCylinder(32, true); break;
+            case nova::PrimitiveType::Ramp: mesh = nova::PrimitiveBuilder::createRamp(); break;
+            case nova::PrimitiveType::Wedge: mesh = nova::PrimitiveBuilder::createWedge(); break;
+            case nova::PrimitiveType::Sphere: mesh = nova::PrimitiveBuilder::createSphere(16, 24); break;
+            case nova::PrimitiveType::Plane: mesh = nova::PrimitiveBuilder::createPlane(); break;
+            case nova::PrimitiveType::HalfCylinder: mesh = nova::PrimitiveBuilder::createHalfCylinder(32); break;
+            case nova::PrimitiveType::Capsule: mesh = nova::PrimitiveBuilder::createCapsule(24); break;
+            default: return -3;
+        }
+        if (!mesh.isValid()) return -3;
+        // PrimitiveBuilder emits face-local vertices. Weld coincident corners so
+        // edge selection and bevel use one connected topology on the editable mesh.
+        nova::MeshModeling::mergeNearby(mesh, 0.0001f);
+        mesh.recalculateNormals();
+        if (!gRenderer.uploadMesh(id, mesh)) return -4;
+        gCustomMeshes[id] = std::move(mesh);
+        gSculptMasks[id].assign(gCustomMeshes[id].vertexCount(), 0.0f);
+    }
+
+    gMeshModelingMode = true;
+    gMeshComponentMode = 2;
+    clearMeshComponentSelection();
+    return 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetModelingMode(JNIEnv*, jclass, jboolean enabled) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gMeshModelingMode = enabled == JNI_TRUE && !gSculptMode;
+    if (!gMeshModelingMode) clearMeshComponentSelection();
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetComponentSelectionMode(JNIEnv*, jclass, jint modeValue) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gMeshComponentMode = std::clamp(static_cast<int>(modeValue), 0, 2);
+    clearMeshComponentSelection();
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeClearComponentSelection(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    clearMeshComponentSelection();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeModelSelectedComponents(
+    JNIEnv*, jclass, jint operationValue, jfloat amountValue
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gMeshModelingMode || gSculptMode) return -2;
+
+    const uint32_t id = gScene.selectedId();
+    auto found = gCustomMeshes.find(id);
+    if (id == 0 || found == gCustomMeshes.end()) return -1;
+    if (id == gSculptMeshId && gSculptMesh) return -5;
+    if (gMeshComponentSelectionObjectId != id || gMeshComponentSelection.empty()) return -6;
+
+    const int operation = std::clamp(static_cast<int>(operationValue), 0, 2);
+    const float amount = std::clamp(static_cast<float>(amountValue), 0.001f, 2.0f);
+    std::vector<size_t> components;
+    components.reserve(gMeshComponentSelection.size());
+    for (int index : gMeshComponentSelection) {
+        if (index < 0) return -6;
+        components.push_back(static_cast<size_t>(index));
+    }
+
+    nova::Mesh edited = found->second;
+    bool changed = false;
+    if (operation == 0 && gMeshComponentMode == 2) {
+        changed = nova::MeshModeling::extrudeFaces(edited, components, amount);
+    } else if (operation == 1 && gMeshComponentMode == 2) {
+        changed = nova::MeshModeling::insetFaces(edited, components, std::clamp(amount, 0.01f, 0.90f));
+    } else if (operation == 2 && gMeshComponentMode == 1) {
+        changed = nova::MeshModeling::bevelEdges(edited, components, amount);
+    } else {
+        return -7;
+    }
+
+    if (!changed || !edited.isValid()) return 0;
+    if (edited.vertexCount() > 180000 || edited.triangleCount() > 300000) return -3;
+
+    recordUndo(true);
+    if (!gRenderer.uploadMesh(id, edited)) return -4;
+    found->second = std::move(edited);
+    gSculptMasks[id].resize(found->second.vertexCount(), 0.0f);
+    clearMeshComponentSelection();
+    return 1;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeModelSelectedMesh(
     JNIEnv*, jclass, jint operationValue, jint elementIndex, jfloat amountValue
 ) {
@@ -2625,6 +2869,7 @@ Java_com_novaingine_v2_NativeBridge_nativeModelSelectedMesh(
     const uint32_t id = gScene.selectedId();
     auto found = gCustomMeshes.find(id);
     if (id == 0 || found == gCustomMeshes.end()) return -1;
+    if (id == gSculptMeshId && gSculptMesh) return -5;
     const int operation = std::clamp(static_cast<int>(operationValue), 0, 6);
     const int element = std::clamp(static_cast<int>(elementIndex), 0, 300000);
     const float amount = std::clamp(static_cast<float>(amountValue), 0.001f, 5.0f);
@@ -2645,7 +2890,93 @@ Java_com_novaingine_v2_NativeBridge_nativeModelSelectedMesh(
     if (!gRenderer.uploadMesh(id, edited)) return -4;
     found->second = std::move(edited);
     gSculptMasks[id].resize(found->second.vertexCount(), 0.0f);
+    clearMeshComponentSelection();
     return 1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativePickMeshComponent(
+    JNIEnv*, jclass, jfloat screenX, jfloat screenY, jint componentMode, jboolean additiveValue
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gMeshModelingMode || gSculptMode) return -1;
+    const uint32_t id = gScene.selectedId();
+    auto found = gCustomMeshes.find(id);
+    const nova::SceneObject* object = gScene.selected();
+    if (id == 0 || found == gCustomMeshes.end() || !object) return -1;
+    if (id == gSculptMeshId && gSculptMesh) return -5;
+
+    const int mode = std::clamp(static_cast<int>(componentMode), 0, 2);
+    if (mode != gMeshComponentMode) {
+        gMeshComponentMode = mode;
+        clearMeshComponentSelection();
+    }
+    if (additiveValue != JNI_TRUE) clearMeshComponentSelection();
+
+    nova::Vec3 worldRay;
+    if (!makeScreenRay(static_cast<float>(screenX), static_cast<float>(screenY), worldRay)) return -1;
+    const nova::Vec3 localOrigin = worldToSculptLocalPoint(gCamera.position, object->transform);
+    const nova::Vec3 localRay = nova::normalize(worldToSculptLocalVector(worldRay, object->transform));
+    const auto& vertices = found->second.getVertices();
+    const auto& indices = found->second.getIndices();
+    float closest = 1.0e30f;
+    int selectedFace = -1;
+    float bestU = 0.0f, bestV = 0.0f;
+
+    for (size_t face = 0; face < indices.size() / 3; ++face) {
+        const size_t k = face * 3;
+        const uint32_t ia = indices[k], ib = indices[k + 1], ic = indices[k + 2];
+        if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
+        const nova::Vec3& a = vertices[ia].position;
+        const nova::Vec3& b = vertices[ib].position;
+        const nova::Vec3& c = vertices[ic].position;
+        const nova::Vec3 e1 = b - a, e2 = c - a;
+        const nova::Vec3 p = nova::cross(localRay, e2);
+        const float det = nova::dot(e1, p);
+        if (std::fabs(det) < 1.0e-7f) continue;
+        const float invDet = 1.0f / det;
+        const nova::Vec3 t = localOrigin - a;
+        const float u = nova::dot(t, p) * invDet;
+        if (u < 0.0f || u > 1.0f) continue;
+        const nova::Vec3 q = nova::cross(t, e1);
+        const float v = nova::dot(localRay, q) * invDet;
+        if (v < 0.0f || u + v > 1.0f) continue;
+        const float distance = nova::dot(e2, q) * invDet;
+        if (distance > 0.0f && distance < closest) {
+            closest = distance; selectedFace = static_cast<int>(face); bestU = u; bestV = v;
+        }
+    }
+    if (selectedFace < 0) return -1;
+
+    int component = selectedFace;
+    if (mode == 0) {
+        const float w = 1.0f - bestU - bestV;
+        const size_t k = static_cast<size_t>(selectedFace) * 3;
+        const int corner = (w >= bestU && w >= bestV) ? 0 : ((bestU >= bestV) ? 1 : 2);
+        component = static_cast<int>(indices[k + static_cast<size_t>(corner)]);
+    } else if (mode == 1) {
+        const float w = 1.0f - bestU - bestV;
+        const float dAB = std::fabs(bestV);
+        const float dBC = std::fabs(w);
+        const float dCA = std::fabs(bestU);
+        const int localEdge = (dAB <= dBC && dAB <= dCA) ? 0 : ((dBC <= dCA) ? 1 : 2);
+        const size_t k = static_cast<size_t>(selectedFace) * 3;
+        component = nova::MeshModeling::findUniqueEdgeIndex(
+            found->second, indices[k + static_cast<size_t>(localEdge)],
+            indices[k + static_cast<size_t>((localEdge + 1) % 3)]);
+        if (component < 0) return -1;
+    }
+
+    auto existing = std::find(gMeshComponentSelection.begin(), gMeshComponentSelection.end(), component);
+    if (additiveValue == JNI_TRUE && existing != gMeshComponentSelection.end()) {
+        gMeshComponentSelection.erase(existing);
+    } else {
+        if (gMeshComponentSelection.size() >= 512) return -8;
+        gMeshComponentSelection.push_back(component);
+    }
+    gMeshComponentSelectionObjectId = id;
+    updateMeshComponentHighlight();
+    return static_cast<jint>(gMeshComponentSelection.size());
 }
 
 

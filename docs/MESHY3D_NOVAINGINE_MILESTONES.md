@@ -1,0 +1,78 @@
+# Meshy3D + Novaingine V2: nine-workstream build plan
+
+This document is the engineering scope for the requested large upgrade. It separates current code from future work so a menu item or roadmap entry is never mistaken for a finished feature.
+
+## Architecture rules
+
+1. **Edit Mode and Sculpt Mode are separate.** Mesh editing runs on the stored editable mesh. Sculpting remains owned by the CPU-side SculptMesh pipeline. Topology edits are rejected on the active sculpt-authoritative mesh until a safe synchronization/rebuild path exists.
+2. **Native geometry is authoritative.** Component picking, selected component IDs, topology edits and render highlights use the same mesh and native selection state. Java owns the controls and status text, not a second copy of mesh topology.
+3. **GL work stays on the GL thread.** Java-to-native modelling calls are queued through EngineSurface.
+4. **Project data is preserved.** The existing .nova format writes custom mesh vertices, triangle indices and masks. Mesh edits must participate in the custom-mesh undo snapshot.
+5. **Mobile performance is a constraint.** Heavy mesh work must be bounded, and selection rendering must remain depth-tested.
+
+## Workstreams
+
+| # | Workstream | Current implementation status |
+|---|---|---|
+| 1 | Modelling workspace | In progress. Native primitive-to-mesh conversion, vertex/edge/face picking, multi-select, depth-tested component highlights, batched face extrusion, face inset and multi-edge bevel paths have been added on the modelling branch. Needs native/Java build and device validation. |
+| 2 | Sculpting | Existing SculptMesh worker, brush settings and manual sculpt workspace are retained. Sculpt topology changes are deliberately protected until synchronization with the stored/render mesh is implemented. Dynamic topology and voxel remeshing are future work. |
+| 3 | Complex assets and vehicles | Not implemented as a complete workflow. Planned as multi-part editable assemblies, with separate body, wheel, door, glass, light and interior meshes, plus reliable import/export. |
+| 4 | Materials, UVs and textures | Existing PBR base colour, metallic and roughness values are retained. UV editing, texture painting, normal maps and texture asset management remain future work. |
+| 5 | Animation | The project has scene/visual-script foundations, but a complete keyframe timeline, rigging, skinning and animation editor are not implemented. |
+| 6 | Game-engine systems | Existing native scene rendering, camera, shadows, environment controls, physics, terrain and foliage systems are retained. Production GI, reflections, audio, navigation and gameplay authoring need separate implementation and profiling. |
+| 7 | AI assistant | The Android AI editor assistant and remote-provider direction are retained. A full end-to-end AI asset pipeline still needs live API configuration, failure handling and tests against real multi-part output. |
+| 8 | Stability and project safety | Existing sculpt queue accounting, topology guards and .nova mesh persistence are retained. Regression, stress and device tests are still required before release. |
+| 9 | Build and validation | Android Gradle/NDK CI is configured for debug APK output. Pull-request builds have been enabled; successful build status and a device test must be recorded before calling this release-ready. |
+
+## Modelling milestone: current scope and limits
+
+The first modelling implementation supports a **triangulated mesh** representation:
+
+- Component modes: Vertex, Edge and Face.
+- Face components currently identify triangles, not Blender-style polygon/N-gon faces.
+- Edge IDs use one stable, unique undirected-edge ordering shared by picking and bevel.
+- Multi-selection is stored natively and can add/remove components by tapping in Multi mode.
+- Selection highlights are drawn by the renderer's existing depth-tested component-line path.
+- Face Extrude works on a selected triangle region and creates walls only around the selected region's boundary.
+- Inset currently operates on selected triangles independently. It is not yet a polygon-aware multi-face inset solver.
+- Bevel currently splits triangles around selected unique edges. It is not yet a production bevel with configurable segments, profiles, miter limits or corner patch solving.
+- The active SculptMesh cannot be edited in this workspace until the two mesh representations can be synchronized safely.
+
+These limitations are intentional and visible in the workspace. They must not be described as full Blender parity.
+
+## Validation checklist
+
+Before merging the modelling milestone:
+
+- [ ] Android Java compilation succeeds.
+- [ ] C++ NDK compilation succeeds for all configured ABIs.
+- [ ] Open a project and select a regular scene primitive.
+- [ ] Enter Meshy3D Modelling and confirm the primitive converts without changing its transform.
+- [ ] Vertex, Edge and Face picking return stable component IDs.
+- [ ] Multi mode toggles multiple components and the highlights match selection.
+- [ ] Extrude a single triangle and a connected two-triangle region.
+- [ ] Inset a selected triangle and multiple triangles.
+- [ ] Bevel one edge and multiple edges.
+- [ ] Undo/redo each topology operation.
+- [ ] Save, close and reopen the .nova project; check edited mesh data.
+- [ ] Exit Edit Mode, enter Sculpt Mode and confirm the active sculpt mesh is protected.
+- [ ] Test repeated mode switching and scene load/reset to detect stale highlights or crashes.
+- [ ] Install and exercise the APK on the target Android device.
+
+## Public references reviewed
+
+These are public learning and technical references used to inform the workflow. No direct review or endorsement was requested from or obtained from Blender or YouTube.
+
+- Blender Manual — [Editing Mesh Objects](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/index.html)
+- Blender Manual — [Inset Faces](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/face/inset_faces.html)
+- Blender Studio — [Basic Sculpting](https://studio.blender.org/training/blender-fundamentals-45-lts/basic-sculpting/)
+- Blender Manual — [Adaptive Resolution](https://docs.blender.org/manual/en/5.3/sculpt_paint/sculpting/introduction/adaptive.html)
+- YouTube — [Modeling in Blender for Complete Beginners, Joey Carlino](https://www.youtube.com/watch?v=8VmXzjgWQEg)
+- YouTube — [An Introduction to Sculpting Workflows in Blender, Rogi's Tutorials](https://www.youtube.com/watch?v=pLJ1aD8HbNY)
+- Android Developers — [Build an OpenGL ES environment](https://developer.android.com/develop/ui/views/graphics/opengl/environment)
+- Android NDK — [JNI tips](https://developer.android.com/ndk/guides/jni-tips)
+- Khronos Group — [OpenGL ES 3.0 specification](https://registry.khronos.org/OpenGL/specs/es/3.0/)
+
+## Release rule
+
+A workstream is only complete when its implementation, build, save/load behavior and device interaction have been verified. A roadmap item, visible control or successful GitHub commit alone does not satisfy that rule.

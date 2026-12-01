@@ -55,6 +55,7 @@ public final class MainActivity extends Activity
     private float drawerScaleSnap = 0.25f;
     private float drawerCameraSpeed = 3.07f;
     private ManualSculptWorkspace manualSculptWorkspace;
+    private Meshy3DModelingWorkspace meshy3DModelingWorkspace;
     private View projectStartPage;
     private final Handler projectHandler = new Handler(Looper.getMainLooper());
     private File activeProjectDirectory;
@@ -339,6 +340,7 @@ public final class MainActivity extends Activity
 
         addDrawerSection("WORLD BUILDING");
         addDrawerItem("Terrain Sculpting", "Sculpt the generated terrain surface", this::showTerrainSculptor);
+        addDrawerItem("Meshy3D Modelling", "Edit vertices, shared edges and faces with multi-selection and topology tools", this::showMeshy3DModeling);
         addDrawerItem("Manual Sculpting", "Open the landscape sculpt editor with brush browser, scene tools and viewport controls", this::showMeshSculptor);
         addDrawerItem("Foliage Painting", "Paint trees and bushes into the scene", this::showFoliagePainter);
         addDrawerItem("Import Blender Model (.glb)", "Import a Blender-exported glTF binary model", this::openGlbPicker);
@@ -750,6 +752,58 @@ public final class MainActivity extends Activity
         openManualSculpting();
     }
 
+    private void showMeshy3DModeling() {
+        closeToolsDrawer();
+        openMeshy3DModeling();
+    }
+
+    private void openMeshy3DModeling() {
+        if (meshy3DModelingWorkspace != null) return;
+        closeToolsDrawer();
+        if (manualSculptWorkspace != null) closeManualSculpting();
+
+        // Convert the currently selected scene primitive to a retained editable
+        // mesh before exposing component tools. The sculpt-authoritative surface
+        // is rejected by the native engine rather than silently desynchronised.
+        engineSurface.makeSelectedMeshEditable(result -> {
+            if (result != 1) {
+                String message = result == -1
+                        ? "Select an object in the scene first."
+                        : result == -5
+                        ? "The active sculpt mesh is protected. Close Sculpt mode and choose a regular scene mesh."
+                        : result == -4
+                        ? "The selected mesh could not be uploaded to the renderer."
+                        : "Meshy3D could not prepare this object for modelling (" + result + ").";
+                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            if (editorToolbar != null) editorToolbar.setVisibility(View.GONE);
+            if (viewportInput != null) viewportInput.setVisibility(View.GONE);
+            if (statisticsText != null) statisticsText.setVisibility(View.GONE);
+            if (editorPanels != null) editorPanels.setVisibility(View.GONE);
+
+            meshy3DModelingWorkspace = new Meshy3DModelingWorkspace(
+                    this, engineSurface, this::closeMeshy3DModeling);
+            rootLayout.addView(meshy3DModelingWorkspace, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+        });
+    }
+
+    private void closeMeshy3DModeling() {
+        if (meshy3DModelingWorkspace == null) return;
+        engineSurface.setModelingMode(false);
+        rootLayout.removeView(meshy3DModelingWorkspace);
+        meshy3DModelingWorkspace = null;
+        if (editorToolbar != null) editorToolbar.setVisibility(View.VISIBLE);
+        if (viewportInput != null) viewportInput.setVisibility(View.VISIBLE);
+        if (statisticsText != null) statisticsText.setVisibility(View.VISIBLE);
+        if (editorPanels != null) editorPanels.setVisibility(View.VISIBLE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    }
+
     private void openManualSculpting() {
         if (manualSculptWorkspace != null) return;
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
@@ -781,6 +835,10 @@ public final class MainActivity extends Activity
 
     @Override
     public void onBackPressed() {
+        if (meshy3DModelingWorkspace != null) {
+            closeMeshy3DModeling();
+            return;
+        }
         if (manualSculptWorkspace != null) {
             closeManualSculpting();
             return;
