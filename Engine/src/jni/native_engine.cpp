@@ -285,8 +285,10 @@ nova::glb::Asset buildGLBAsset(const cgltf_data* data, const std::string& path) 
                 case cgltf_animation_path_type_scale: pathType=3; components=3; break;
                 case cgltf_animation_path_type_weights:
                     pathType=4;
-                    if(channel.target_node->mesh && channel.target_node->mesh->primitives_count)
-                        components=std::min<size_t>(32,channel.target_node->mesh->primitives[0].targets_count);
+                    if(channel.target_node->mesh && channel.target_node->mesh->primitives_count) {
+                        const size_t targetCount=static_cast<size_t>(channel.target_node->mesh->primitives[0].targets_count);
+                        if(targetCount<=32) components=targetCount;
+                    }
                     break;
                 default: break;
             }
@@ -1973,6 +1975,11 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success || !data) return -1;
     if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success ||
         cgltf_validate(data) != cgltf_result_success) {
+        cgltf_free(data);
+        return -1;
+    }
+    if(data->nodes_count>10000 || data->meshes_count>2000 ||
+       data->skins_count>1000 || data->animations_count>100) {
         cgltf_free(data);
         return -1;
     }
