@@ -607,6 +607,7 @@ void restoreScene(const SceneSnapshot& snapshot) {
     }
     gRenderer.releaseAllMeshes();
     for (const auto& entry : gCustomMeshes) gRenderer.uploadMesh(entry.first, entry.second);
+    updateGLBAssets(0.0f, false);
     {
         std::lock_guard<std::mutex> qlock(gSculptQueueMutex);
         { const uint32_t dropped = static_cast<uint32_t>(gSculptQueue.size()); gSculptQueue.clear(); if (dropped) gSculptJobsPending.fetch_sub(dropped, std::memory_order_release); }
@@ -1506,7 +1507,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file) return JNI_FALSE;
     file << std::setprecision(9);
-    file << "NOVA_PROJECT 2\n";
+    file << "NOVA_PROJECT 3\n";
     file << gScene.objectCount() << " " << gScene.selectedId() << " "
          << gSculptMeshId << "\n";
     file << gCamera.position.x << " " << gCamera.position.y << " " << gCamera.position.z << " "
@@ -1572,6 +1573,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
              << node.vectorValue.x << " " << node.vectorValue.y << " " << node.vectorValue.z << " "
              << node.value << " " << node.compareValue << " " << node.condition << "\n";
     }
+    writeGLBAssets(file);
 
     file.flush();
     const bool written = file.good();
@@ -1605,7 +1607,8 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     uint32_t selectedId = 0, sculptMeshId = 0;
     if (!(file >> magic >> version)) return JNI_FALSE;
     const bool legacy = magic == "NOVA_SCENE" && version == 1;
-    const bool current = magic == "NOVA_PROJECT" && version == 2;
+    const bool current = magic == "NOVA_PROJECT" && (version == 2 || version == 3);
+    const bool projectV3 = magic == "NOVA_PROJECT" && version == 3;
     if (!legacy && !current) return JNI_FALSE;
     if (!(file >> objectCount) || objectCount > 10000) return JNI_FALSE;
     if (current && !(file >> selectedId >> sculptMeshId)) return JNI_FALSE;
@@ -1753,6 +1756,15 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
             loadedScript.nodes.push_back(node);
         }
     }
+    }
+
+    std::vector<nova::glb::Asset> loadedGLBAssets;
+    if (projectV3) {
+        if (!readGLBAssets(file, loadedGLBAssets)) return JNI_FALSE;
+        for (const auto& asset : loadedGLBAssets)
+            for (const auto& binding : asset.meshes)
+                if (loadedScene.find(binding.objectId) == nullptr) return JNI_FALSE;
+    }
 
     std::lock_guard<std::mutex> lock(engineMutex);
     while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
@@ -1767,6 +1779,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     gRedoStack.clear();
     gCustomMeshes = std::move(loadedMeshes);
     gSculptMasks = std::move(loadedMasks);
+    gGLBAssets = std::move(loadedGLBAssets);
     gSculptMesh = std::move(loadedSculpt);
     gSculptMeshId = current ? sculptMeshId : 0;
     gVisualScript = std::move(loadedScript);
@@ -1782,6 +1795,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     for (const auto& entry : gCustomMeshes) {
         if (!gRenderer.uploadMesh(entry.first, entry.second)) return JNI_FALSE;
     }
+    updateGLBAssets(0.0f, false);
     if (gSculptMesh) {
         if (!gSculptMesh->uploadChunks()) return JNI_FALSE;
     }
@@ -3136,6 +3150,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     gScene.clear();
     gCustomMeshes.clear();
     gSculptMasks.clear();
+    gGLBAssets.clear();
     gVisualScript = nova::VisualScript();
     gVisualScriptStarted = false;
     gUndoStack.clear();
