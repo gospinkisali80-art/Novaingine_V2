@@ -80,6 +80,23 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
 
         status = text("FACE MODE  •  Select a planar mesh region in the viewport.", 11, Color.WHITE, false);
 
+        TextView importButton = button("IMPORT", 64);
+        top.addView(importButton);
+        importButton.setOnClickListener(v -> {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).openSculptAssetPicker();
+                status.setText("Choose a GLB model. Imported mesh parts are added to this shared scene.");
+            }
+        });
+
+        TextView saveButton = button("SAVE", 52);
+        top.addView(saveButton);
+        saveButton.setOnClickListener(v -> {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).saveProjectFromMeshy3D();
+            }
+        });
+
         TextView sceneObjectsButton = button("OBJECTS", 68);
         top.addView(sceneObjectsButton);
         sceneObjectsButton.setOnClickListener(v -> showSceneObjectPicker());
