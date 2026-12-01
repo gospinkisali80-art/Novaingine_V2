@@ -1759,88 +1759,220 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     if (!rawPath) return -1;
     const std::string path(rawPath);
     env->ReleaseStringUTFChars(pathValue, rawPath);
+
     cgltf_options options{};
     cgltf_data* data = nullptr;
     if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success || !data) return -1;
     if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success ||
-        cgltf_validate(data) != cgltf_result_success) { cgltf_free(data); return -1; }
+        cgltf_validate(data) != cgltf_result_success) {
+        cgltf_free(data);
+        return -1;
+    }
 
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) { cgltf_free(data); return -1; }
-    size_t imported = 0, totalVertices = 0;
+
+    nova::glb::Asset asset=buildGLBAsset(data,path);
+    if(asset.nodes.empty()) asset.nodes.emplace_back();
+    size_t imported=0, totalVertices=0;
     recordUndo(true);
-    for (cgltf_size mi = 0; mi < data->meshes_count && imported < 200; ++mi) {
-        const cgltf_mesh& src = data->meshes[mi];
-        for (cgltf_size pi = 0; pi < src.primitives_count && imported < 200; ++pi) {
-            const cgltf_primitive& prim = src.primitives[pi];
-            if (prim.type != cgltf_primitive_type_triangles) continue;
-            const cgltf_accessor *pos = nullptr, *norm = nullptr, *uv = nullptr;
-            for (cgltf_size ai = 0; ai < prim.attributes_count; ++ai) {
-                const cgltf_attribute& at = prim.attributes[ai];
-                if (at.type == cgltf_attribute_type_position) pos = at.data;
-                else if (at.type == cgltf_attribute_type_normal) norm = at.data;
-                else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) uv = at.data;
+
+    auto importPrimitive = [&](const cgltf_mesh& src, const cgltf_primitive& prim,
+                               size_t nodeIndex, const cgltf_skin* skin,
+                               const std::string& objectName, size_t primitiveIndex) {
+        if(imported>=200 || prim.type!=cgltf_primitive_type_triangles) return;
+        const cgltf_accessor *pos=nullptr,*norm=nullptr,*uv=nullptr;
+        const cgltf_accessor *jointSet[2]={nullptr,nullptr};
+        const cgltf_accessor *weightSet[2]={nullptr,nullptr};
+        for(cgltf_size ai=0;ai<prim.attributes_count;++ai) {
+            const cgltf_attribute& at=prim.attributes[ai];
+            if(at.type==cgltf_attribute_type_position) pos=at.data;
+            else if(at.type==cgltf_attribute_type_normal) norm=at.data;
+            else if(at.type==cgltf_attribute_type_texcoord && at.index==0) uv=at.data;
+            else if(at.type==cgltf_attribute_type_joints && at.index>=0 && at.index<2)
+                jointSet[at.index]=at.data;
+            else if(at.type==cgltf_attribute_type_weights && at.index>=0 && at.index<2)
+                weightSet[at.index]=at.data;
+        }
+        if(!pos || pos->count<3 || pos->count>250000 ||
+           totalVertices+pos->count>750000) return;
+        const size_t count=static_cast<size_t>(pos->count);
+        if(prim.indices && (prim.indices->count<3 || prim.indices->count>750000 ||
+                            prim.indices->count%3!=0)) return;
+
+        nova::Mesh mesh;
+        mesh.reserve(count,prim.indices?static_cast<size_t>(prim.indices->count):count*3);
+        bool valid=true;
+        for(size_t i=0;i<count;++i) {
+            cgltf_float p[3]={0,0,0},n[3]={0,1,0},t[2]={0,0};
+            if(!cgltf_accessor_read_float(pos,i,p,3)) { valid=false; break; }
+            if(norm && !cgltf_accessor_read_float(norm,i,n,3)) { valid=false; break; }
+            if(uv && !cgltf_accessor_read_float(uv,i,t,2)) { valid=false; break; }
+            mesh.addVertex(nova::Vertex(nova::Vec3(p[0],p[1],p[2]),
+                nova::normalize(nova::Vec3(n[0],n[1],n[2])),t[0],t[1]));
+        }
+        if(!valid) return;
+        if(prim.indices) {
+            const size_t ic=static_cast<size_t>(prim.indices->count);
+            for(size_t i=0;i<ic;i+=3) {
+                const cgltf_size a=cgltf_accessor_read_index(prim.indices,i);
+                const cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
+                const cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
+                if(a>=count || b>=count || d>=count) { valid=false; break; }
+                mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
             }
-            if (!pos || pos->count < 3 || pos->count > 250000 ||
-                totalVertices + pos->count > 750000) continue;
-            const size_t count = static_cast<size_t>(pos->count);
-            nova::Mesh mesh;
-            mesh.reserve(count, prim.indices ? static_cast<size_t>(prim.indices->count) : count * 3);
-            bool valid = true;
-            for (size_t i = 0; i < count; ++i) {
-                cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0};
-                if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
-                if (norm) cgltf_accessor_read_float(norm, i, n, 3);
-                if (uv) cgltf_accessor_read_float(uv, i, t, 2);
-                mesh.addVertex(nova::Vertex(nova::Vec3(p[0],p[1],p[2]),
-                    nova::normalize(nova::Vec3(n[0],n[1],n[2])), t[0], t[1]));
+        } else {
+            if(count%3) return;
+            for(size_t i=0;i<count;i+=3)
+                mesh.addTriangle(static_cast<uint32_t>(i),static_cast<uint32_t>(i+1),static_cast<uint32_t>(i+2));
+        }
+        if(!valid || !mesh.isValid()) return;
+        if(!norm) mesh.recalculateNormals();
+
+        nova::Color color(0.72f,0.74f,0.78f,1.0f);
+        float roughness=0.65f,metallic=0.0f;
+        if(prim.material) {
+            const auto& material=prim.material->pbr_metallic_roughness;
+            color=nova::Color(material.base_color_factor[0],material.base_color_factor[1],
+                material.base_color_factor[2],material.base_color_factor[3]);
+            roughness=std::clamp(material.roughness_factor,0.04f,1.0f);
+            metallic=std::clamp(material.metallic_factor,0.0f,1.0f);
+        }
+
+        std::string name=objectName.empty()?(src.name?src.name:"GLB Mesh"):objectName;
+        if(src.primitives_count>1) name+=" Part "+std::to_string(primitiveIndex+1);
+        nova::Transform transform;
+        const uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
+        nova::SceneObject* object=gScene.find(id);
+        if(!object || !gRenderer.uploadMesh(id,mesh)) {
+            gScene.removeObject(id);
+            return;
+        }
+        object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
+        object->material.roughness=roughness;
+        object->material.metallic=metallic;
+        gCustomMeshes[id]=mesh;
+        gSculptMasks[id]=std::vector<float>(count,0.0f);
+
+        nova::glb::MeshBinding binding;
+        binding.objectId=id;
+        binding.node=nodeIndex;
+        binding.baseMesh=mesh;
+
+        if(skin && skin->joints_count>0 && skin->joints_count<=256) {
+            binding.jointNodes.reserve(skin->joints_count);
+            binding.inverseBindMatrices.resize(skin->joints_count);
+            bool skinValid=true;
+            for(cgltf_size ji=0;ji<skin->joints_count;++ji) {
+                const int jointNode=glbNodeIndex(data,skin->joints[ji]);
+                if(jointNode<0) { skinValid=false; break; }
+                binding.jointNodes.push_back(jointNode);
             }
-            if (!valid) continue;
-            if (prim.indices) {
-                const size_t ic = static_cast<size_t>(prim.indices->count);
-                if (ic < 3 || ic > 750000 || ic % 3) continue;
-                for (size_t i=0; i<ic; i+=3) {
-                    cgltf_size a=cgltf_accessor_read_index(prim.indices,i);
-                    cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
-                    cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
-                    if (a>=count || b>=count || d>=count) { valid=false; break; }
-                    mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
+            if(skinValid && skin->inverse_bind_matrices) {
+                const cgltf_accessor* accessor=skin->inverse_bind_matrices;
+                if(accessor->count<skin->joints_count) skinValid=false;
+                else {
+                    std::vector<float> values(static_cast<size_t>(skin->joints_count)*16);
+                    if(cgltf_accessor_unpack_floats(accessor,values.data(),values.size())!=values.size())
+                        skinValid=false;
+                    else for(size_t ji=0;ji<skin->joints_count;++ji)
+                        for(int k=0;k<16;++k) binding.inverseBindMatrices[ji].m[k]=values[ji*16+k];
+                }
+            }
+            if(skinValid) {
+                if(!skin->inverse_bind_matrices)
+                    for(auto& matrix:binding.inverseBindMatrices) matrix.identity();
+                const bool hasInfluences=jointSet[0] && weightSet[0];
+                if(hasInfluences) {
+                    binding.influences.resize(count);
+                    for(size_t vi=0;vi<count;++vi) {
+                        auto& influence=binding.influences[vi];
+                        size_t slot=0;
+                        for(int set=0;set<2;++set) {
+                            if(!jointSet[set] || !weightSet[set]) continue;
+                            cgltf_uint joints[4]={0,0,0,0};
+                            cgltf_float weights[4]={0,0,0,0};
+                            if(!cgltf_accessor_read_uint(jointSet[set],vi,joints,4) ||
+                               !cgltf_accessor_read_float(weightSet[set],vi,weights,4)) continue;
+                            for(int k=0;k<4 && slot<8;++k,++slot) {
+                                if(joints[k]>=binding.jointNodes.size() ||
+                                   !std::isfinite(weights[k]) || weights[k]<=0.0f) continue;
+                                influence.joints[slot]=joints[k];
+                                influence.weights[slot]=weights[k];
+                            }
+                        }
+                        float sum=0.0f;
+                        for(float w:influence.weights) sum+=w;
+                        if(sum>1e-8f) for(float& w:influence.weights) w/=sum;
+                    }
                 }
             } else {
-                if (count % 3) continue;
-                for (size_t i=0;i<count;i+=3)
-                    mesh.addTriangle(static_cast<uint32_t>(i),static_cast<uint32_t>(i+1),static_cast<uint32_t>(i+2));
+                binding.jointNodes.clear();
+                binding.inverseBindMatrices.clear();
             }
-            if (!valid || !mesh.isValid()) continue;
-            if (!norm) mesh.recalculateNormals();
-            nova::Color color(0.72f,0.74f,0.78f,1.0f);
-            float roughness=0.65f, metallic=0.0f;
-            if (prim.material) {
-                const auto& m=prim.material->pbr_metallic_roughness;
-                color=nova::Color(m.base_color_factor[0],m.base_color_factor[1],m.base_color_factor[2],m.base_color_factor[3]);
-                roughness=std::clamp(m.roughness_factor,0.04f,1.0f);
-                metallic=std::clamp(m.metallic_factor,0.0f,1.0f);
+        }
+
+        const size_t targetCount=std::min<size_t>(32,prim.targets_count);
+        binding.morphTargets.reserve(targetCount);
+        for(size_t ti=0;ti<targetCount;++ti) {
+            const cgltf_morph_target& sourceTarget=prim.targets[ti];
+            const cgltf_accessor *positionDelta=nullptr,*normalDelta=nullptr;
+            for(cgltf_size ai=0;ai<sourceTarget.attributes_count;++ai) {
+                const cgltf_attribute& at=sourceTarget.attributes[ai];
+                if(at.type==cgltf_attribute_type_position) positionDelta=at.data;
+                else if(at.type==cgltf_attribute_type_normal) normalDelta=at.data;
             }
-            std::string name=src.name ? src.name : "Blender Mesh";
-            if (src.primitives_count>1) name += " "+std::to_string(pi+1);
-            nova::Transform transform;
-            uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
-            nova::SceneObject* object=gScene.find(id);
-            if (!object || !gRenderer.uploadMesh(id,mesh)) { gScene.removeObject(id); continue; }
-            gCustomMeshes[id] = mesh;
-            object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
-            object->material.roughness=roughness;
-            object->material.metallic=metallic;
-            totalVertices+=count;
-            ++imported;
+            nova::glb::MorphTarget target;
+            target.name=(src.target_names && ti<src.target_names_count && src.target_names[ti])
+                ?src.target_names[ti]:"Morph "+std::to_string(ti+1);
+            if(!glbReadVec3Accessor(positionDelta,count,target.positions) ||
+               !glbReadVec3Accessor(normalDelta,count,target.normals)) continue;
+            binding.morphTargets.push_back(std::move(target));
+        }
+
+        asset.meshes.push_back(std::move(binding));
+        totalVertices+=count;
+        ++imported;
+    };
+
+    bool foundNodeMesh=false;
+    for(cgltf_size ni=0;ni<data->nodes_count && imported<200;++ni) {
+        const cgltf_node& node=data->nodes[ni];
+        if(!node.mesh) continue;
+        foundNodeMesh=true;
+        const std::string nodeName=node.name?node.name:(node.mesh->name?node.mesh->name:"GLB Object");
+        for(cgltf_size pi=0;pi<node.mesh->primitives_count && imported<200;++pi)
+            importPrimitive(*node.mesh,node.mesh->primitives[pi],static_cast<size_t>(ni),
+                node.skin,nodeName,static_cast<size_t>(pi));
+    }
+    if(!foundNodeMesh) {
+        for(cgltf_size mi=0;mi<data->meshes_count && imported<200;++mi) {
+            const cgltf_mesh& mesh=data->meshes[mi];
+            for(cgltf_size pi=0;pi<mesh.primitives_count && imported<200;++pi)
+                importPrimitive(mesh,mesh.primitives[pi],0,nullptr,
+                    mesh.name?mesh.name:"GLB Mesh",static_cast<size_t>(pi));
         }
     }
+
+    if(imported>0) {
+        if(!asset.clips.empty()) {
+            asset.activeClip=0;
+            asset.time=0.0f;
+            asset.playing=true;
+        }
+        gGLBAssets.push_back(std::move(asset));
+        updateGLBAssets(0.0f,false);
+        gScene.deselect();
+    }
     cgltf_free(data);
-    if (!imported) { gRenderer.releaseAllMeshes(); return 0; }
-    gScene.deselect();
+    if(!imported) {
+        gRenderer.releaseAllMeshes();
+        return 0;
+    }
+    NOVA_LOG("Imported GLB: meshes=%zu, nodes=%zu, clips=%zu, skinBindings=%zu",
+        imported,data?0:0,gGLBAssets.back().clips.size(),gGLBAssets.back().meshes.size());
     return static_cast<jint>(imported);
 }
-
 JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
     JNIEnv*, jclass, jint shapeValue, jint densityValue
