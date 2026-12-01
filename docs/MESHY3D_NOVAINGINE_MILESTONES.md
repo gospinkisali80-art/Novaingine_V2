@@ -29,7 +29,7 @@ This document is the engineering scope for the requested large upgrade. It separ
 The modelling implementation supports a **triangulated mesh** representation. The selected-component overlay is submitted as world-space lines and rendered inside the scene framebuffer with depth testing, so hidden components stay occluded:
 
 - Component modes: Vertex, Edge and Face.
-- Face picking groups connected coplanar triangles into one selectable planar face region, so triangulated quads can be selected/extruded/inset as a single region. The persistent mesh format is still triangles, not Blender-style polygon/N-gon records.
+- Face picking groups connected coplanar triangles into one selectable planar face region, so triangulated quads can be selected/extruded/inset as a single region. Vertex and edge picking reject taps too far from the component to avoid arbitrary corner/edge selection. The persistent mesh format is still triangles, not Blender-style polygon/N-gon records.
 - Edge IDs use one stable, unique undirected-edge ordering shared by picking and bevel.
 - Multi-selection is stored natively and can add/remove components by tapping in Multi mode.
 - Selection highlights are drawn by the renderer's existing depth-tested component-line path.
