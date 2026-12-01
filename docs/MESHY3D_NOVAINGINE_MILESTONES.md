@@ -21,8 +21,8 @@ Play Mode now syncs completed sculpt-worker edits into the retained mesh before 
 The next seven integration phases are tracked separately:
 
 1. Shared project/session and stable object identity — existing native scene and `.nova` persistence are reused; formal asset GUIDs and project database migration are future work.
-2. Meshy3D-to-Novaingine placement and live handoff — shared object picker and touch-drag placement are now implemented; device testing remains.
-3. Unified asset browser and import/export — extend shared asset metadata, GLB import/export, thumbnails and material/texture references.
+2. Meshy3D-to-Novaingine placement and live handoff — shared object picker and touch-drag placement are implemented; device testing remains.
+3. Unified asset browser and import/export — Meshy3D now exposes the existing GLB import flow and shared `.nova` save action; thumbnails, asset metadata and material/texture references remain future work.
 4. Complete modelling and sculpt authoring — polygon-aware topology, reliable transform gizmos, safe sculpt/topology synchronization, UVs and modifier stack.
 5. Animation and character assembly — skeletons, skinning, keyframes, clips and multi-part character assemblies.
 6. Game-world authoring — physics/collision authoring, gameplay components, visual scripting, audio and navigation.
