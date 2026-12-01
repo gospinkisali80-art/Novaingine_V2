@@ -2662,6 +2662,66 @@ Java_com_novaingine_v2_NativeBridge_nativeModelSelectedMesh(
 
 
 JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativePickMeshComponent(
+    JNIEnv*, jclass, jfloat screenX, jfloat screenY, jint componentMode
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || gSculptMode) return -1;
+    const uint32_t id = gScene.selectedId();
+    auto found = gCustomMeshes.find(id);
+    const nova::SceneObject* object = gScene.selected();
+    if (id == 0 || found == gCustomMeshes.end() || !object) return -1;
+
+    nova::Vec3 worldRay;
+    if (!makeScreenRay((float)screenX, (float)screenY, worldRay)) return -1;
+    const nova::Vec3 localOrigin = worldToSculptLocalPoint(gCamera.position, object->transform);
+    const nova::Vec3 localRay = nova::normalize(worldToSculptLocalVector(worldRay, object->transform));
+    const auto& vertices = found->second.getVertices();
+    const auto& indices = found->second.getIndices();
+    float closest = 1.0e30f;
+    int selectedFace = -1;
+    float bestU = 0.0f, bestV = 0.0f;
+
+    for (size_t face = 0; face + 2 < indices.size() / 3 + 1; ++face) {
+        const size_t k = face * 3;
+        if (k + 2 >= indices.size()) break;
+        const nova::Vec3& a = vertices[indices[k]].position;
+        const nova::Vec3& b = vertices[indices[k + 1]].position;
+        const nova::Vec3& c = vertices[indices[k + 2]].position;
+        const nova::Vec3 e1 = b - a, e2 = c - a;
+        const nova::Vec3 p = nova::cross(localRay, e2);
+        const float det = nova::dot(e1, p);
+        if (std::fabs(det) < 1.0e-7f) continue;
+        const float invDet = 1.0f / det;
+        const nova::Vec3 t = localOrigin - a;
+        const float u = nova::dot(t, p) * invDet;
+        if (u < 0.0f || u > 1.0f) continue;
+        const nova::Vec3 q = nova::cross(t, e1);
+        const float v = nova::dot(localRay, q) * invDet;
+        if (v < 0.0f || u + v > 1.0f) continue;
+        const float distance = nova::dot(e2, q) * invDet;
+        if (distance > 0.0f && distance < closest) {
+            closest = distance; selectedFace = (int)face; bestU = u; bestV = v;
+        }
+    }
+    if (selectedFace < 0) return -1;
+    const int mode = std::clamp((int)componentMode, 0, 2);
+    if (mode == 2) return selectedFace;
+    const float w = 1.0f - bestU - bestV;
+    if (mode == 0) {
+        int corner = (w >= bestU && w >= bestV) ? 0 : ((bestU >= bestV) ? 1 : 2);
+        return (int)(indices[(size_t)selectedFace * 3 + (size_t)corner]);
+    }
+    // Edge numbering follows the triangle's directed edges: 0 AB, 1 BC, 2 CA.
+    const float dAB = std::fabs(bestV);
+    const float dBC = std::fabs(w);
+    const float dCA = std::fabs(bestU);
+    const int localEdge = (dAB <= dBC && dAB <= dCA) ? 0 : ((dBC <= dCA) ? 1 : 2);
+    return selectedFace * 3 + localEdge;
+}
+
+
+JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeRefineSculptMesh(
     JNIEnv*, jclass
 ) {
