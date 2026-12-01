@@ -161,6 +161,9 @@ public:
     // internal edges remain internal; only the region boundary receives walls.
     // This avoids the cracks and duplicate internal walls produced by insetting
     // each selected triangle independently.
+    // Insets each connected selected triangle region as one patch. Shared
+    // internal edges stay internal; only the selected region boundary receives
+    // side walls, avoiding the duplicate seam walls of per-triangle inset.
     static bool insetFaces(Mesh& mesh, const std::vector<size_t>& faces, float amount) {
         if (!mesh.isValid() || faces.empty() || !std::isfinite(amount) ||
             amount <= 0.0f || amount >= 0.95f) return false;
@@ -204,34 +207,36 @@ public:
                 const uint64_t key = edgeKey(tri[e], tri[(e + 1) % 3]);
                 auto inserted = firstSelectedFace.emplace(key, face);
                 if (!inserted.second) {
-                    size_t a = findRoot(face);
-                    size_t b = findRoot(inserted.first->second);
+                    const size_t a = findRoot(face);
+                    const size_t b = findRoot(inserted.first->second);
                     if (a != b) parent[b] = a;
                 }
             }
         }
 
-        struct BoundaryEdge {
-            uint32_t a = 0;
-            uint32_t b = 0;
-            int uses = 0;
-        };
         std::unordered_map<size_t, std::vector<size_t>> regions;
         for (size_t face : selectedFaces)
             regions[findRoot(face)].push_back(face);
 
+        struct RegionInset {
+            std::unordered_map<uint32_t, uint32_t> moved;
+            std::vector<std::pair<uint32_t, uint32_t>> boundary;
+        };
+        std::unordered_map<size_t, RegionInset> insetRegions;
+        insetRegions.reserve(regions.size());
         std::vector<Vertex> vertices = originalVertices;
-        std::unordered_map<uint64_t, BoundaryEdge> allBoundaryEdges;
-        allBoundaryEdges.reserve(selectedFaces.size() * 3);
 
         for (const auto& regionEntry : regions) {
+            const size_t regionId = regionEntry.first;
             const std::vector<size_t>& regionFaces = regionEntry.second;
             std::unordered_set<uint32_t> regionVertices;
-            std::unordered_map<uint64_t, BoundaryEdge> regionEdges;
+            std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> edgeDirections;
+            std::unordered_map<uint64_t, int> edgeUses;
             regionVertices.reserve(regionFaces.size() * 2);
-            regionEdges.reserve(regionFaces.size() * 3);
-            Vec3 regionNormal;
+            edgeDirections.reserve(regionFaces.size() * 3);
+            edgeUses.reserve(regionFaces.size() * 3);
             Vec3 regionCenter;
+            Vec3 regionNormal;
 
             for (size_t face : regionFaces) {
                 const size_t k = face * 3;
@@ -250,68 +255,65 @@ public:
                 const uint32_t edgeB[3] = {b, c, a};
                 for (int e = 0; e < 3; ++e) {
                     const uint64_t key = edgeKey(edgeA[e], edgeB[e]);
-                    auto& edge = regionEdges[key];
-                    if (edge.uses == 0) {
-                        edge.a = edgeA[e];
-                        edge.b = edgeB[e];
-                    }
-                    ++edge.uses;
+                    ++edgeUses[key];
+                    if (edgeDirections.find(key) == edgeDirections.end())
+                        edgeDirections.emplace(key, std::make_pair(edgeA[e], edgeB[e]));
                 }
             }
-
             if (regionVertices.empty()) return false;
+
             for (uint32_t index : regionVertices)
                 regionCenter = regionCenter + originalVertices[index].position;
             regionCenter = regionCenter / static_cast<float>(regionVertices.size());
-
             const Vec3 normal = normalize(regionNormal);
-            float edgeLengthSum = 0.0f;
+
+            float boundaryLength = 0.0f;
             size_t boundaryCount = 0;
-            for (const auto& entry : regionEdges) {
-                if (entry.second.uses == 1) {
-                    edgeLengthSum += length(originalVertices[entry.second.a].position -
-                                            originalVertices[entry.second.b].position);
-                    ++boundaryCount;
-                }
+            for (const auto& edge : edgeUses) {
+                if (edge.second != 1) continue;
+                const auto direction = edgeDirections.at(edge.first);
+                boundaryLength += length(originalVertices[direction.first].position -
+                                         originalVertices[direction.second].position);
+                ++boundaryCount;
             }
             if (boundaryCount == 0) {
-                for (const auto& entry : regionEdges) {
-                    edgeLengthSum += length(originalVertices[entry.second.a].position -
-                                            originalVertices[entry.second.b].position);
+                for (const auto& edge : edgeDirections) {
+                    boundaryLength += length(originalVertices[edge.second.first].position -
+                                             originalVertices[edge.second.second].position);
                     ++boundaryCount;
                 }
             }
             const float characteristicLength = boundaryCount > 0
-                ? edgeLengthSum / static_cast<float>(boundaryCount) : 1.0f;
+                ? boundaryLength / static_cast<float>(boundaryCount) : 1.0f;
             const float requestedInset = characteristicLength * amount * 0.5f;
 
-            std::unordered_map<uint32_t, uint32_t> moved;
-            moved.reserve(regionVertices.size());
+            RegionInset& inset = insetRegions[regionId];
+            inset.moved.reserve(regionVertices.size());
             for (uint32_t index : regionVertices) {
                 const Vec3 point = originalVertices[index].position;
-                Vec3 inward = regionCenter - point;
-                Vec3 tangent = inward - normal * dot(inward, normal);
+                const Vec3 inward = regionCenter - point;
+                const Vec3 tangent = inward - normal * dot(inward, normal);
                 const float distance = length(tangent);
                 if (distance <= 0.00001f) {
-                    moved.emplace(index, index);
+                    inset.moved.emplace(index, index);
                     continue;
                 }
-                const float step = std::min(requestedInset, distance * 0.45f);
                 Vertex inner = originalVertices[index];
+                const float step = std::min(requestedInset, distance * 0.45f);
                 inner.position = point + tangent * (step / distance);
                 const uint32_t newIndex = static_cast<uint32_t>(vertices.size());
                 vertices.push_back(inner);
-                moved.emplace(index, newIndex);
+                inset.moved.emplace(index, newIndex);
             }
 
-            for (const auto& entry : regionEdges) {
-                if (entry.second.uses == 1)
-                    allBoundaryEdges.emplace(entry.first, entry.second);
+            for (const auto& edge : edgeUses) {
+                if (edge.second != 1) continue;
+                inset.boundary.push_back(edgeDirections.at(edge.first));
             }
         }
 
         std::vector<uint32_t> output;
-        output.reserve(originalIndices.size() + allBoundaryEdges.size() * 6);
+        output.reserve(originalIndices.size() + selectedFaces.size() * 6);
         for (size_t face = 0; face < triangleCount; ++face) {
             const size_t k = face * 3;
             const uint32_t a = originalIndices[k];
@@ -321,108 +323,25 @@ public:
                 output.insert(output.end(), {a, b, c});
                 continue;
             }
-            // The region map is disjoint by shared edges. Each selected
-            // component's vertices were moved once and shared by its triangles.
-            size_t root = face;
-            while (parent[root] != root) root = parent[root];
-            auto region = regions.find(root);
-            if (region == regions.end()) {
-                // Union roots can change after grouping; resolve once if needed.
-                region = regions.find(findRoot(face));
-            }
-            if (region == regions.end()) return false;
-            const Vec3 faceCenter = (originalVertices[a].position +
-                                     originalVertices[b].position +
-                                     originalVertices[c].position) / 3.0f;
-            (void)faceCenter;
-            // Find the component's moved vertex mapping by the same region key.
-            // Mappings are rebuilt below through a global source-to-inner map.
-            output.insert(output.end(), {a, b, c});
+            const size_t root = findRoot(face);
+            const auto region = insetRegions.find(root);
+            if (region == insetRegions.end()) return false;
+            output.insert(output.end(), {
+                region->second.moved.at(a),
+                region->second.moved.at(b),
+                region->second.moved.at(c)
+            });
         }
 
-        // Build the per-region vertex remap in a second deterministic pass.
-        // This keeps component membership explicit and avoids changing index IDs
-        // while the output triangle list is being assembled.
-        std::unordered_map<size_t, std::unordered_map<uint32_t, uint32_t>> remaps;
-        remaps.reserve(regions.size());
-        vertices = originalVertices;
-        for (const auto& regionEntry : regions) {
-            std::unordered_set<uint32_t> regionVertices;
-            Vec3 regionCenter;
-            Vec3 regionNormal;
-            std::unordered_map<uint64_t, BoundaryEdge> regionEdges;
-            for (size_t face : regionEntry.second) {
-                const size_t k = face * 3;
-                const uint32_t a = originalIndices[k], b = originalIndices[k + 1], c = originalIndices[k + 2];
-                regionVertices.insert(a); regionVertices.insert(b); regionVertices.insert(c);
-                regionNormal = regionNormal + cross(originalVertices[b].position - originalVertices[a].position,
-                                                     originalVertices[c].position - originalVertices[a].position);
-                const uint32_t ea[3] = {a,b,c}, eb[3] = {b,c,a};
-                for (int e=0;e<3;e++) {
-                    auto& edge=regionEdges[edgeKey(ea[e],eb[e])];
-                    if(edge.uses==0){edge.a=ea[e];edge.b=eb[e];}
-                    ++edge.uses;
-                }
-            }
-            for(uint32_t v:regionVertices) regionCenter=regionCenter+originalVertices[v].position;
-            regionCenter=regionCenter/static_cast<float>(std::max<size_t>(1,regionVertices.size()));
-            const Vec3 normal=normalize(regionNormal);
-            float edgeLengthSum=0.0f; size_t boundaryCount=0;
-            for(const auto& e:regionEdges) if(e.second.uses==1) {
-                edgeLengthSum+=length(originalVertices[e.second.a].position-originalVertices[e.second.b].position);
-                ++boundaryCount;
-            }
-            if(boundaryCount==0) {
-                for(const auto& e:regionEdges) {
-                    edgeLengthSum+=length(originalVertices[e.second.a].position-originalVertices[e.second.b].position);
-                    ++boundaryCount;
-                }
-            }
-            const float characteristic=boundaryCount?edgeLengthSum/static_cast<float>(boundaryCount):1.0f;
-            const float requested=characteristic*amount*0.5f;
-            auto& remap=remaps[regionEntry.first];
-            remap.reserve(regionVertices.size());
-            for(uint32_t old:regionVertices) {
-                Vec3 inward=regionCenter-originalVertices[old].position;
-                Vec3 tangent=inward-normal*dot(inward,normal);
-                const float distance=length(tangent);
-                if(distance<=0.00001f){remap.emplace(old,old);continue;}
-                Vertex inner=originalVertices[old];
-                inner.position=inner.position+tangent*(std::min(requested,distance*0.45f)/distance);
-                const uint32_t newIndex=static_cast<uint32_t>(vertices.size());
-                vertices.push_back(inner);
-                remap.emplace(old,newIndex);
-            }
-        }
-
-        output.clear();
-        output.reserve(originalIndices.size()+allBoundaryEdges.size()*6);
-        for(size_t face=0;face<triangleCount;face++) {
-            const size_t k=face*3;
-            const uint32_t a=originalIndices[k],b=originalIndices[k+1],c=originalIndices[k+2];
-            if(!selected[face]) { output.insert(output.end(),{a,b,c}); continue; }
-            size_t root=findRoot(face);
-            const auto& remap=remaps.at(root);
-            output.insert(output.end(),{remap.at(a),remap.at(b),remap.at(c)});
-        }
-
-        for(const auto& regionEntry:regions) {
-            const auto& remap=remaps.at(regionEntry.first);
-            for(size_t face:regionEntry.second) {
-                const size_t k=face*3;
-                const uint32_t tri[3]={originalIndices[k],originalIndices[k+1],originalIndices[k+2]};
-                for(int e=0;e<3;e++) {
-                    const uint32_t a=tri[e],b=tri[(e+1)%3];
-                    const uint64_t key=edgeKey(a,b);
-                    const auto found=allBoundaryEdges.find(key);
-                    if(found==allBoundaryEdges.end()) continue;
-                    const auto edge=found->second;
-                    // Emit the wall once, using the original selected-face winding.
-                    if(edge.a==a && edge.b==b) {
-                        output.insert(output.end(),{a,b,remap.at(b),a,remap.at(b),remap.at(a)});
-                        allBoundaryEdges.erase(found);
-                    }
-                }
+        for (const auto& regionEntry : insetRegions) {
+            const auto& moved = regionEntry.second.moved;
+            for (const auto& edge : regionEntry.second.boundary) {
+                const uint32_t a = edge.first;
+                const uint32_t b = edge.second;
+                output.insert(output.end(), {
+                    a, b, moved.at(b),
+                    a, moved.at(b), moved.at(a)
+                });
             }
         }
 
