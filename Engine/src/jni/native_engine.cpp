@@ -185,6 +185,7 @@ void recordUndo(bool includeCustomMeshes = false) {
 }
 
 void restoreScene(const SceneSnapshot& snapshot) {
+    clearMeshComponentSelection();
     gScene.clear();
     if (snapshot.includesCustomMeshes) { gCustomMeshes = snapshot.customMeshes; gSculptMasks = snapshot.sculptMasks; }
     for (const nova::SceneObject& object : snapshot.objects) {
@@ -431,21 +432,6 @@ void updateMeshComponentHighlight() {
     gRenderer.setComponentSelectionLines(std::move(lines));
 }
 
-std::vector<std::pair<uint32_t, uint32_t>> meshUniqueEdges(const std::vector<uint32_t>& indices) {
-    std::vector<std::pair<uint32_t, uint32_t>> edges;
-    edges.reserve(indices.size());
-    for (size_t i = 0; i + 2 < indices.size(); i += 3) {
-        const uint32_t tri[3] = {indices[i], indices[i + 1], indices[i + 2]};
-        for (int e = 0; e < 3; ++e) {
-            const uint32_t a = std::min(tri[e], tri[(e + 1) % 3]);
-            const uint32_t b = std::max(tri[e], tri[(e + 1) % 3]);
-            edges.emplace_back(a, b);
-        }
-    }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
-    return edges;
-}
 
 size_t triangleLocalEdgeForPair(const std::vector<uint32_t>& indices,
                                 const std::pair<uint32_t, uint32_t>& edge) {
@@ -986,11 +972,13 @@ Java_com_novaingine_v2_NativeBridge_nativeSelect(
         return;
     }
 
+    const uint32_t previousSelection = gScene.selectedId();
     selectObjectAt(
         static_cast<float>(screenX),
         static_cast<float>(screenY)
     );
-    gRenderer.setComponentSelectionLines({});
+    if (gScene.selectedId() != previousSelection) clearMeshComponentSelection();
+    updateMeshComponentHighlight();
 }
 
 JNIEXPORT void JNICALL
@@ -1519,6 +1507,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSelectObjectById(
         const uint32_t nextId = static_cast<uint32_t>(objectId);
         if (nextId != gScene.selectedId()) clearMeshComponentSelection();
         gScene.select(nextId);
+        updateMeshComponentHighlight();
     }
 }
 
