@@ -114,6 +114,9 @@ public final class NativeBridge {
     public static native void nativeSetSelectedTransform(float[] values);
     public static native float[] nativeGetSelectedMaterial();
     public static native boolean nativeSetSelectedMaterial(float red, float green, float blue, float roughness, float metallic);
+    public static native boolean nativeBeginObjectDrag(float screenX, float screenY);
+    public static native void nativeUpdateObjectDrag(float screenX, float screenY);
+    public static native void nativeEndObjectDrag();
     public static native void nativeBeginTransformEdit();
     public static native void nativeUpdateSelectedTransform(float[] values);
     public static native int nativePaintFoliage(float centerX, float centerZ, float radius, int count, int kind);
