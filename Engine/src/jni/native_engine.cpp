@@ -2215,6 +2215,82 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     return static_cast<jint>(imported);
 }
 JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBSkeleton(JNIEnv* env, jclass, jint assetIndex) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    if(assetIndex>=0 && static_cast<size_t>(assetIndex)<gGLBAssets.size()) {
+        const auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+        std::vector<bool> isJoint(asset.nodes.size(),false);
+        for(const auto& binding:asset.meshes)
+            for(int joint:binding.jointNodes)
+                if(joint>=0 && static_cast<size_t>(joint)<isJoint.size())
+                    isJoint[static_cast<size_t>(joint)]=true;
+        for(size_t ni=0;ni<asset.nodes.size();++ni) {
+            const auto& node=asset.nodes[ni];
+            rows.push_back(std::to_string(ni)+"|"+std::to_string(node.parent)+"|"+
+                (isJoint[ni]?"1":"0")+"|"+node.name);
+        }
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBMorphTargets(
+    JNIEnv* env, jclass, jint assetIndex, jint bindingIndex
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    if(assetIndex>=0 && static_cast<size_t>(assetIndex)<gGLBAssets.size()) {
+        const auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+        if(bindingIndex>=0 && static_cast<size_t>(bindingIndex)<asset.meshes.size()) {
+            const auto& binding=asset.meshes[static_cast<size_t>(bindingIndex)];
+            const nova::SceneObject* object=gScene.find(binding.objectId);
+            (void)object;
+            const auto& weights=asset.nodes[binding.node].morphWeights;
+            for(size_t ti=0;ti<binding.morphTargets.size();++ti) {
+                const float weight=ti<weights.size()?weights[ti]:0.0f;
+                rows.push_back(std::to_string(ti)+"|"+binding.morphTargets[ti].name+"|"+
+                    std::to_string(weight));
+            }
+        }
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBMorphWeight(
+    JNIEnv*, jclass, jint assetIndex, jint bindingIndex, jint targetIndex, jfloat weight
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size() ||
+       !std::isfinite(weight) || weight<-4.0f || weight>4.0f) return JNI_FALSE;
+    auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+    if(bindingIndex<0 || static_cast<size_t>(bindingIndex)>=asset.meshes.size()) return JNI_FALSE;
+    const auto& binding=asset.meshes[static_cast<size_t>(bindingIndex)];
+    if(targetIndex<0 || static_cast<size_t>(targetIndex)>=binding.morphTargets.size() ||
+       binding.node>=asset.nodes.size()) return JNI_FALSE;
+    auto& weights=asset.nodes[binding.node].morphWeights;
+    if(weights.size()<binding.morphTargets.size()) weights.resize(binding.morphTargets.size(),0.0f);
+    weights[static_cast<size_t>(targetIndex)]=weight;
+    updateGLBAssets(0.0f,false);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jobjectArray JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeGetGLBAnimations(JNIEnv* env, jclass) {
     std::lock_guard<std::mutex> lock(engineMutex);
     std::vector<std::string> rows;
