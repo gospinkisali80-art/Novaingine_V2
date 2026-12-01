@@ -814,65 +814,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         }
     }
 
-    std::vector<nova::RenderLine> componentLines;
-    if (gMeshModelingMode && !gSculptMode &&
-        gMeshComponentSelectionObjectId != 0 &&
-        gMeshComponentSelectionObjectId == gScene.selectedId()) {
-        const uint32_t selectedId = gMeshComponentSelectionObjectId;
-        auto meshIt = gCustomMeshes.find(selectedId);
-        const nova::SceneObject* object = gScene.selected();
-        if (meshIt != gCustomMeshes.end() && object) {
-            const auto& vertices = meshIt->second.getVertices();
-            const auto& indices = meshIt->second.getIndices();
-            const float marker = 0.035f;
-            auto world = [&](const nova::Vec3& p) {
-                return sculptLocalToWorldPoint(p, object->transform);
-            };
-            auto addLine = [&](const nova::Vec3& a, const nova::Vec3& b,
-                               float red, float green, float blue) {
-                const nova::Vec3 wa = world(a), wb = world(b);
-                componentLines.push_back({wa.x, wa.y, wa.z, wb.x, wb.y, wb.z,
-                                           red, green, blue, 1.0f});
-            };
-
-            const size_t limit = std::min<size_t>(gMeshComponentSelection.size(), 512);
-            if (gMeshComponentMode == 0) {
-                for (size_t i = 0; i < limit; ++i) {
-                    const int selected = gMeshComponentSelection[i];
-                    if (selected < 0 || static_cast<size_t>(selected) >= vertices.size()) continue;
-                    const nova::Vec3 p = vertices[static_cast<size_t>(selected)].position;
-                    addLine(p + nova::Vec3(-marker, 0, 0), p + nova::Vec3(marker, 0, 0), 1.0f, 0.68f, 0.10f);
-                    addLine(p + nova::Vec3(0, -marker, 0), p + nova::Vec3(0, marker, 0), 1.0f, 0.68f, 0.10f);
-                    addLine(p + nova::Vec3(0, 0, -marker), p + nova::Vec3(0, 0, marker), 1.0f, 0.68f, 0.10f);
-                }
-            } else if (gMeshComponentMode == 1) {
-                const auto edges = nova::MeshModeling::uniqueEdges(meshIt->second);
-                for (size_t i = 0; i < limit; ++i) {
-                    const int selected = gMeshComponentSelection[i];
-                    if (selected < 0 || static_cast<size_t>(selected) >= edges.size()) continue;
-                    const auto& edge = edges[static_cast<size_t>(selected)];
-                    if (edge.first >= vertices.size() || edge.second >= vertices.size()) continue;
-                    addLine(vertices[edge.first].position, vertices[edge.second].position, 0.10f, 0.88f, 1.0f);
-                }
-            } else {
-                for (size_t i = 0; i < limit; ++i) {
-                    const int selected = gMeshComponentSelection[i];
-                    if (selected < 0 || static_cast<size_t>(selected) >= indices.size() / 3) continue;
-                    const size_t k = static_cast<size_t>(selected) * 3;
-                    const uint32_t a = indices[k], b = indices[k + 1], c = indices[k + 2];
-                    if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) continue;
-                    const nova::Vec3 pa = vertices[a].position;
-                    const nova::Vec3 pb = vertices[b].position;
-                    const nova::Vec3 pc = vertices[c].position;
-                    const nova::Vec3 normal = nova::normalize(nova::cross(pb - pa, pc - pa)) * 0.003f;
-                    addLine(pa + normal, pb + normal, 0.10f, 0.88f, 1.0f);
-                    addLine(pb + normal, pc + normal, 0.10f, 0.88f, 1.0f);
-                    addLine(pc + normal, pa + normal, 0.10f, 0.88f, 1.0f);
-                }
-            }
-        }
-    }
-    gRenderer.setComponentSelectionLines(std::move(componentLines));
+    updateMeshComponentHighlight();
 
     gRenderer.beginFrame();
     gRenderer.render(gScene, gCamera);
