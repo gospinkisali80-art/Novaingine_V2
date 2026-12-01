@@ -136,7 +136,7 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
                 engine.pickMeshComponentFromView(x, y, viewportTouch, componentMode,
                         multiSelect, result -> {
                             if (result < 0) {
-                                status.setText("No component hit. Select an editable mesh in the scene first.");
+                                status.setText(componentMode == 0 ? "No vertex hit. Tap close to a visible mesh corner." : componentMode == 1 ? "No edge hit. Tap close to a visible mesh edge." : "No face hit. Tap the visible surface of the selected mesh.");
                             } else {
                                 selectedCount = result;
                                 status.setText(selectedCount + " component(s) selected. "
