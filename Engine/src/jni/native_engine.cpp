@@ -182,6 +182,7 @@ bool gPlayEditorPaused = false;
 float gPlayEditorVerticalVelocity = 0.0f;
 bool gPlayEditorPhysicsGrounded = false;
 bool gPlayEditorJumpWasPressed = false;
+bool gPlayEditorVisualScriptStarted = false;
 
 std::vector<SceneSnapshot> gUndoStack;
 std::vector<SceneSnapshot> gRedoStack;
@@ -817,7 +818,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         0.1f
     );
 
-    if (!gPaused) {
+    if (gPlaySnapshotActive && !gPaused) {
         if (gVisualScript.enabled) {
             if (!gVisualScriptStarted) {
                 gVisualScriptRuntime.execute(gVisualScript, gScene, true, dt);
@@ -1298,6 +1299,21 @@ Java_com_novaingine_v2_NativeBridge_nativeBeginPlayMode(JNIEnv*, jclass) {
     }
     {
         std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
+        // Flush completed sculpt-worker samples into the retained render mesh
+        // before snapshotting, otherwise Stop could restore an older sculpt.
+        if (gSculptMeshDirty.load(std::memory_order_acquire) && gSculptMesh && gSculptMeshId != 0) {
+            nova::Mesh updated;
+            if (!gSculptMesh->toMesh(updated)) return JNI_FALSE;
+            gSculptMesh->uploadChunks();
+            gCustomMeshes[gSculptMeshId] = std::move(updated);
+            gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+            if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) return JNI_FALSE;
+            gSculptMeshDirty.store(false, std::memory_order_release);
+        }
+        if (gSculptMaskDirty.load(std::memory_order_acquire) && gSculptMesh && gSculptMeshId != 0) {
+            gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+            gSculptMaskDirty.store(false, std::memory_order_release);
+        }
         gPlayEditorSnapshot = captureScene(true);
     }
     gPlayEditorCamera = gCamera;
@@ -1306,7 +1322,9 @@ Java_com_novaingine_v2_NativeBridge_nativeBeginPlayMode(JNIEnv*, jclass) {
     gPlayEditorVerticalVelocity = gVerticalVelocity;
     gPlayEditorPhysicsGrounded = gPhysicsGrounded;
     gPlayEditorJumpWasPressed = gJumpWasPressed;
+    gPlayEditorVisualScriptStarted = gVisualScriptStarted;
     gPlaySnapshotActive = true;
+    gVisualScriptStarted = false;
     gPaused = false;
     gPhysicsEnabled = true;
     gVerticalVelocity = 0.0f;
@@ -1329,6 +1347,7 @@ Java_com_novaingine_v2_NativeBridge_nativeEndPlayMode(JNIEnv*, jclass) {
     gVerticalVelocity = gPlayEditorVerticalVelocity;
     gPhysicsGrounded = gPlayEditorPhysicsGrounded;
     gJumpWasPressed = gPlayEditorJumpWasPressed;
+    gVisualScriptStarted = false;
     gPlaySnapshotActive = false;
 }
 
