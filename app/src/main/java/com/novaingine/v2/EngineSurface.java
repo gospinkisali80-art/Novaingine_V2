@@ -301,13 +301,6 @@ public final class EngineSurface extends GLSurfaceView
         return NativeBridge.nativePaintFoliage(x, z, radius, count, kind);
     }
 
-    public void modelSelectedMesh(int operation, int elementIndex, float amount, java.util.function.IntConsumer callback) {
-        queueEvent(() -> {
-            int result = NativeBridge.nativeModelSelectedMesh(operation, elementIndex, amount);
-            if (callback != null) post(() -> callback.accept(result));
-        });
-    }
-
     public void refineSculptMesh(java.util.function.IntConsumer callback) {
         queueEvent(() -> {
             int result = NativeBridge.nativeRefineSculptMesh();
