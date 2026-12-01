@@ -13,6 +13,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.ScrollView;
 
 public final class Meshy3DModelingWorkspace extends FrameLayout {
     private static final int PANEL = 0xF0222933;
@@ -146,11 +147,16 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
             return true;
         });
 
+        ScrollView rightScroll = new ScrollView(activity);
+        rightScroll.setFillViewport(true);
+        rightScroll.setBackgroundColor(PANEL);
+        work.addView(rightScroll, new LinearLayout.LayoutParams(dp(178), LayoutParams.MATCH_PARENT));
+
         LinearLayout right = new LinearLayout(activity);
         right.setOrientation(LinearLayout.VERTICAL);
         right.setPadding(dp(8), dp(8), dp(8), dp(8));
-        right.setBackgroundColor(PANEL);
-        work.addView(right, new LinearLayout.LayoutParams(dp(178), LayoutParams.MATCH_PARENT));
+        rightScroll.addView(right, new ScrollView.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         right.addView(text("SELECTION", 10, ACCENT, true));
         TextView help = text("Vertex: mesh points\nEdge: shared mesh edges\nFace: connected planar regions\n\nMulti mode toggles components on/off.", 10, 0xFFD0D7E1, false);
@@ -160,9 +166,13 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         addRightAction(right, "EXTRUDE FACE", () -> requestAmount(0, "0.25"));
         addRightAction(right, "INSET FACE", () -> requestAmount(1, "0.15"));
         addRightAction(right, "BEVEL EDGE", () -> requestAmount(2, "0.05"));
+        right.addView(text("TRANSFORM SELECTION", 10, ACCENT, true));
+        addRightAction(right, "MOVE", () -> requestTransform(0));
+        addRightAction(right, "ROTATE", () -> requestTransform(1));
+        addRightAction(right, "SCALE", () -> requestTransform(2));
         addRightAction(right, "UNDO", () -> engine.undoScene());
         addRightAction(right, "REDO", () -> engine.redoScene());
-        TextView note = text("Real mesh topology edits. Face operations and selected-edge bevel support multi-selection.", 9, 0xFF9EABB9, false);
+        TextView note = text("Native mesh edits. Connected planar faces and selected edges support multi-selection. Transform works on selected component vertices.", 9, 0xFF9EABB9, false);
         note.setPadding(0, dp(12), 0, 0);
         right.addView(note);
 
@@ -269,6 +279,64 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
                             status.setText("This operation needs a different selection mode.");
                         } else {
                             status.setText("Mesh operation failed (" + result + "). The previous mesh remains active.");
+                        }
+                    });
+                }).show();
+    }
+
+    private void requestTransform(int transformMode) {
+        if (selectedCount <= 0) {
+            Toast.makeText(activity, "Select components first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] axes = {"X", "Y", "Z"};
+        new AlertDialog.Builder(activity)
+                .setTitle("Choose transform axis")
+                .setItems(axes, (dialog, which) -> requestTransformAmount(transformMode, which))
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private void requestTransformAmount(int transformMode, int axis) {
+        final String initial = transformMode == 0 ? "0.25"
+                : transformMode == 1 ? "15" : "1.10";
+        EditText amountInput = new EditText(activity);
+        amountInput.setSingleLine(true);
+        amountInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        amountInput.setText(initial);
+        amountInput.setSelectAllOnFocus(true);
+        FrameLayout holder = new FrameLayout(activity);
+        holder.setPadding(dp(18), dp(6), dp(18), dp(2));
+        holder.addView(amountInput, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, dp(48)));
+        final String operation = transformMode == 0 ? "Move" :
+                transformMode == 1 ? "Rotate (degrees)" : "Scale factor";
+        new AlertDialog.Builder(activity)
+                .setTitle(operation + " on " + new String[]{"X", "Y", "Z"}[axis])
+                .setView(holder)
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("APPLY", (dialog, which) -> {
+                    final float amount;
+                    try { amount = Float.parseFloat(amountInput.getText().toString().trim()); }
+                    catch (Exception e) {
+                        Toast.makeText(activity, "Enter a valid number.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!Float.isFinite(amount) ||
+                            (transformMode == 0 && (amount == 0.0f || Math.abs(amount) > 1000.0f)) ||
+                            (transformMode == 1 && (amount == 0.0f || Math.abs(amount) > 3600.0f)) ||
+                            (transformMode == 2 && (amount < 0.01f || amount > 100.0f))) {
+                        Toast.makeText(activity, "Transform value is outside the supported range.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    engine.transformSelectedComponents(transformMode, axis, amount, result -> {
+                        if (result == 1) {
+                            status.setText(operation + " applied on " +
+                                    new String[]{"X", "Y", "Z"}[axis] + ". Selection retained.");
+                        } else {
+                            status.setText("Transform failed (" + result + "). The previous mesh remains active.");
                         }
                     });
                 }).show();
