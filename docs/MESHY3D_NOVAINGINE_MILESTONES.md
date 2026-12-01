@@ -14,7 +14,7 @@ This document is the engineering scope for the requested large upgrade. It separ
 
 | # | Workstream | Current implementation status |
 |---|---|---|
-| 1 | Modelling workspace | In progress. Native primitive-to-mesh conversion, vertex/edge/face picking, multi-select, depth-tested component highlights, batched face extrusion, face inset and multi-edge bevel paths have been added on the modelling branch. Needs native/Java build and device validation. |
+| 1 | Modelling workspace | In progress. Native primitive-to-mesh conversion, vertex/edge/face picking, planar face-region selection, multi-select, depth-tested component highlights, batched face extrusion/inset, multi-edge bevel and selected-component Move/Rotate/Scale have been added on the modelling branch. Needs native/Java build and device validation. |
 | 2 | Sculpting | Existing SculptMesh worker, brush settings and manual sculpt workspace are retained. Sculpt topology changes are deliberately protected until synchronization with the stored/render mesh is implemented. Dynamic topology and voxel remeshing are future work. |
 | 3 | Complex assets and vehicles | Not implemented as a complete workflow. Planned as multi-part editable assemblies, with separate body, wheel, door, glass, light and interior meshes, plus reliable import/export. |
 | 4 | Materials, UVs and textures | Existing PBR base colour, metallic and roughness values are retained. UV editing, texture painting, normal maps and texture asset management remain future work. |
@@ -50,6 +50,7 @@ Before merging the modelling milestone:
 - [ ] Enter Meshy3D Modelling and confirm the primitive converts without changing its transform.
 - [ ] Vertex, Edge and Face picking return stable component IDs.
 - [ ] Multi mode toggles multiple components and the highlights match selection.
+- [ ] Move, rotate and scale selected components along each local axis; undo each transform.
 - [ ] Extrude a single triangle and a connected two-triangle region.
 - [ ] Inset a selected triangle and multiple triangles.
 - [ ] Bevel one edge and multiple edges.
