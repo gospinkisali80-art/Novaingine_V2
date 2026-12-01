@@ -416,6 +416,23 @@ public final class EngineSurface extends GLSurfaceView
         queueEvent(() -> NativeBridge.nativeSetSelectedTransform(copy));
     }
 
+    public void getSelectedMaterial(java.util.function.Consumer<float[]> callback) {
+        queueEvent(() -> {
+            float[] values = NativeBridge.nativeGetSelectedMaterial();
+            if (callback != null) post(() -> callback.accept(values));
+        });
+    }
+
+    public void setSelectedMaterial(float red, float green, float blue,
+                                    float roughness, float metallic,
+                                    java.util.function.Consumer<Boolean> callback) {
+        queueEvent(() -> {
+            boolean result = NativeBridge.nativeSetSelectedMaterial(
+                    red, green, blue, roughness, metallic);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
     public void beginTransformEdit() {
         queueEvent(() -> NativeBridge.nativeBeginTransformEdit());
     }
