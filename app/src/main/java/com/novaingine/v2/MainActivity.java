@@ -614,6 +614,19 @@ public final class MainActivity extends Activity
         openGlbPicker();
     }
 
+    public void saveProjectFromMeshy3D() {
+        if (playMode) {
+            android.widget.Toast.makeText(this, "Stop Play Mode before saving the editor project.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File destination = activeProjectScene != null ? activeProjectScene : sceneFile();
+        engineSurface.saveSceneAsync(destination.getAbsolutePath(), saved ->
+                android.widget.Toast.makeText(this,
+                        saved ? "Meshy3D project saved" : "Save busy or failed; try again.",
+                        android.widget.Toast.LENGTH_SHORT).show());
+    }
+
     private void openGlbPicker() {
         closeToolsDrawer();
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
