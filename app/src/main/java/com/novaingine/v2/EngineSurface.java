@@ -221,12 +221,18 @@ public final class EngineSurface extends GLSurfaceView
     }
 
     public void setEnginePaused(boolean paused) {
-
         enginePaused = paused;
+        queueEvent(() -> NativeBridge.nativeSetPaused(paused));
+    }
 
-        queueEvent(() ->
-                NativeBridge.nativeSetPaused(paused)
-        );
+    public void beginPlayMode() {
+        enginePaused = false;
+        queueEvent(() -> NativeBridge.nativeBeginPlayMode());
+    }
+
+    public void endPlayMode() {
+        enginePaused = false;
+        queueEvent(NativeBridge::nativeEndPlayMode);
     }
 
     public void setJoystick(
