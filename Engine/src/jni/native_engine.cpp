@@ -255,6 +255,7 @@ nova::glb::Asset buildGLBAsset(const cgltf_data* data, const std::string& path) 
     for(cgltf_size i=0;i<data->nodes_count;++i) {
         const cgltf_node& src=data->nodes[i];
         nova::glb::NodePose& node=asset.nodes[i];
+        node.name=src.name?src.name:("Node "+std::to_string(i));
         node.parent=glbNodeIndex(data,src.parent);
         float local[16]{};
         cgltf_node_transform_local(&src,local);
@@ -334,7 +335,7 @@ void writeGLBAssets(std::ostream& file) {
              << asset.playing << " " << asset.nodes.size() << " " << asset.clips.size()
              << " " << asset.meshes.size() << "\n";
         for(const auto& node:asset.nodes) {
-            file << node.parent << " " << node.matrixMode << " "
+            file << std::quoted(node.name) << " " << node.parent << " " << node.matrixMode << " "
                  << node.translation.x << " " << node.translation.y << " " << node.translation.z << " "
                  << node.scale.x << " " << node.scale.y << " " << node.scale.z << " "
                  << node.rotation[0] << " " << node.rotation[1] << " "
@@ -392,7 +393,7 @@ void writeGLBAssets(std::ostream& file) {
     }
 }
 
-bool readGLBAssets(std::istream& file, std::vector<nova::glb::Asset>& assets) {
+bool readGLBAssets(std::istream& file, std::vector<nova::glb::Asset>& assets, bool hasNodeNames) {
     size_t assetCount=0;
     if(!(file>>assetCount) || assetCount>100) return false;
     assets.clear();
@@ -410,6 +411,7 @@ bool readGLBAssets(std::istream& file, std::vector<nova::glb::Asset>& assets) {
         if(nodeCount==0 && meshCount>0) return false;
         asset.nodes.resize(nodeCount);
         for(auto& node:asset.nodes) {
+            if(hasNodeNames && !(file>>std::quoted(node.name))) return false;
             if(!(file>>node.parent>>node.matrixMode) ||
                node.parent<-1 || (node.parent>=0 && static_cast<size_t>(node.parent)>=nodeCount))
                 return false;
@@ -1515,7 +1517,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file) return JNI_FALSE;
     file << std::setprecision(9);
-    file << "NOVA_PROJECT 3\n";
+    file << "NOVA_PROJECT 4\n";
     file << gScene.objectCount() << " " << gScene.selectedId() << " "
          << gSculptMeshId << "\n";
     file << gCamera.position.x << " " << gCamera.position.y << " " << gCamera.position.z << " "
@@ -1615,8 +1617,9 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     uint32_t selectedId = 0, sculptMeshId = 0;
     if (!(file >> magic >> version)) return JNI_FALSE;
     const bool legacy = magic == "NOVA_SCENE" && version == 1;
-    const bool current = magic == "NOVA_PROJECT" && (version == 2 || version == 3);
-    const bool projectV3 = magic == "NOVA_PROJECT" && version == 3;
+    const bool current = magic == "NOVA_PROJECT" && (version >= 2 && version <= 4);
+    const bool projectHasGLB = magic == "NOVA_PROJECT" && (version == 3 || version == 4);
+    const bool projectV4 = magic == "NOVA_PROJECT" && version == 4;
     if (!legacy && !current) return JNI_FALSE;
     if (!(file >> objectCount) || objectCount > 10000) return JNI_FALSE;
     if (current && !(file >> selectedId >> sculptMeshId)) return JNI_FALSE;
@@ -1766,8 +1769,8 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     }
 
     std::vector<nova::glb::Asset> loadedGLBAssets;
-    if (projectV3) {
-        if (!readGLBAssets(file, loadedGLBAssets)) return JNI_FALSE;
+    if (projectHasGLB) {
+        if (!readGLBAssets(file, loadedGLBAssets, projectV4)) return JNI_FALSE;
         for (const auto& asset : loadedGLBAssets)
             for (const auto& binding : asset.meshes)
                 if (loadedScene.find(binding.objectId) == nullptr) return JNI_FALSE;
