@@ -6,6 +6,11 @@ on:
     branches:
       - main
       - master
+      - meshy3d-modeling-sculpt-stability
+  pull_request:
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
