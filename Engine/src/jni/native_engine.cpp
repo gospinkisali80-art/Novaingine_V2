@@ -153,6 +153,7 @@ void updateGLBAssets(float deltaTime, bool advanceTime) {
         const nova::glb::AnimationClip* clip=nullptr;
         if (asset.activeClip>=0 && static_cast<size_t>(asset.activeClip)<asset.clips.size())
             clip=&asset.clips[static_cast<size_t>(asset.activeClip)];
+        if (advanceTime && (!clip || !asset.playing || clip->duration<=1e-6f)) continue;
         if (advanceTime && asset.playing && clip && clip->duration>1e-6f) {
             asset.time=std::fmod(std::max(0.0f,asset.time+deltaTime),clip->duration);
         }
@@ -1969,8 +1970,8 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         gRenderer.releaseAllMeshes();
         return 0;
     }
-    NOVA_LOG("Imported GLB: meshes=%zu, nodes=%zu, clips=%zu, skinBindings=%zu",
-        imported,data?0:0,gGLBAssets.back().clips.size(),gGLBAssets.back().meshes.size());
+    NOVA_LOG("Imported GLB: meshes=%zu, nodes=%zu, clips=%zu, skin/morph bindings=%zu",
+        imported,gGLBAssets.back().nodes.size(),gGLBAssets.back().clips.size(),gGLBAssets.back().meshes.size());
     return static_cast<jint>(imported);
 }
 JNIEXPORT jint JNICALL
