@@ -352,6 +352,37 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    // Drag placement uses a camera-facing plane through the selected object's
+    // initial position. Coordinates are translated from the Meshy3D overlay
+    // to this GLSurfaceView, and all native work stays on the GL thread.
+    public void beginObjectPlacementFromView(float x, float y, View sourceView,
+                                              java.util.function.Consumer<Boolean> callback) {
+        int[] source = new int[2];
+        int[] target = new int[2];
+        if (sourceView != null) sourceView.getLocationOnScreen(source);
+        getLocationOnScreen(target);
+        final float sx = x + source[0] - target[0];
+        final float sy = y + source[1] - target[1];
+        queueEvent(() -> {
+            boolean result = NativeBridge.nativeBeginObjectDrag(sx, sy);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void updateObjectPlacementFromView(float x, float y, View sourceView) {
+        int[] source = new int[2];
+        int[] target = new int[2];
+        if (sourceView != null) sourceView.getLocationOnScreen(source);
+        getLocationOnScreen(target);
+        final float sx = x + source[0] - target[0];
+        final float sy = y + source[1] - target[1];
+        queueEvent(() -> NativeBridge.nativeUpdateObjectDrag(sx, sy));
+    }
+
+    public void endObjectPlacement() {
+        queueEvent(NativeBridge::nativeEndObjectDrag);
+    }
+
     public void modelSelectedComponents(int operation, float amount,
                                          java.util.function.IntConsumer callback) {
         queueEvent(() -> {
