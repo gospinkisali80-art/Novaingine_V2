@@ -3106,16 +3106,23 @@ Java_com_novaingine_v2_NativeBridge_nativePickMeshComponent(
         ? static_cast<int>(nova::MeshModeling::coplanarFaceRepresentative(
               found->second, static_cast<size_t>(selectedFace)))
         : selectedFace;
+    const float baryW = 1.0f - bestU - bestV;
     if (mode == 0) {
-        const float w = 1.0f - bestU - bestV;
+        // Do not select an arbitrary triangle corner when the user taps the
+        // middle of a face. Require the cursor to be close to a real vertex.
+        const float nearestWeight = std::max({baryW, bestU, bestV});
+        if (nearestWeight < 0.70f) return -1;
         const size_t k = static_cast<size_t>(selectedFace) * 3;
-        const int corner = (w >= bestU && w >= bestV) ? 0 : ((bestU >= bestV) ? 1 : 2);
+        const int corner = (baryW >= bestU && baryW >= bestV) ? 0 : ((bestU >= bestV) ? 1 : 2);
         component = static_cast<int>(indices[k + static_cast<size_t>(corner)]);
     } else if (mode == 1) {
-        const float w = 1.0f - bestU - bestV;
+        // Edge picking is constrained to a band near the corresponding edge;
+        // tapping the middle of a triangle must not silently pick an edge.
         const float dAB = std::fabs(bestV);
-        const float dBC = std::fabs(w);
+        const float dBC = std::fabs(baryW);
         const float dCA = std::fabs(bestU);
+        const float nearestEdgeWeight = std::min({dAB, dBC, dCA});
+        if (nearestEdgeWeight > 0.16f) return -1;
         const int localEdge = (dAB <= dBC && dAB <= dCA) ? 0 : ((dBC <= dCA) ? 1 : 2);
         const size_t k = static_cast<size_t>(selectedFace) * 3;
         component = nova::MeshModeling::findUniqueEdgeIndex(
