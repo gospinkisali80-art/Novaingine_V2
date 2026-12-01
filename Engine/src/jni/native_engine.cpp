@@ -410,19 +410,24 @@ void updateMeshComponentHighlight() {
         std::unordered_map<uint64_t, int> edgeUses;
         edgeDirections.reserve(gMeshComponentSelection.size() * 3);
         edgeUses.reserve(gMeshComponentSelection.size() * 3);
+        std::vector<uint8_t> regionFaceVisited(indices.size() / 3, 0);
         for (int raw : gMeshComponentSelection) {
-            if (raw < 0) continue;
-            const size_t k = static_cast<size_t>(raw) * 3;
-            if (k + 2 >= indices.size()) continue;
-            const uint32_t tri[3] = {indices[k], indices[k + 1], indices[k + 2]};
-            if (tri[0] >= vertices.size() || tri[1] >= vertices.size() ||
-                tri[2] >= vertices.size()) continue;
-            for (int e = 0; e < 3; ++e) {
-                const uint32_t a = tri[e], b = tri[(e + 1) % 3];
-                const uint64_t key = nova::MeshModeling::edgeKey(a, b);
-                ++edgeUses[key];
-                if (edgeDirections.find(key) == edgeDirections.end())
-                    edgeDirections.emplace(key, std::make_pair(a, b));
+            if (raw < 0 || static_cast<size_t>(raw) >= regionFaceVisited.size()) continue;
+            const auto region = nova::MeshModeling::coplanarFaceRegion(mesh, static_cast<size_t>(raw));
+            for (size_t face : region) {
+                if (face >= regionFaceVisited.size() || regionFaceVisited[face]) continue;
+                regionFaceVisited[face] = 1;
+                const size_t k = face * 3;
+                const uint32_t tri[3] = {indices[k], indices[k + 1], indices[k + 2]};
+                if (tri[0] >= vertices.size() || tri[1] >= vertices.size() ||
+                    tri[2] >= vertices.size()) continue;
+                for (int e = 0; e < 3; ++e) {
+                    const uint32_t a = tri[e], b = tri[(e + 1) % 3];
+                    const uint64_t key = nova::MeshModeling::edgeKey(a, b);
+                    ++edgeUses[key];
+                    if (edgeDirections.find(key) == edgeDirections.end())
+                        edgeDirections.emplace(key, std::make_pair(a, b));
+                }
             }
         }
         for (const auto& entry : edgeUses) {
@@ -2852,11 +2857,26 @@ Java_com_novaingine_v2_NativeBridge_nativeModelSelectedComponents(
     const int operation = std::clamp(static_cast<int>(operationValue), 0, 2);
     const float amount = std::clamp(static_cast<float>(amountValue), 0.001f, 2.0f);
     std::vector<size_t> components;
-    components.reserve(gMeshComponentSelection.size());
-    for (int index : gMeshComponentSelection) {
-        if (index < 0) return -6;
-        components.push_back(static_cast<size_t>(index));
+    if (gMeshComponentMode == 2) {
+        std::vector<uint8_t> selectedTriangles(found->second.triangleCount(), 0);
+        for (int index : gMeshComponentSelection) {
+            if (index < 0 || static_cast<size_t>(index) >= selectedTriangles.size()) return -6;
+            const auto region = nova::MeshModeling::coplanarFaceRegion(
+                found->second, static_cast<size_t>(index));
+            for (size_t face : region) {
+                if (face < selectedTriangles.size()) selectedTriangles[face] = 1;
+            }
+        }
+        for (size_t face = 0; face < selectedTriangles.size(); ++face)
+            if (selectedTriangles[face]) components.push_back(face);
+    } else {
+        components.reserve(gMeshComponentSelection.size());
+        for (int index : gMeshComponentSelection) {
+            if (index < 0) return -6;
+            components.push_back(static_cast<size_t>(index));
+        }
     }
+    if (components.empty()) return -6;
 
     nova::Mesh edited = found->second;
     bool changed = false;
@@ -2969,7 +2989,10 @@ Java_com_novaingine_v2_NativeBridge_nativePickMeshComponent(
     }
     if (selectedFace < 0) return -1;
 
-    int component = selectedFace;
+    int component = mode == 2
+        ? static_cast<int>(nova::MeshModeling::coplanarFaceRepresentative(
+              found->second, static_cast<size_t>(selectedFace)))
+        : selectedFace;
     if (mode == 0) {
         const float w = 1.0f - bestU - bestV;
         const size_t k = static_cast<size_t>(selectedFace) * 3;
