@@ -79,6 +79,17 @@ std::atomic<uint32_t> gSculptJobsPending{0};
 
 
 
+void clearSculptQueue() {
+    std::lock_guard<std::mutex> lock(gSculptQueueMutex);
+    const uint32_t dropped = static_cast<uint32_t>(gSculptQueue.size());
+    gSculptQueue.clear();
+    if (dropped != 0) {
+        // Pending includes queued and currently executing jobs. Only subtract
+        // jobs still in the queue; the worker accounts for its active job.
+        gSculptJobsPending.fetch_sub(dropped, std::memory_order_acq_rel);
+    }
+}
+
 void startSculptWorker() {
     bool expected=false;
     if(!gSculptWorkerStarted.compare_exchange_strong(expected,true))return;
@@ -173,10 +184,7 @@ void restoreScene(const SceneSnapshot& snapshot) {
     }
     gRenderer.releaseAllMeshes();
     for (const auto& entry : gCustomMeshes) gRenderer.uploadMesh(entry.first, entry.second);
-    {
-        std::lock_guard<std::mutex> qlock(gSculptQueueMutex);
-        { const uint32_t dropped = static_cast<uint32_t>(gSculptQueue.size()); gSculptQueue.clear(); if (dropped) gSculptJobsPending.fetch_sub(dropped, std::memory_order_release); }
-    }
+    clearSculptQueue();
     {
         std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
         auto restored=gCustomMeshes.find(gSculptMeshId);
@@ -1617,7 +1625,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
             nova::SculptMesh::cubeSphere(shape == 8 ? std::min(128, density * 2) : density, 1.0f));
         if (!sculpt->toMesh(mesh)) return 0;
         sculpt->uploadChunks();
-        { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+        clearSculptQueue();
         std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
         gSculptMesh = std::move(sculpt);
         gSculptMeshId = 0;
@@ -1677,7 +1685,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
         sculpt->buildAdjacency();
         sculpt->buildChunks();
         sculpt->buildBVH();
-        { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+        clearSculptQueue();
         std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
         gSculptMesh = std::move(sculpt);
         gSculptMeshId = 0;
@@ -1726,7 +1734,7 @@ Java_com_novaingine_v2_NativeBridge_nativeEnterSculptMode(JNIEnv*, jclass) {
     gScene.clear();
     gCustomMeshes.clear();
     gSculptMasks.clear();
-    { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+    clearSculptQueue();
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(); }
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMaskDirty.store(false,std::memory_order_release);
@@ -2560,7 +2568,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(); }
-    { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+    clearSculptQueue();
     gSculptMeshDirty.store(false, std::memory_order_release);
     gSculptMaskDirty.store(false, std::memory_order_release);
     gSculptMeshId = 0;
@@ -2596,7 +2604,7 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(); }
-    { std::lock_guard<std::mutex> qlock(gSculptQueueMutex); gSculptQueue.clear(); }
+    clearSculptQueue();
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMeshId = 0;
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
