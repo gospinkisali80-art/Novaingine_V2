@@ -2633,6 +2633,10 @@ Java_com_novaingine_v2_NativeBridge_nativeModelSelectedMesh(
     const uint32_t id = gScene.selectedId();
     auto found = gCustomMeshes.find(id);
     if (id == 0 || found == gCustomMeshes.end()) return -1;
+    // MeshModeling edits the render mesh directly. The active sculpt surface
+    // has a separate CPU-authoritative SculptMesh, so reject topology edits
+    // here until a topology-preserving SculptMesh rebuild is available.
+    if (gSculptMode && id == gSculptMeshId && gSculptMesh) return -5;
     const int operation = std::clamp(static_cast<int>(operationValue), 0, 6);
     const int element = std::clamp(static_cast<int>(elementIndex), 0, 300000);
     const float amount = std::clamp(static_cast<float>(amountValue), 0.001f, 5.0f);
