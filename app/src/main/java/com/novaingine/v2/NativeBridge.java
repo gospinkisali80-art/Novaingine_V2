@@ -123,6 +123,7 @@ public final class NativeBridge {
 
     public static native int nativeImportGlb(String path);
     public static native String[] nativeGetGLBAnimations();
+    public static native String[] nativeGetGLBAssets();
     public static native String[] nativeGetGLBSkeleton(int assetIndex);
     public static native String[] nativeGetGLBMorphTargets(int assetIndex, int bindingIndex);
     public static native boolean nativeSetGLBMorphWeight(int assetIndex, int bindingIndex, int targetIndex, float weight);
