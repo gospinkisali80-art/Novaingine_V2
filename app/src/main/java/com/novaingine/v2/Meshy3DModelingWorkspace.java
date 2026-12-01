@@ -61,8 +61,7 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         title.setGravity(Gravity.CENTER);
         top.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
 
-        status = text("FACE MODE  •  Select a mesh component in the viewport.", 11, Color.WHITE, false);
-
+        status = text("FACE MODE  •  Select a planar mesh region in the viewport.", 11, Color.WHITE, false);
 
         multiButton = button("MULTI: OFF", 86);
         top.addView(multiButton);
@@ -154,7 +153,7 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         work.addView(right, new LinearLayout.LayoutParams(dp(178), LayoutParams.MATCH_PARENT));
 
         right.addView(text("SELECTION", 10, ACCENT, true));
-        TextView help = text("Vertex: points\nEdge: shared mesh edges\nFace: triangle components\n\nMulti mode toggles components on/off.", 10, 0xFFD0D7E1, false);
+        TextView help = text("Vertex: mesh points\nEdge: shared mesh edges\nFace: connected planar regions\n\nMulti mode toggles components on/off.", 10, 0xFFD0D7E1, false);
         help.setPadding(0, dp(6), 0, dp(12));
         right.addView(help);
         right.addView(text("EDIT OPERATIONS", 10, ACCENT, true));
