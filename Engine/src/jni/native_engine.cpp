@@ -186,14 +186,18 @@ void updateGLBAssets(float deltaTime, bool advanceTime) {
             if (original.empty()) continue;
             const nova::Mat4& meshWorld=world[binding.node];
             std::vector<nova::Mat4> jointMatrices;
+            std::vector<nova::Mat4> jointNormalMatrices;
             jointMatrices.reserve(binding.jointNodes.size());
+            jointNormalMatrices.reserve(binding.jointNodes.size());
             for(size_t j=0;j<binding.jointNodes.size();++j) {
                 const int jointNode=binding.jointNodes[j];
                 if(jointNode<0 || static_cast<size_t>(jointNode)>=world.size() ||
                    j>=binding.inverseBindMatrices.size()) jointMatrices.emplace_back();
                 else jointMatrices.push_back(nova::glb::multiply(
                     world[static_cast<size_t>(jointNode)],binding.inverseBindMatrices[j]));
+                jointNormalMatrices.push_back(nova::glb::inverseTranspose(jointMatrices.back()));
             }
+            const nova::Mat4 meshNormalMatrix=nova::glb::inverseTranspose(meshWorld);
             const std::vector<float>& morphWeights=pose[binding.node].morphWeights;
             for(size_t vi=0;vi<original.size();++vi) {
                 nova::Vec3 p=original[vi].position;
@@ -215,7 +219,7 @@ void updateGLBAssets(float deltaTime, bool advanceTime) {
                         const uint32_t ji=influence.joints[k];
                         if(w<=1e-8f || ji>=jointMatrices.size()) continue;
                         sp=sp+nova::glb::transformPoint(jointMatrices[ji],p)*w;
-                        sn=sn+nova::glb::transformVector(jointMatrices[ji],n)*w;
+                        sn=sn+nova::glb::transformVector(jointNormalMatrices[ji],n)*w;
                         sum+=w;
                     }
                     if(sum>1e-6f) {
@@ -226,7 +230,7 @@ void updateGLBAssets(float deltaTime, bool advanceTime) {
                 }
                 if(!skinned) {
                     p=nova::glb::transformPoint(meshWorld,p);
-                    n=nova::normalize(nova::glb::transformVector(meshWorld,n));
+                    n=nova::normalize(nova::glb::transformVector(meshNormalMatrix,n));
                 } else {
                     n=nova::normalize(n);
                 }
