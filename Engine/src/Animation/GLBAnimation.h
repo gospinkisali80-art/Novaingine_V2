@@ -14,6 +14,7 @@ namespace nova {
 namespace glb {
 
 struct NodePose {
+    std::string name;
     int parent = -1;
     bool matrixMode = false;
     Mat4 localMatrix;
@@ -185,7 +186,7 @@ inline std::vector<float> sampleTrack(const AnimationTrack& track, float time) {
         return out;
     }
     size_t right=1;
-    while(right<keys && track.times[right]<time) ++right;
+    while(right<keys && track.times[right]<=time) ++right;
     const size_t left=right-1;
     const float t0=track.times[left], t1=track.times[right];
     const float dt=std::max(1e-8f,t1-t0);
