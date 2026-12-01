@@ -315,6 +315,37 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    // The modelling overlay is a sibling of this SurfaceView. Convert its
+    // touch point into SurfaceView coordinates before ray-picking.
+    public void pickMeshComponentFromView(float x, float y, View sourceView, int mode,
+                                          java.util.function.IntConsumer callback) {
+        int[] source = new int[2];
+        int[] target = new int[2];
+        if (sourceView != null) sourceView.getLocationOnScreen(source);
+        getLocationOnScreen(target);
+        final float sx = x + source[0] - target[0];
+        final float sy = y + source[1] - target[1];
+        queueEvent(() -> {
+            NativeBridge.nativeSelect(sx, sy);
+            int result = NativeBridge.nativePickMeshComponent(sx, sy, mode);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void setComponentSelection(int mode, int[] elementIndexes) {
+        final int[] copy = elementIndexes == null ? new int[0] : elementIndexes.clone();
+        queueEvent(() -> NativeBridge.nativeSetComponentSelection(mode, copy));
+    }
+
+    public void modelSelectedMeshBatch(int operation, int[] elementIndexes, float amount,
+                                       java.util.function.IntConsumer callback) {
+        final int[] copy = elementIndexes == null ? new int[0] : elementIndexes.clone();
+        queueEvent(() -> {
+            int result = NativeBridge.nativeModelSelectedMeshBatch(operation, copy, amount);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
     public void sculptSelectedMesh(float x, float y, float z, float radius, float strength, int mode, boolean symmetry, java.util.function.IntConsumer callback) {
         queueEvent(() -> {
             int result = NativeBridge.nativeSculptSelectedMesh(x, y, z, radius, strength, mode, symmetry);
