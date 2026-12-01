@@ -22,20 +22,26 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
     private final Activity activity;
     private final EngineSurface engine;
     private final Runnable onExit;
+    private final Runnable onPlay;
     private final TextView status;
     private final TextView multiButton;
     private final TextView vertexButton;
     private final TextView edgeButton;
     private final TextView faceButton;
+    private final TextView placeButton;
+    private final TextView instruction;
     private int componentMode = 2;
     private int selectedCount;
     private boolean multiSelect;
+    private boolean placementMode;
+    private boolean placementPointerActive;
 
-    public Meshy3DModelingWorkspace(Activity activity, EngineSurface engine, Runnable onExit) {
+    public Meshy3DModelingWorkspace(Activity activity, EngineSurface engine, Runnable onExit, Runnable onPlay) {
         super(activity);
         this.activity = activity;
         this.engine = engine;
         this.onExit = onExit;
+        this.onPlay = onPlay;
         setBackgroundColor(Color.TRANSPARENT);
 
         engine.setSculptOptions(false, 0, 0.18f, 0.12f, 0.5f, 0, false, 1.0f);
@@ -54,15 +60,33 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         root.addView(top, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, dp(46)));
 
-        TextView home = button("BACK", 54);
+        TextView home = button("NOVA", 54);
         top.addView(home);
-        home.setOnClickListener(v -> this.onExit.run());
+        home.setOnClickListener(v -> {
+            engine.endObjectPlacement();
+            this.onExit.run();
+        });
+
+        TextView play = button("PLAY", 54);
+        top.addView(play);
+        play.setOnClickListener(v -> {
+            engine.endObjectPlacement();
+            this.onPlay.run();
+        });
 
         TextView title = text("MESHY3D  /  EDIT MODE", 12, Color.WHITE, true);
         title.setGravity(Gravity.CENTER);
         top.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
 
         status = text("FACE MODE  •  Select a planar mesh region in the viewport.", 11, Color.WHITE, false);
+
+        TextView sceneObjectsButton = button("OBJECTS", 68);
+        top.addView(sceneObjectsButton);
+        sceneObjectsButton.setOnClickListener(v -> showSceneObjectPicker());
+
+        placeButton = button("DRAG OFF", 76);
+        top.addView(placeButton);
+        placeButton.setOnClickListener(v -> togglePlacementMode());
 
         multiButton = button("MULTI: OFF", 86);
         top.addView(multiButton);
@@ -109,7 +133,7 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         viewportTouch.setBackgroundColor(Color.TRANSPARENT);
         work.addView(viewportTouch, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
 
-        TextView instruction = text("TAP THE MESH TO SELECT\nTwo fingers: orbit / zoom", 12, 0xFFB8C2CF, true);
+        instruction = text("TAP THE MESH TO SELECT\nTwo fingers: orbit / zoom", 12, 0xFFB8C2CF, true);
         instruction.setGravity(Gravity.CENTER);
         instruction.setAlpha(0.72f);
         viewportTouch.addView(instruction, new FrameLayout.LayoutParams(
@@ -125,12 +149,45 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         status.setClickable(false);
 
         viewportTouch.setOnTouchListener((view, event) -> {
+            int action = event.getActionMasked();
             if (event.getPointerCount() >= 2) {
+                if (placementPointerActive) {
+                    placementPointerActive = false;
+                    engine.endObjectPlacement();
+                }
                 forwardCameraGesture(event, viewportTouch);
                 status.setText("Camera navigation: pinch to zoom and drag two fingers to pan.");
                 return true;
             }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+
+            if (placementMode) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    placementPointerActive = true;
+                    engine.beginObjectPlacementFromView(event.getX(), event.getY(), viewportTouch,
+                            started -> {
+                                if (!started) {
+                                    placementPointerActive = false;
+                                    status.setText("Choose a scene object with OBJECTS, then drag it in the viewport.");
+                                }
+                            });
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_MOVE && placementPointerActive) {
+                    engine.updateObjectPlacementFromView(event.getX(), event.getY(), viewportTouch);
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if (placementPointerActive) {
+                        placementPointerActive = false;
+                        engine.endObjectPlacement();
+                        status.setText("Object placement finished. It remains in the shared Novaingine scene.");
+                    }
+                    return true;
+                }
+                return true;
+            }
+
+            if (action == MotionEvent.ACTION_UP) {
                 final float x = event.getX();
                 final float y = event.getY();
                 engine.pickMeshComponentFromView(x, y, viewportTouch, componentMode,
@@ -178,11 +235,60 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         note.setPadding(0, dp(12), 0, 0);
         right.addView(note);
 
-        TextView footer = text("EDIT MODE   •   V / E / F   •   SCULPT IS A SEPARATE WORKSPACE", 10, 0xFFB8C2CF, true);
+        TextView footer = text("SHARED NOVA SCENE   •   DRAG ON TO PLACE OBJECTS   •   V / E / F", 10, 0xFFB8C2CF, true);
         footer.setGravity(Gravity.CENTER);
         footer.setBackgroundColor(0xF0181B20);
         root.addView(footer, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, dp(28)));
+    }
+
+    private void togglePlacementMode() {
+        placementMode = !placementMode;
+        placeButton.setText(placementMode ? "DRAG ON" : "DRAG OFF");
+        placeButton.setTextColor(placementMode ? ACCENT : Color.WHITE);
+        instruction.setText(placementMode
+                ? "DRAG THE SELECTED OBJECT\nOne finger: place  •  Two fingers: orbit / zoom"
+                : "TAP THE MESH TO SELECT\nTwo fingers: orbit / zoom");
+        if (!placementMode) {
+            placementPointerActive = false;
+            engine.endObjectPlacement();
+            status.setText("Component editing mode enabled.");
+        } else {
+            status.setText("Choose OBJECTS, then drag the selected object to position it in the shared scene.");
+        }
+    }
+
+    private void showSceneObjectPicker() {
+        String[] objects = engine.getSceneObjects();
+        if (objects == null || objects.length == 0) {
+            new AlertDialog.Builder(activity).setTitle("Shared Scene")
+                    .setMessage("There are no objects in this project scene yet.")
+                    .setPositiveButton("CLOSE", null).show();
+            return;
+        }
+        String[] labels = new String[objects.length];
+        int[] ids = new int[objects.length];
+        for (int i = 0; i < objects.length; i++) {
+            String row = objects[i] == null ? "" : objects[i];
+            int split = row.indexOf('|');
+            labels[i] = split < 0 ? row : row.substring(split + 1);
+            try { ids[i] = Integer.parseInt(split < 0 ? row : row.substring(0, split)); }
+            catch (NumberFormatException ignored) { ids[i] = 0; }
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("Novaingine Scene  •  " + objects.length + " objects")
+                .setItems(labels, (dialog, which) -> {
+                    if (ids[which] == 0) return;
+                    engine.selectObjectById(ids[which]);
+                    engine.clearComponentSelection();
+                    selectedCount = 0;
+                    engine.makeSelectedMeshEditable(result -> {
+                        if (result == 1) status.setText("Selected " + labels[which] + ". This is the same saved scene object used by Novaingine.");
+                        else status.setText("Selected " + labels[which] + ". Drag placement is available; mesh editing result: " + result + ".");
+                    });
+                })
+                .setNegativeButton("CLOSE", null)
+                .show();
     }
 
     private void forwardCameraGesture(MotionEvent event, View source) {
