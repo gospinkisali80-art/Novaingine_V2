@@ -110,6 +110,7 @@ public:
     void beginFrame();
     void render(Scene& scene, Camera& camera);
     void setSculptCursor(bool visible, const Vec3& point, const Vec3& normal, float radius);
+    void setComponentHighlightLines(const std::vector<RenderLine>& lines);
     void setComponentSelectionLines(std::vector<RenderLine> lines);
     void endFrame();
 
@@ -300,6 +301,7 @@ private:
     Vec3 sculptCursorPoint_;
     Vec3 sculptCursorNormal_{0.0f, 1.0f, 0.0f};
     float sculptCursorRadius_ = 0.18f;
+    std::vector<RenderLine> componentHighlightLines_;
 
     GLuint whiteTexture_ = 0;
 
