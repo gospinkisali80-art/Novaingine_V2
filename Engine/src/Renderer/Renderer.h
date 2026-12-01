@@ -110,6 +110,7 @@ public:
     void beginFrame();
     void render(Scene& scene, Camera& camera);
     void setSculptCursor(bool visible, const Vec3& point, const Vec3& normal, float radius);
+    void setComponentSelectionLines(std::vector<RenderLine> lines);
     void endFrame();
 
     bool uploadMesh(uint32_t objectId, const Mesh& mesh);
@@ -294,6 +295,7 @@ private:
     GLuint lineVBO_ = 0;
 
     std::vector<RenderLine> frameLines_;
+    std::vector<RenderLine> componentSelectionLines_;
     bool sculptCursorVisible_ = false;
     Vec3 sculptCursorPoint_;
     Vec3 sculptCursorNormal_{0.0f, 1.0f, 0.0f};
