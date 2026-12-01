@@ -141,6 +141,8 @@ public final class NativeBridge {
     public static native int nativeModelSelectedMesh(int operation, int elementIndex, float amount);
     // Component mode: 0 vertex, 1 edge, 2 face. Returns selected component index or -1.
     public static native int nativePickMeshComponent(float screenX, float screenY, int componentMode);
+    public static native void nativeSetComponentSelection(int componentMode, int[] elementIndexes);
+    public static native int nativeModelSelectedMeshBatch(int operation, int[] elementIndexes, float amount);
 
     public static native int nativeAddPrimitive(int primitive, String name, float x, float y, float z, float sx, float sy, float sz, float r, float g, float b);
 
