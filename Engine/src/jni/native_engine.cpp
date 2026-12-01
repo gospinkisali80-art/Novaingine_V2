@@ -2008,18 +2008,27 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         if(prim.indices && (prim.indices->count<3 || prim.indices->count>750000 ||
                             prim.indices->count%3!=0)) return;
 
+        std::vector<float> positions(count*3), normals, texcoords;
+        if(cgltf_accessor_unpack_floats(pos,positions.data(),positions.size())!=positions.size()) return;
+        if(norm) {
+            normals.resize(count*3);
+            if(norm->count<count || cgltf_accessor_unpack_floats(norm,normals.data(),normals.size())!=normals.size()) return;
+        }
+        if(uv) {
+            texcoords.resize(count*2);
+            if(uv->count<count || cgltf_accessor_unpack_floats(uv,texcoords.data(),texcoords.size())!=texcoords.size()) return;
+        }
         nova::Mesh mesh;
         mesh.reserve(count,prim.indices?static_cast<size_t>(prim.indices->count):count*3);
-        bool valid=true;
         for(size_t i=0;i<count;++i) {
-            cgltf_float p[3]={0,0,0},n[3]={0,1,0},t[2]={0,0};
-            if(!cgltf_accessor_read_float(pos,i,p,3)) { valid=false; break; }
-            if(norm && !cgltf_accessor_read_float(norm,i,n,3)) { valid=false; break; }
-            if(uv && !cgltf_accessor_read_float(uv,i,t,2)) { valid=false; break; }
-            mesh.addVertex(nova::Vertex(nova::Vec3(p[0],p[1],p[2]),
-                nova::normalize(nova::Vec3(n[0],n[1],n[2])),t[0],t[1]));
+            const size_t p=i*3, t=i*2;
+            const nova::Vec3 position(positions[p],positions[p+1],positions[p+2]);
+            const nova::Vec3 normal=norm
+                ?nova::normalize(nova::Vec3(normals[p],normals[p+1],normals[p+2]))
+                :nova::Vec3(0,1,0);
+            mesh.addVertex(nova::Vertex(position,normal,
+                uv?texcoords[t]:0.0f,uv?texcoords[t+1]:0.0f));
         }
-        if(!valid) return;
         if(prim.indices) {
             const size_t ic=static_cast<size_t>(prim.indices->count);
             for(size_t i=0;i<ic;i+=3) {
@@ -2090,28 +2099,39 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if(skinValid) {
                 if(!skin->inverse_bind_matrices)
                     for(auto& matrix:binding.inverseBindMatrices) matrix.identity();
-                const bool hasInfluences=jointSet[0] && weightSet[0];
-                if(hasInfluences) {
-                    binding.influences.resize(count);
-                    for(size_t vi=0;vi<count;++vi) {
-                        auto& influence=binding.influences[vi];
-                        size_t slot=0;
-                        for(int set=0;set<2;++set) {
-                            if(!jointSet[set] || !weightSet[set]) continue;
-                            cgltf_uint joints[4]={0,0,0,0};
-                            cgltf_float weights[4]={0,0,0,0};
-                            if(!cgltf_accessor_read_uint(jointSet[set],vi,joints,4) ||
-                               !cgltf_accessor_read_float(weightSet[set],vi,weights,4)) continue;
-                            for(int k=0;k<4 && slot<8;++k,++slot) {
-                                if(joints[k]>=binding.jointNodes.size() ||
-                                   !std::isfinite(weights[k]) || weights[k]<=0.0f) continue;
-                                influence.joints[slot]=joints[k];
-                                influence.weights[slot]=weights[k];
+                if(jointSet[0] && weightSet[0]) {
+                    std::vector<float> jointValues[2], weightValues[2];
+                    bool setsValid[2]={false,false};
+                    for(int set=0;set<2;++set) {
+                        if(!jointSet[set] || !weightSet[set] ||
+                           jointSet[set]->count<count || weightSet[set]->count<count) continue;
+                        jointValues[set].resize(count*4);
+                        weightValues[set].resize(count*4);
+                        setsValid[set]=
+                            cgltf_accessor_unpack_floats(jointSet[set],jointValues[set].data(),jointValues[set].size())==jointValues[set].size() &&
+                            cgltf_accessor_unpack_floats(weightSet[set],weightValues[set].data(),weightValues[set].size())==weightValues[set].size();
+                    }
+                    if(setsValid[0]) {
+                        binding.influences.resize(count);
+                        for(size_t vi=0;vi<count;++vi) {
+                            auto& influence=binding.influences[vi];
+                            size_t slot=0;
+                            for(int set=0;set<2;++set) {
+                                if(!setsValid[set]) continue;
+                                for(int k=0;k<4 && slot<8;++k,++slot) {
+                                    const float jointValue=jointValues[set][vi*4+static_cast<size_t>(k)];
+                                    const float weight=weightValues[set][vi*4+static_cast<size_t>(k)];
+                                    if(!std::isfinite(jointValue) || jointValue<0.0f ||
+                                       jointValue>=static_cast<float>(binding.jointNodes.size()) ||
+                                       !std::isfinite(weight) || weight<=0.0f) continue;
+                                    influence.joints[slot]=static_cast<uint32_t>(jointValue+0.5f);
+                                    influence.weights[slot]=weight;
+                                }
                             }
+                            float sum=0.0f;
+                            for(float weight:influence.weights) sum+=weight;
+                            if(sum>1e-8f) for(float& weight:influence.weights) weight/=sum;
                         }
-                        float sum=0.0f;
-                        for(float w:influence.weights) sum+=w;
-                        if(sum>1e-8f) for(float& w:influence.weights) w/=sum;
                     }
                 }
             } else {
