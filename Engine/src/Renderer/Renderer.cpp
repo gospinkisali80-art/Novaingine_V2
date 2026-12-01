@@ -1593,6 +1593,15 @@ void Renderer::renderScenePass(
     if (settings_.showWireframe || viewMode_ == 2) {
         renderWireframe(scene, camera);
     }
+
+    // Component highlights are drawn into the scene target so normal depth
+    // testing hides components behind the visible surface.
+    if (!componentSelectionLines_.empty()) {
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        drawLines(componentSelectionLines_, camera);
+        glDepthMask(GL_TRUE);
+    }
 }
 
 void Renderer::renderSelectionMask(
@@ -1869,6 +1878,10 @@ void Renderer::setSculptCursor(bool visible, const Vec3& point, const Vec3& norm
     sculptCursorNormal_ = normalize(normal);
     if (length(sculptCursorNormal_) < 0.0001f) sculptCursorNormal_ = Vec3(0.0f, 1.0f, 0.0f);
     sculptCursorRadius_ = std::clamp(radius, 0.005f, 5.0f);
+}
+
+void Renderer::setComponentSelectionLines(std::vector<RenderLine> lines) {
+    componentSelectionLines_ = std::move(lines);
 }
 
 void Renderer::render(Scene& scene, Camera& camera) {
