@@ -1650,6 +1650,49 @@ Java_com_novaingine_v2_NativeBridge_nativeSetSelectedTransform(
 }
 
 
+JNIEXPORT jfloatArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetSelectedMaterial(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    const nova::SceneObject* object = gScene.selected();
+    const jfloat values[5] = {
+        object ? object->material.baseColor.x : 1.0f,
+        object ? object->material.baseColor.y : 1.0f,
+        object ? object->material.baseColor.z : 1.0f,
+        object ? object->material.roughness : 0.6f,
+        object ? object->material.metallic : 0.0f
+    };
+    jfloatArray result = env->NewFloatArray(5);
+    if (result) env->SetFloatArrayRegion(result, 0, 5, values);
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetSelectedMaterial(
+    JNIEnv*, jclass, jfloat red, jfloat green, jfloat blue,
+    jfloat roughness, jfloat metallic
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized) return JNI_FALSE;
+    nova::SceneObject* object = gScene.selected();
+    if (!object) return JNI_FALSE;
+    if (!std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue) ||
+        !std::isfinite(roughness) || !std::isfinite(metallic)) return JNI_FALSE;
+
+    const nova::Vec3 baseColor(
+        std::clamp(static_cast<float>(red), 0.0f, 1.0f),
+        std::clamp(static_cast<float>(green), 0.0f, 1.0f),
+        std::clamp(static_cast<float>(blue), 0.0f, 1.0f));
+    const float safeRoughness = std::clamp(static_cast<float>(roughness), 0.04f, 1.0f);
+    const float safeMetallic = std::clamp(static_cast<float>(metallic), 0.0f, 1.0f);
+
+    recordUndo();
+    object->material.baseColor = baseColor;
+    object->material.roughness = safeRoughness;
+    object->material.metallic = safeMetallic;
+    object->color = nova::Color(baseColor.x, baseColor.y, baseColor.z, object->color.a);
+    return JNI_TRUE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeBeginTransformEdit(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(engineMutex);
