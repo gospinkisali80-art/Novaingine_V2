@@ -163,11 +163,6 @@ public:
         return region.empty() ? seedFace : region.front();
     }
 
-    static size_t coplanarFaceRepresentative(const Mesh& mesh, size_t seedFace) {
-        const auto region = coplanarFaceRegion(mesh, seedFace);
-        return region.empty() ? seedFace : region.front();
-    }
-
     static int findUniqueEdgeIndex(const Mesh& mesh, uint32_t a, uint32_t b) {
         const uint64_t wanted = edgeKey(a, b);
         const auto edges = uniqueEdges(mesh);
