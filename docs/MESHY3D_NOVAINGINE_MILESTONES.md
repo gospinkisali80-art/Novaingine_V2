@@ -10,6 +10,24 @@ This document is the engineering scope for the requested large upgrade. It separ
 4. **Project data is preserved.** The existing .nova format writes custom mesh vertices, triangle indices and masks. Mesh edits must participate in the custom-mesh undo snapshot.
 5. **Mobile performance is a constraint.** Heavy mesh work must be bounded, and selection rendering must remain depth-tested.
 
+## Unified Creator integration milestone
+
+Meshy3D and Novaingine now operate on the same live native scene inside one Activity and one `EngineSurface`; they do not maintain parallel object copies. The shared scene object ID is the selection/handoff identity, and the existing `.nova` project serializer remains the editable source of truth.
+
+The Meshy3D workspace now adds a scene-object picker that selects objects from that shared scene and prepares supported objects as editable meshes. Its `DRAG ON` placement mode sends touch coordinates through `EngineSurface.queueEvent` to native code. The selected object is translated on a camera-facing plane through its starting position, so the user can drag it around the viewport without changing its depth relative to the current view. Drag start creates one scene undo snapshot; move samples do not flood the undo stack. Switching back with `NOVA` returns to the same scene, not a duplicate or an export/import copy.
+
+The next seven integration phases are tracked separately:
+
+1. Shared project/session and stable object identity — existing native scene and `.nova` persistence are reused; formal asset GUIDs and project database migration are future work.
+2. Meshy3D-to-Novaingine placement and live handoff — shared object picker and touch-drag placement are now implemented; device testing remains.
+3. Unified asset browser and import/export — extend shared asset metadata, GLB import/export, thumbnails and material/texture references.
+4. Complete modelling and sculpt authoring — polygon-aware topology, reliable transform gizmos, safe sculpt/topology synchronization, UVs and modifier stack.
+5. Animation and character assembly — skeletons, skinning, keyframes, clips and multi-part character assemblies.
+6. Game-world authoring — physics/collision authoring, gameplay components, visual scripting, audio and navigation.
+7. Play Mode and release safety — runtime/editor state isolation, save/reopen regression, device profiling and APK validation.
+
+These are seven staged phases. Only the shared-scene reuse and first drag-placement slice are implemented in this commit; the rest are not marked complete.
+
 ## Workstreams
 
 | # | Workstream | Current implementation status |
