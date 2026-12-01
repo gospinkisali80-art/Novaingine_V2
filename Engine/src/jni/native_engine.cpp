@@ -2193,10 +2193,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         gScene.deselect();
     }
     cgltf_free(data);
-    if(!imported) {
-        gRenderer.releaseAllMeshes();
-        return 0;
-    }
+    if(!imported) return 0;
     NOVA_LOG("Imported GLB: meshes=%zu, nodes=%zu, clips=%zu, skin/morph bindings=%zu",
         imported,gGLBAssets.back().nodes.size(),gGLBAssets.back().clips.size(),gGLBAssets.back().meshes.size());
     return static_cast<jint>(imported);
