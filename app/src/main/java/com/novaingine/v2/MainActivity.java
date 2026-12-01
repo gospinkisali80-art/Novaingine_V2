@@ -63,7 +63,7 @@ public final class MainActivity extends Activity
     private final Runnable autoSaveTask = new Runnable() {
         @Override public void run() {
             if (activeProjectScene == null || engineSurface == null) return;
-            engineSurface.saveSceneAsync(activeProjectScene.getAbsolutePath(), saved -> {
+            if (!playMode) engineSurface.saveSceneAsync(activeProjectScene.getAbsolutePath(), saved -> {
                 if (statisticsText != null) statisticsText.setText(saved
                         ? "NOVAINGINE V2  |  AUTO-SAVED" : "NOVAINGINE V2  |  SAVE RETRY");
             });
@@ -787,7 +787,7 @@ public final class MainActivity extends Activity
             meshy3DModelingWorkspace = new Meshy3DModelingWorkspace(
                     this, engineSurface, this::closeMeshy3DModeling,
                     () -> {
-                        closeMeshy3DModeling();
+                        closeMeshy3DModeling(false);
                         onTogglePlay();
                     });
             rootLayout.addView(meshy3DModelingWorkspace, new FrameLayout.LayoutParams(
@@ -797,9 +797,13 @@ public final class MainActivity extends Activity
     }
 
     private void closeMeshy3DModeling() {
+        closeMeshy3DModeling(true);
+    }
+
+    private void closeMeshy3DModeling(boolean saveProject) {
         if (meshy3DModelingWorkspace == null) return;
         engineSurface.setModelingMode(false);
-        if (activeProjectScene != null) {
+        if (saveProject && activeProjectScene != null) {
             engineSurface.saveSceneAsync(activeProjectScene.getAbsolutePath(), null);
         }
         rootLayout.removeView(meshy3DModelingWorkspace);
@@ -1353,6 +1357,7 @@ public final class MainActivity extends Activity
         playMode = !playMode;
         if (playMode) {
             closeToolsDrawer();
+            engineSurface.beginPlayMode();
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(true);
             editorToolbar.setVisibility(View.GONE);
@@ -1380,8 +1385,8 @@ public final class MainActivity extends Activity
             }
             playStopButton.setVisibility(View.VISIBLE);
         } else {
+            engineSurface.endPlayMode();
             engineSurface.setEnginePaused(false);
-            engineSurface.setPhysicsEnabled(false);
             editorToolbar.setVisibility(View.VISIBLE);
             if (editorPanels != null) editorPanels.setVisibility(View.VISIBLE);
             statisticsText.setText("NOVAINGINE V2  |  VIEWPORT");
