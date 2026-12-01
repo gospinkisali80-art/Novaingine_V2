@@ -71,9 +71,14 @@ public:
     // Return the connected, nearly coplanar triangle region containing seedFace.
     // This gives triangulated quads and other planar patches one practical Edit
     // Mode face selection unit, while preserving curved surface triangles.
-    static std::vector<size_t> coplanarFaceRegion(const Mesh& mesh, size_t seedFace) {
+    // Resolve one or many selected triangle seeds into the union of their
+    // connected coplanar regions. The edge-to-face adjacency is built once,
+    // which keeps large mobile multi-selections from rescanning the whole mesh
+    // for every selected component.
+    static std::vector<size_t> coplanarFaceRegionUnion(
+        const Mesh& mesh, const std::vector<size_t>& seedFaces) {
         std::vector<size_t> result;
-        if (!mesh.isValid() || seedFace >= mesh.triangleCount()) return result;
+        if (!mesh.isValid() || seedFaces.empty()) return result;
 
         const auto& vertices = mesh.getVertices();
         const auto& indices = mesh.getIndices();
@@ -87,55 +92,75 @@ public:
                 edgeFaces[edgeKey(tri[e], tri[(e + 1) % 3])].push_back(face);
         }
 
-        const size_t seedOffset = seedFace * 3;
-        const Vec3 seedA = vertices[indices[seedOffset]].position;
-        const Vec3 seedB = vertices[indices[seedOffset + 1]].position;
-        const Vec3 seedC = vertices[indices[seedOffset + 2]].position;
-        const Vec3 seedNormal = faceNormal(
-            vertices[indices[seedOffset]],
-            vertices[indices[seedOffset + 1]],
-            vertices[indices[seedOffset + 2]]);
-        if (length(seedNormal) < 0.0001f) return result;
-
-        const float planeTolerance = 0.0002f;
         std::vector<uint8_t> visited(triangleCount, 0);
-        std::vector<size_t> pending{seedFace};
-        visited[seedFace] = 1;
+        std::vector<size_t> pending;
+        for (size_t seedFace : seedFaces) {
+            if (seedFace >= triangleCount || visited[seedFace]) continue;
+            const size_t seedOffset = seedFace * 3;
+            const Vec3 seedA = vertices[indices[seedOffset]].position;
+            const Vec3 seedB = vertices[indices[seedOffset + 1]].position;
+            const Vec3 seedC = vertices[indices[seedOffset + 2]].position;
+            const Vec3 seedNormal = faceNormal(
+                vertices[indices[seedOffset]],
+                vertices[indices[seedOffset + 1]],
+                vertices[indices[seedOffset + 2]]);
+            if (length(seedNormal) < 0.0001f) {
+                visited[seedFace] = 1;
+                continue;
+            }
 
-        auto coplanar = [&](size_t face) {
-            const size_t k = face * 3;
-            const Vec3& a = vertices[indices[k]].position;
-            const Vec3& b = vertices[indices[k + 1]].position;
-            const Vec3& c = vertices[indices[k + 2]].position;
-            const Vec3 n = faceNormal(vertices[indices[k]],
-                                      vertices[indices[k + 1]],
-                                      vertices[indices[k + 2]]);
-            if (dot(n, seedNormal) < 0.9995f) return false;
-            return std::fabs(dot(a - seedA, seedNormal)) <= planeTolerance &&
-                   std::fabs(dot(b - seedA, seedNormal)) <= planeTolerance &&
-                   std::fabs(dot(c - seedA, seedNormal)) <= planeTolerance;
-        };
+            const float seedScale = std::max({
+                length(seedB - seedA), length(seedC - seedB),
+                length(seedA - seedC), 0.001f
+            });
+            const float planeTolerance = std::max(0.000001f, seedScale * 0.00001f);
+            auto coplanar = [&](size_t face) {
+                const size_t k = face * 3;
+                const Vec3& a = vertices[indices[k]].position;
+                const Vec3& b = vertices[indices[k + 1]].position;
+                const Vec3& c = vertices[indices[k + 2]].position;
+                const Vec3 n = faceNormal(vertices[indices[k]],
+                                          vertices[indices[k + 1]],
+                                          vertices[indices[k + 2]]);
+                if (dot(n, seedNormal) < 0.9995f) return false;
+                return std::fabs(dot(a - seedA, seedNormal)) <= planeTolerance &&
+                       std::fabs(dot(b - seedA, seedNormal)) <= planeTolerance &&
+                       std::fabs(dot(c - seedA, seedNormal)) <= planeTolerance;
+            };
 
-        while (!pending.empty()) {
-            const size_t face = pending.back();
-            pending.pop_back();
-            result.push_back(face);
-            const size_t k = face * 3;
-            const uint32_t tri[3] = {indices[k], indices[k + 1], indices[k + 2]};
-            for (int e = 0; e < 3; ++e) {
-                const auto found = edgeFaces.find(edgeKey(tri[e], tri[(e + 1) % 3]));
-                if (found == edgeFaces.end()) continue;
-                for (size_t neighbor : found->second) {
-                    if (visited[neighbor]) continue;
-                    visited[neighbor] = 1;
-                    if (coplanar(neighbor)) pending.push_back(neighbor);
+            pending.clear();
+            pending.push_back(seedFace);
+            visited[seedFace] = 1;
+            while (!pending.empty()) {
+                const size_t face = pending.back();
+                pending.pop_back();
+                result.push_back(face);
+                const size_t k = face * 3;
+                const uint32_t tri[3] = {indices[k], indices[k + 1], indices[k + 2]};
+                for (int e = 0; e < 3; ++e) {
+                    const auto found = edgeFaces.find(edgeKey(tri[e], tri[(e + 1) % 3]));
+                    if (found == edgeFaces.end()) continue;
+                    for (size_t neighbor : found->second) {
+                        if (visited[neighbor]) continue;
+                        if (coplanar(neighbor)) {
+                            visited[neighbor] = 1;
+                            pending.push_back(neighbor);
+                        }
+                    }
                 }
             }
         }
         std::sort(result.begin(), result.end());
-        (void)seedB;
-        (void)seedC;
         return result;
+    }
+
+    static std::vector<size_t> coplanarFaceRegion(const Mesh& mesh, size_t seedFace) {
+        return coplanarFaceRegionUnion(mesh, std::vector<size_t>{seedFace});
+    }
+
+    static size_t coplanarFaceRepresentative(const Mesh& mesh, size_t seedFace) {
+        const auto region = coplanarFaceRegion(mesh, seedFace);
+        return region.empty() ? seedFace : region.front();
     }
 
     static size_t coplanarFaceRepresentative(const Mesh& mesh, size_t seedFace) {
