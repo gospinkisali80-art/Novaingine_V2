@@ -28,7 +28,7 @@ The next seven integration phases are tracked separately:
 6. Game-world authoring — physics/collision authoring, gameplay components, visual scripting, audio and navigation.
 7. Play Mode and release safety — runtime/editor state isolation, save/reopen regression, device profiling and APK validation.
 
-These are seven staged phases. Only the shared-scene reuse and first drag-placement slice are implemented in this commit; the rest are not marked complete.
+These are seven staged phases. The current implementation includes the shared-scene foundation, first drag-placement workflow and Play Mode editor snapshot/restore slice. The remaining asset pipeline, advanced mesh/sculpt authoring, animation/character tools and expanded game systems are not marked complete.
 
 ## Workstreams
 
@@ -42,7 +42,7 @@ These are seven staged phases. Only the shared-scene reuse and first drag-placem
 | 6 | Game-engine systems | Existing native scene rendering, camera, shadows, environment controls, physics, terrain and foliage systems are retained. Production GI, reflections, audio, navigation and gameplay authoring need separate implementation and profiling. |
 | 7 | AI assistant | The Android AI editor assistant and remote-provider direction are retained. A full end-to-end AI asset pipeline still needs live API configuration, failure handling and tests against real multi-part output. |
 | 8 | Stability and project safety | Existing sculpt queue accounting, topology guards and .nova mesh persistence are retained. Regression, stress and device tests are still required before release. |
-| 9 | Build and validation | Android Gradle/NDK CI successfully built and uploaded a debug APK for commit `9d20708ab006a851d80da109046cafc901147e76` (run #1395). Target-device installation, save/reopen and stress validation remain before release. |
+| 9 | Build and validation | Android Gradle/NDK CI built and uploaded a debug APK for commit `9d20708ab006a851d80da109046cafc901147e76` before the current drag-placement and Play Mode snapshot/restore changes. A fresh build for the latest integration commits and target-device validation remain unconfirmed. |
 
 ## Modelling milestone: current scope and limits
 
@@ -66,8 +66,9 @@ These limitations are intentional and visible in the workspace. They must not be
 
 Before merging the modelling milestone:
 
-- [x] Android Java compilation succeeds in GitHub Actions.
-- [x] C++ NDK compilation and debug APK packaging succeed in GitHub Actions for the recorded commit.
+- [x] Android Java compilation succeeds in GitHub Actions for the previously recorded modelling commit.
+- [x] C++ NDK compilation and debug APK packaging succeed in GitHub Actions for the previously recorded modelling commit.
+- [ ] Fresh GitHub Actions Java/NDK build succeeds with the unified drag-placement and Play Mode snapshot/restore changes.
 - [ ] Install and exercise the APK on the target Android device.
 - [ ] Open a project and select a regular scene primitive.
 - [ ] Enter Meshy3D Modelling and confirm the primitive converts without changing its transform.
@@ -80,6 +81,8 @@ Before merging the modelling milestone:
 - [ ] Bevel one edge and multiple edges.
 - [ ] Undo/redo each topology operation.
 - [ ] Save, close and reopen the .nova project; check edited mesh data.
+- [ ] Enter Play Mode, move objects/change runtime state, press Stop, and verify editor objects, mesh data and camera are restored.
+- [ ] Confirm autosave does not write runtime state while Play Mode is active.
 - [ ] Exit Edit Mode, enter Sculpt Mode and confirm the active sculpt mesh is protected.
 - [ ] Test repeated mode switching and scene load/reset to detect stale highlights or crashes.
 - [ ] Install and exercise the APK on the target Android device.
