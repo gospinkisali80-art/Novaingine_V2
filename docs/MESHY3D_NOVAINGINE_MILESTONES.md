@@ -22,7 +22,7 @@ The next seven integration phases are tracked separately:
 
 1. Shared project/session and stable object identity — existing native scene and `.nova` persistence are reused; formal asset GUIDs and project database migration are future work.
 2. Meshy3D-to-Novaingine placement and live handoff — shared object picker and touch-drag placement are implemented; device testing remains.
-3. Unified asset browser and import/export — Meshy3D now exposes the existing GLB import flow and shared `.nova` save action; thumbnails, asset metadata and material/texture references remain future work.
+3. Unified asset browser/import/export — Meshy3D now exposes GLB import into the shared scene, shared `.nova` project save, native selected-mesh OBJ export and the shared scene object picker. Asset thumbnails, persistent asset metadata, texture bundles and GLB export remain future work.
 4. Complete modelling and sculpt authoring — polygon-aware topology, reliable transform gizmos, safe sculpt/topology synchronization, UVs and modifier stack.
 5. Animation and character assembly — skeletons, skinning, keyframes, clips and multi-part character assemblies.
 6. Game-world authoring — physics/collision authoring, gameplay components, visual scripting, audio and navigation.
@@ -80,7 +80,9 @@ Before merging the modelling milestone:
 - [ ] Inset a selected triangle and multiple triangles.
 - [ ] Bevel one edge and multiple edges.
 - [ ] Undo/redo each topology operation.
-- [ ] Save, close and reopen the .nova project; check edited mesh data.
+- [ ] Import a GLB from the Meshy3D toolbar and confirm its mesh parts appear in the shared Novaingine scene list.
+- [ ] Export the selected editable mesh as OBJ and open the file in a compatible 3D editor.
+- [ ] Save, close and reopen the `.nova` project; check edited mesh data and imported parts.
 - [ ] Enter Play Mode, move objects/change runtime state, press Stop, and verify editor objects, mesh data and camera are restored.
 - [ ] Confirm autosave and direct project-save paths do not write runtime state while Play Mode is active.
 - [ ] Confirm visual scripts do not execute in Edit Mode and start correctly in Play Mode.
