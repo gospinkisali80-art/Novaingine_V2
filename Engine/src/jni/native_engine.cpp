@@ -152,6 +152,12 @@ bool gJumpWasPressed = false;
 float gVerticalVelocity = 0.0f;
 
 int gTransformMode = 0;
+bool gObjectDragActive = false;
+uint32_t gObjectDragObjectId = 0;
+nova::Vec3 gObjectDragStartPosition;
+nova::Vec3 gObjectDragStartHit;
+nova::Vec3 gObjectDragPlanePoint;
+nova::Vec3 gObjectDragPlaneNormal;
 
 float gGridSnap = 10.0f;
 float gRotationSnap = 10.0f;
@@ -1107,6 +1113,74 @@ Java_com_novaingine_v2_NativeBridge_nativeSetSnap(
     gScaleSnap = std::max(0.001f, static_cast<float>(scale));
 }
 
+static bool intersectObjectDragPlane(float screenX, float screenY,
+                                      nova::Vec3& hit) {
+    nova::Vec3 rayDirection;
+    if (!makeScreenRay(screenX, screenY, rayDirection)) return false;
+    const nova::Vec3 toPlane = gObjectDragPlanePoint - gCamera.position;
+    const float denominator = rayDirection.x * gObjectDragPlaneNormal.x +
+            rayDirection.y * gObjectDragPlaneNormal.y +
+            rayDirection.z * gObjectDragPlaneNormal.z;
+    if (!std::isfinite(denominator) || std::fabs(denominator) < 0.0001f) return false;
+    const float numerator = toPlane.x * gObjectDragPlaneNormal.x +
+            toPlane.y * gObjectDragPlaneNormal.y +
+            toPlane.z * gObjectDragPlaneNormal.z;
+    const float distance = numerator / denominator;
+    if (!std::isfinite(distance) || distance < 0.0f) return false;
+    hit = gCamera.position + rayDirection * distance;
+    return std::isfinite(hit.x) && std::isfinite(hit.y) && std::isfinite(hit.z);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeBeginObjectDrag(
+    JNIEnv*, jclass, jfloat screenX, jfloat screenY
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || gSculptMode || gPaused) return JNI_FALSE;
+    nova::SceneObject* object = gScene.selected();
+    if (!object) return JNI_FALSE;
+    gObjectDragPlanePoint = object->transform.position;
+    gObjectDragPlaneNormal = nova::normalize(gCamera.forward());
+    if (nova::length(gObjectDragPlaneNormal) < 0.0001f) return JNI_FALSE;
+    nova::Vec3 startHit;
+    if (!intersectObjectDragPlane(screenX, screenY, startHit)) return JNI_FALSE;
+    recordUndo();
+    gObjectDragObjectId = object->id;
+    gObjectDragStartPosition = object->transform.position;
+    gObjectDragStartHit = startHit;
+    gObjectDragActive = true;
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeUpdateObjectDrag(
+    JNIEnv*, jclass, jfloat screenX, jfloat screenY
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gObjectDragActive) return;
+    nova::SceneObject* object = gScene.selected();
+    if (!object || object->id != gObjectDragObjectId) {
+        gObjectDragActive = false;
+        return;
+    }
+    nova::Vec3 currentHit;
+    if (!intersectObjectDragPlane(screenX, screenY, currentHit)) return;
+    const nova::Vec3 delta = currentHit - gObjectDragStartHit;
+    const nova::Vec3 nextPosition = gObjectDragStartPosition + delta;
+    if (!std::isfinite(nextPosition.x) || !std::isfinite(nextPosition.y) ||
+        !std::isfinite(nextPosition.z) || std::fabs(nextPosition.x) > 100000.0f ||
+        std::fabs(nextPosition.y) > 100000.0f || std::fabs(nextPosition.z) > 100000.0f) return;
+    object->transform.position = nextPosition;
+    gMeshComponentHighlightDirty = true;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeEndObjectDrag(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gObjectDragActive = false;
+    gObjectDragObjectId = 0;
+}
+
 JNIEXPORT void JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeMoveSelected(
     JNIEnv*,
@@ -1537,7 +1611,10 @@ Java_com_novaingine_v2_NativeBridge_nativeSelectObjectById(
     std::lock_guard<std::mutex> lock(engineMutex);
     if (gInitialized) {
         const uint32_t nextId = static_cast<uint32_t>(objectId);
-        if (nextId != gScene.selectedId()) clearMeshComponentSelection();
+        if (nextId != gScene.selectedId()) {
+            clearMeshComponentSelection();
+            gObjectDragActive = false;
+        }
         gScene.select(nextId);
         updateMeshComponentHighlight();
     }
