@@ -318,6 +318,200 @@ nova::glb::Asset buildGLBAsset(const cgltf_data* data, const std::string& path) 
     return asset;
 }
 
+
+void writeGLBAssets(std::ostream& file) {
+    file << gGLBAssets.size() << "\n";
+    for(const nova::glb::Asset& asset:gGLBAssets) {
+        file << std::quoted(asset.name) << " " << asset.activeClip << " " << asset.time << " "
+             << asset.playing << " " << asset.nodes.size() << " " << asset.clips.size()
+             << " " << asset.meshes.size() << "\n";
+        for(const auto& node:asset.nodes) {
+            file << node.parent << " " << node.matrixMode << " "
+                 << node.translation.x << " " << node.translation.y << " " << node.translation.z << " "
+                 << node.scale.x << " " << node.scale.y << " " << node.scale.z << " "
+                 << node.rotation[0] << " " << node.rotation[1] << " "
+                 << node.rotation[2] << " " << node.rotation[3] << " ";
+            for(float v:node.localMatrix.m) file << v << " ";
+            file << node.morphWeights.size();
+            for(float v:node.morphWeights) file << " " << v;
+            file << "\n";
+        }
+        for(const auto& clip:asset.clips) {
+            file << std::quoted(clip.name) << " " << clip.duration << " " << clip.tracks.size() << "\n";
+            for(const auto& track:clip.tracks) {
+                file << track.node << " " << track.path << " " << track.interpolation << " "
+                     << track.components << " " << track.times.size() << " "
+                     << track.values.size() << "\n";
+                for(float v:track.times) file << v << " ";
+                file << "\n";
+                for(float v:track.values) file << v << " ";
+                file << "\n";
+            }
+        }
+        for(const auto& binding:asset.meshes) {
+            const auto& vertices=binding.baseMesh.getVertices();
+            const auto& indices=binding.baseMesh.getIndices();
+            file << binding.objectId << " " << binding.node << " " << vertices.size() << " "
+                 << indices.size() << " " << binding.jointNodes.size() << " "
+                 << binding.influences.size() << " " << binding.morphTargets.size() << "\n";
+            for(const auto& v:vertices)
+                file << v.position.x << " " << v.position.y << " " << v.position.z << " "
+                     << v.normal.x << " " << v.normal.y << " " << v.normal.z << " "
+                     << v.u << " " << v.v << "\n";
+            for(uint32_t index:indices) file << index << " ";
+            file << "\n";
+            for(size_t j=0;j<binding.jointNodes.size();++j) {
+                file << binding.jointNodes[j] << " ";
+                const nova::Mat4 matrix=j<binding.inverseBindMatrices.size()
+                    ?binding.inverseBindMatrices[j]:nova::Mat4{};
+                for(float v:matrix.m) file << v << " ";
+                file << "\n";
+            }
+            for(const auto& influence:binding.influences) {
+                for(uint32_t j:influence.joints) file << j << " ";
+                for(float w:influence.weights) file << w << " ";
+                file << "\n";
+            }
+            for(const auto& target:binding.morphTargets) {
+                file << std::quoted(target.name) << " " << target.positions.size()
+                     << " " << target.normals.size() << "\n";
+                for(const auto& v:target.positions) file << v.x << " " << v.y << " " << v.z << " ";
+                file << "\n";
+                for(const auto& v:target.normals) file << v.x << " " << v.y << " " << v.z << " ";
+                file << "\n";
+            }
+        }
+    }
+}
+
+bool readGLBAssets(std::istream& file, std::vector<nova::glb::Asset>& assets) {
+    size_t assetCount=0;
+    if(!(file>>assetCount) || assetCount>100) return false;
+    assets.clear();
+    assets.reserve(assetCount);
+    auto readFinite=[&](float& value)->bool {
+        return static_cast<bool>(file>>value) && std::isfinite(value);
+    };
+    for(size_t ai=0;ai<assetCount;++ai) {
+        nova::glb::Asset asset;
+        size_t nodeCount=0,clipCount=0,meshCount=0;
+        if(!(file>>std::quoted(asset.name)>>asset.activeClip>>asset.time>>asset.playing
+             >>nodeCount>>clipCount>>meshCount) ||
+           nodeCount>10000 || clipCount>100 || meshCount>2000 ||
+           !std::isfinite(asset.time)) return false;
+        if(nodeCount==0 && meshCount>0) return false;
+        asset.nodes.resize(nodeCount);
+        for(auto& node:asset.nodes) {
+            if(!(file>>node.parent>>node.matrixMode) ||
+               node.parent<-1 || (node.parent>=0 && static_cast<size_t>(node.parent)>=nodeCount))
+                return false;
+            if(!readFinite(node.translation.x)||!readFinite(node.translation.y)||!readFinite(node.translation.z)||
+               !readFinite(node.scale.x)||!readFinite(node.scale.y)||!readFinite(node.scale.z)) return false;
+            for(float& v:node.rotation) if(!readFinite(v)) return false;
+            for(float& v:node.localMatrix.m) if(!readFinite(v)) return false;
+            size_t weights=0;
+            if(!(file>>weights)||weights>32) return false;
+            node.morphWeights.resize(weights);
+            for(float& v:node.morphWeights) if(!readFinite(v)) return false;
+            nova::glb::normalizeQuaternion(node.rotation);
+        }
+        asset.clips.reserve(clipCount);
+        for(size_t ci=0;ci<clipCount;++ci) {
+            nova::glb::AnimationClip clip;
+            size_t trackCount=0;
+            if(!(file>>std::quoted(clip.name)>>clip.duration>>trackCount) ||
+               !std::isfinite(clip.duration)||clip.duration<0.0f||trackCount>8192) return false;
+            clip.tracks.reserve(trackCount);
+            for(size_t ti=0;ti<trackCount;++ti) {
+                nova::glb::AnimationTrack track;
+                size_t timeCount=0,valueCount=0;
+                if(!(file>>track.node>>track.path>>track.interpolation>>track.components>>timeCount>>valueCount) ||
+                   track.node>=nodeCount || track.path<1 || track.path>4 ||
+                   track.interpolation<0 || track.interpolation>2 ||
+                   track.components==0 || track.components>32 ||
+                   timeCount==0 || timeCount>200000 || valueCount==0 || valueCount>12000000)
+                    return false;
+                const size_t expected=timeCount*track.components*(track.interpolation==2?3:1);
+                if(valueCount<expected) return false;
+                track.times.resize(timeCount);
+                track.values.resize(valueCount);
+                float previous=-1.0f;
+                for(float& v:track.times) {
+                    if(!readFinite(v)||v<0.0f||v<previous) return false;
+                    previous=v;
+                }
+                for(float& v:track.values) if(!readFinite(v)) return false;
+                clip.tracks.push_back(std::move(track));
+            }
+            asset.clips.push_back(std::move(clip));
+        }
+        if(asset.clips.empty()) asset.activeClip=0;
+        else if(asset.activeClip<0 || static_cast<size_t>(asset.activeClip)>=asset.clips.size()) return false;
+        asset.meshes.reserve(meshCount);
+        for(size_t mi=0;mi<meshCount;++mi) {
+            nova::glb::MeshBinding binding;
+            size_t vertexCount=0,indexCount=0,jointCount=0,influenceCount=0,morphCount=0;
+            if(!(file>>binding.objectId>>binding.node>>vertexCount>>indexCount
+                 >>jointCount>>influenceCount>>morphCount) ||
+               binding.objectId==0 || binding.node>=nodeCount ||
+               vertexCount<3 || vertexCount>250000 || indexCount<3 ||
+               indexCount>750000 || indexCount%3!=0 || jointCount>256 ||
+               (influenceCount!=0 && influenceCount!=vertexCount) || morphCount>32)
+                return false;
+            std::vector<nova::Vertex> vertices;
+            vertices.reserve(vertexCount);
+            for(size_t vi=0;vi<vertexCount;++vi) {
+                nova::Vertex v;
+                if(!readFinite(v.position.x)||!readFinite(v.position.y)||!readFinite(v.position.z)||
+                   !readFinite(v.normal.x)||!readFinite(v.normal.y)||!readFinite(v.normal.z)||
+                   !readFinite(v.u)||!readFinite(v.v)) return false;
+                vertices.push_back(v);
+            }
+            std::vector<uint32_t> indices(indexCount);
+            for(uint32_t& index:indices) if(!(file>>index)||index>=vertexCount) return false;
+            binding.baseMesh.setData(std::move(vertices),std::move(indices));
+            if(!binding.baseMesh.isValid()) return false;
+            binding.jointNodes.resize(jointCount);
+            binding.inverseBindMatrices.resize(jointCount);
+            for(size_t j=0;j<jointCount;++j) {
+                if(!(file>>binding.jointNodes[j]) || binding.jointNodes[j]<0 ||
+                   static_cast<size_t>(binding.jointNodes[j])>=nodeCount) return false;
+                for(float& v:binding.inverseBindMatrices[j].m) if(!readFinite(v)) return false;
+            }
+            binding.influences.resize(influenceCount);
+            for(auto& influence:binding.influences) {
+                for(uint32_t& j:influence.joints) {
+                    if(!(file>>j) || (jointCount && j>=jointCount)) return false;
+                }
+                float sum=0.0f;
+                for(float& w:influence.weights) {
+                    if(!readFinite(w)||w<0.0f||w>1.001f) return false;
+                    sum+=w;
+                }
+                if(sum>1e-8f) for(float& w:influence.weights) w/=sum;
+            }
+            binding.morphTargets.reserve(morphCount);
+            for(size_t mt=0;mt<morphCount;++mt) {
+                nova::glb::MorphTarget target;
+                size_t positionCount=0,normalCount=0;
+                if(!(file>>std::quoted(target.name)>>positionCount>>normalCount) ||
+                   (positionCount!=0 && positionCount!=vertexCount) ||
+                   (normalCount!=0 && normalCount!=vertexCount)) return false;
+                target.positions.resize(positionCount);
+                target.normals.resize(normalCount);
+                for(auto& v:target.positions)
+                    if(!readFinite(v.x)||!readFinite(v.y)||!readFinite(v.z)) return false;
+                for(auto& v:target.normals)
+                    if(!readFinite(v.x)||!readFinite(v.y)||!readFinite(v.z)) return false;
+                binding.morphTargets.push_back(std::move(target));
+            }
+            asset.meshes.push_back(std::move(binding));
+        }
+        assets.push_back(std::move(asset));
+    }
+    return true;
+}
+
 void startSculptWorker() {
     bool expected=false;
     if(!gSculptWorkerStarted.compare_exchange_strong(expected,true))return;
