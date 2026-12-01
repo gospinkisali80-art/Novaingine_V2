@@ -61,6 +61,8 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
         title.setGravity(Gravity.CENTER);
         top.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
 
+        status = text("FACE MODE  •  Select a mesh component in the viewport.", 11, Color.WHITE, false);
+
         multiButton = button("MULTI: OFF", 86);
         top.addView(multiButton);
         multiButton.setOnClickListener(v -> {
@@ -113,7 +115,6 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         instruction.setClickable(false);
 
-        status = text("FACE MODE  •  Select a mesh component in the viewport.", 11, Color.WHITE, false);
         status.setPadding(dp(8), dp(8), dp(8), dp(8));
         status.setBackgroundColor(0xDD252C36);
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
