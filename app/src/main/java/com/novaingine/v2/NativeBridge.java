@@ -147,6 +147,8 @@ public final class NativeBridge {
     public static native int nativePickMeshComponent(float screenX, float screenY, int componentMode, boolean additive);
     // Operation: 0 extrude selected faces, 1 inset selected faces, 2 bevel selected edges.
     public static native int nativeModelSelectedComponents(int operation, float amount);
+    // Transform mode: 0 move, 1 rotate (degrees), 2 scale; axis: 0 X, 1 Y, 2 Z.
+    public static native int nativeTransformSelectedComponents(int transformMode, int axis, float amount);
 
     public static native int nativeAddPrimitive(int primitive, String name, float x, float y, float z, float sx, float sy, float sz, float r, float g, float b);
 
