@@ -213,5 +213,48 @@ inline void normalizeQuaternion(std::array<float,4>& q) {
     else q={{0,0,0,1}};
 }
 
+inline std::array<float,4> sampleQuaternionLinear(const AnimationTrack& track, float time) {
+    std::array<float,4> result{{0,0,0,1}};
+    if(track.components<4 || track.times.empty() || track.values.size()<track.times.size()*4)
+        return result;
+    const size_t count=track.times.size();
+    auto key=[&](size_t index) {
+        std::array<float,4> q{{
+            track.values[index*track.components],
+            track.values[index*track.components+1],
+            track.values[index*track.components+2],
+            track.values[index*track.components+3]
+        }};
+        normalizeQuaternion(q);
+        return q;
+    };
+    if(count==1 || time<=track.times.front()) return key(0);
+    if(time>=track.times.back()) return key(count-1);
+    size_t right=1;
+    while(right<count && track.times[right]<time) ++right;
+    const size_t left=right-1;
+    const float span=std::max(1e-8f,track.times[right]-track.times[left]);
+    const float t=std::clamp((time-track.times[left])/span,0.0f,1.0f);
+    const auto a=key(left);
+    auto b=key(right);
+    float cosine=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3];
+    if(cosine<0.0f) {
+        cosine=-cosine;
+        for(float& v:b) v=-v;
+    }
+    if(cosine>0.9995f) {
+        for(size_t i=0;i<4;++i) result[i]=a[i]+(b[i]-a[i])*t;
+    } else {
+        const float angle=std::acos(std::clamp(cosine,-1.0f,1.0f));
+        const float sine=std::sin(angle);
+        if(std::fabs(sine)<1e-8f) return a;
+        const float wa=std::sin((1.0f-t)*angle)/sine;
+        const float wb=std::sin(t*angle)/sine;
+        for(size_t i=0;i<4;++i) result[i]=a[i]*wa+b[i]*wb;
+    }
+    normalizeQuaternion(result);
+    return result;
+}
+
 } // namespace glb
 } // namespace nova
