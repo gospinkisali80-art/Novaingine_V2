@@ -65,11 +65,14 @@ Before merging the modelling milestone:
 These are public learning and technical references used to inform the workflow. No direct review or endorsement was requested from or obtained from Blender or YouTube.
 
 - Blender Manual — [Editing Mesh Objects](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/index.html)
+- Blender Manual — [Sculpt Brushes](https://docs.blender.org/manual/en/latest/sculpt_paint/sculpting/brushes/index.html)
+- Blender Manual — [Brush behavior and settings](https://docs.blender.org/manual/en/latest/sculpt_paint/sculpting/introduction/brush.html)
 - Blender Manual — [Inset Faces](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/face/inset_faces.html)
 - Blender Studio — [Basic Sculpting](https://studio.blender.org/training/blender-fundamentals-45-lts/basic-sculpting/)
 - Blender Manual — [Adaptive Resolution](https://docs.blender.org/manual/en/5.3/sculpt_paint/sculpting/introduction/adaptive.html)
 - YouTube — [Modeling in Blender for Complete Beginners, Joey Carlino](https://www.youtube.com/watch?v=8VmXzjgWQEg)
 - YouTube — [An Introduction to Sculpting Workflows in Blender, Rogi's Tutorials](https://www.youtube.com/watch?v=pLJ1aD8HbNY)
+- Android Developers — [GLSurfaceView queueEvent](https://developer.android.com/reference/android/opengl/GLSurfaceView#queueEvent(java.lang.Runnable))
 - Android Developers — [Build an OpenGL ES environment](https://developer.android.com/develop/ui/views/graphics/opengl/environment)
 - Android NDK — [JNI tips](https://developer.android.com/ndk/guides/jni-tips)
 - Khronos Group — [OpenGL ES 3.0 specification](https://registry.khronos.org/OpenGL/specs/es/3.0/)
