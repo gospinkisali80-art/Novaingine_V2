@@ -22,10 +22,10 @@ These references are workflow guidance, not code to copy. The implementation mus
 
 - The active sculpt editor is ManualSculptWorkspace; it is not a modelling workspace.
 - nativePickMeshComponent currently rejects input while gSculptMode is true. It can ray-pick only the selected custom mesh outside sculpt mode.
-- The current picker returns one component ID. Vertex picking chooses a triangle corner; edge IDs are triangle-local (face * 3 + localEdge), not unique topological edges. These IDs are not yet suitable for reliable multi-selection or robust edge operations.
-- MeshModeling::extrudeFace, insetFace, and bevelEdge operate on triangle indices and currently duplicate or split triangle geometry. They are not equivalent to Blender's polygon-region operations on shared manifold topology.
+- The current picker stores a native multi-selection. Vertex picking chooses a mesh vertex, face picking identifies a triangle, and edge picking uses a stable unique undirected-edge ID shared with the bevel operator.
+- The legacy single-element MeshModeling operators remain triangle-based. The active edit-mode path uses batched connected-region extrusion and inset plus selected-edge bevel. Inset now moves shared vertices consistently and emits walls only on the selected-region boundary, but face components are still triangles rather than persistent polygon/N-gon records.
 - nativeModelSelectedMesh edits gCustomMeshes, while active sculpt geometry is held separately in gSculptMesh. A guard currently blocks editing the active sculpt mesh to avoid render/CPU mesh divergence. Do not remove this guard until a safe topology synchronization/rebuild path exists.
-- Renderer object-outline selection is not the same as per-vertex, per-edge, or per-face component highlighting. Component overlays need their own renderer path and must respect depth testing and camera transforms.
+- Per-component highlights are generated from native selection state and rendered as world-space lines inside the scene framebuffer with depth testing.
 
 ## Nine implementation systems
 
@@ -87,7 +87,7 @@ These references are workflow guidance, not code to copy. The implementation mus
 
 ## Delivery gates
 
-1. Modelling foundation: dedicated mode, stable component indexing, selection state, depth-correct component highlights, and multi-selection.
+1. Modelling foundation: dedicated mode, stable edge indexing, native multi-selection, depth-correct component highlights, and connected-region topology operations.
 2. Topology operations: region-based Extrude/Inset/Bevel plus selection remapping and undo.
 3. Sculpt integration: safe transitions between modelling and sculpting, with a single authoritative mesh representation.
 4. Asset pipeline: multipart assets, materials, UVs, and import/export.
