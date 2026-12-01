@@ -982,6 +982,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSelect(
         static_cast<float>(screenX),
         static_cast<float>(screenY)
     );
+    gRenderer.setComponentSelectionLines({});
 }
 
 JNIEXPORT void JNICALL
@@ -2693,6 +2694,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
     gSculptMaskDirty.store(false, std::memory_order_release);
     gSculptMeshId = 0;
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
+    gRenderer.setComponentSelectionLines({});
     gScene.clear();
     gCustomMeshes.clear();
     gSculptMasks.clear();
@@ -2728,6 +2730,7 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMeshId = 0;
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
+    gRenderer.setComponentSelectionLines({});
     nova::SceneFactory::buildDefaultScene(gScene);
     gCustomMeshes.clear();
     gSculptMasks.clear();
