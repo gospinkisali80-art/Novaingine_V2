@@ -16,7 +16,7 @@ Meshy3D and Novaingine now operate on the same live native scene inside one Acti
 
 The Meshy3D workspace now adds a scene-object picker that selects objects from that shared scene and prepares supported objects as editable meshes. Its `DRAG ON` placement mode sends touch coordinates through `EngineSurface.queueEvent` to native code. The selected object is translated on a camera-facing plane through its starting position, so the user can drag it around the viewport without changing its depth relative to the current view. Drag start creates one scene undo snapshot; move samples do not flood the undo stack. Switching back with `NOVA` returns to the same scene, not a duplicate or an export/import copy.
 
-Play Mode now takes a native editor snapshot of scene objects, custom mesh data, sculpt masks, selection, camera and physics state before runtime begins. The editor autosave loop skips Play Mode, preventing temporary runtime changes from being written over the authored `.nova` project. Stop restores the captured editor snapshot and camera. This runtime isolation has been implemented in code but still requires Android build and on-device verification.
+Play Mode now syncs completed sculpt-worker edits into the retained mesh before taking a native editor snapshot of scene objects, custom mesh data, sculpt masks, selection, camera, physics state and visual-script start state. Visual scripts execute only while Play Mode is active. The editor autosave loop skips runtime, and native project serialization refuses writes while Play Mode is active, preventing temporary gameplay changes from overwriting the authored `.nova` project. Stop restores the captured editor snapshot and camera. These safeguards are implemented in code but still require Android build and on-device verification.
 
 The next seven integration phases are tracked separately:
 
@@ -82,7 +82,9 @@ Before merging the modelling milestone:
 - [ ] Undo/redo each topology operation.
 - [ ] Save, close and reopen the .nova project; check edited mesh data.
 - [ ] Enter Play Mode, move objects/change runtime state, press Stop, and verify editor objects, mesh data and camera are restored.
-- [ ] Confirm autosave does not write runtime state while Play Mode is active.
+- [ ] Confirm autosave and direct project-save paths do not write runtime state while Play Mode is active.
+- [ ] Confirm visual scripts do not execute in Edit Mode and start correctly in Play Mode.
+- [ ] Enter Play Mode from a sculpted project and confirm the most recent completed brush stroke survives Stop.
 - [ ] Exit Edit Mode, enter Sculpt Mode and confirm the active sculpt mesh is protected.
 - [ ] Test repeated mode switching and scene load/reset to detect stale highlights or crashes.
 - [ ] Install and exercise the APK on the target Android device.
