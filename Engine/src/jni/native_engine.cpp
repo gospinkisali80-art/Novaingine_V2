@@ -3010,6 +3010,7 @@ Java_com_novaingine_v2_NativeBridge_nativeTransformSelectedComponents(
     if (!gRenderer.uploadMesh(id, edited)) return -4;
     found->second = std::move(edited);
     gSculptMasks[id].resize(found->second.vertexCount(), 0.0f);
+    gMeshComponentHighlightDirty = true;
     updateMeshComponentHighlight();
     return 1;
 }
