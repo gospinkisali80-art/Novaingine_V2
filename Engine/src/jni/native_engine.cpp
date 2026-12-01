@@ -2909,6 +2909,112 @@ Java_com_novaingine_v2_NativeBridge_nativeModelSelectedComponents(
 }
 
 JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeTransformSelectedComponents(
+    JNIEnv*, jclass, jint transformModeValue, jint axisValue, jfloat amountValue
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gMeshModelingMode || gSculptMode) return -2;
+
+    const uint32_t id = gScene.selectedId();
+    auto found = gCustomMeshes.find(id);
+    const nova::SceneObject* object = gScene.selected();
+    if (id == 0 || found == gCustomMeshes.end() || !object) return -1;
+    if (id == gSculptMeshId && gSculptMesh) return -5;
+    if (gMeshComponentSelectionObjectId != id || gMeshComponentSelection.empty()) return -6;
+
+    const int transformMode = std::clamp(static_cast<int>(transformModeValue), 0, 2);
+    const int axis = std::clamp(static_cast<int>(axisValue), 0, 2);
+    const float amount = static_cast<float>(amountValue);
+    if (!std::isfinite(amount)) return -7;
+    if ((transformMode == 0 && std::fabs(amount) > 1000.0f) ||
+        (transformMode == 1 && std::fabs(amount) > 3600.0f) ||
+        (transformMode == 2 && (amount < 0.01f || amount > 100.0f))) return -7;
+
+    const nova::Mesh& source = found->second;
+    const auto& sourceVertices = source.getVertices();
+    std::unordered_set<uint32_t> selectedVertices;
+    selectedVertices.reserve(gMeshComponentSelection.size() * 4);
+
+    if (gMeshComponentMode == 0) {
+        for (int component : gMeshComponentSelection) {
+            if (component < 0 || static_cast<size_t>(component) >= sourceVertices.size()) return -6;
+            selectedVertices.insert(static_cast<uint32_t>(component));
+        }
+    } else if (gMeshComponentMode == 1) {
+        const auto edges = nova::MeshModeling::uniqueEdges(source);
+        for (int component : gMeshComponentSelection) {
+            if (component < 0 || static_cast<size_t>(component) >= edges.size()) return -6;
+            const auto& edge = edges[static_cast<size_t>(component)];
+            selectedVertices.insert(edge.first);
+            selectedVertices.insert(edge.second);
+        }
+    } else {
+        std::vector<uint8_t> visited(source.triangleCount(), 0);
+        for (int component : gMeshComponentSelection) {
+            if (component < 0 || static_cast<size_t>(component) >= source.triangleCount()) return -6;
+            const auto region = nova::MeshModeling::coplanarFaceRegion(
+                source, static_cast<size_t>(component));
+            for (size_t face : region) {
+                if (face >= visited.size() || visited[face]) continue;
+                visited[face] = 1;
+                const size_t k = face * 3;
+                const auto& indices = source.getIndices();
+                selectedVertices.insert(indices[k]);
+                selectedVertices.insert(indices[k + 1]);
+                selectedVertices.insert(indices[k + 2]);
+            }
+        }
+    }
+
+    if (selectedVertices.empty() || selectedVertices.size() > 180000) return -6;
+    nova::Vec3 center;
+    for (uint32_t index : selectedVertices) center = center + sourceVertices[index].position;
+    center = center / static_cast<float>(selectedVertices.size());
+
+    nova::Mesh edited = source;
+    auto vertices = edited.getVertices();
+    const float radians = amount * 0.017453292519943295f;
+    const float cosine = std::cos(radians);
+    const float sine = std::sin(radians);
+
+    for (uint32_t index : selectedVertices) {
+        nova::Vec3 p = vertices[index].position - center;
+        if (transformMode == 0) {
+            if (axis == 0) p.x += amount;
+            else if (axis == 1) p.y += amount;
+            else p.z += amount;
+        } else if (transformMode == 1) {
+            // Rodrigues rotation around the selected region's local X/Y/Z axis.
+            nova::Vec3 rotated;
+            if (axis == 0) rotated = nova::Vec3(p.x,
+                p.y * cosine - p.z * sine, p.y * sine + p.z * cosine);
+            else if (axis == 1) rotated = nova::Vec3(
+                p.x * cosine + p.z * sine, p.y, -p.x * sine + p.z * cosine);
+            else rotated = nova::Vec3(
+                p.x * cosine - p.y * sine, p.x * sine + p.y * cosine, p.z);
+            p = rotated;
+        } else {
+            if (axis == 0) p.x *= amount;
+            else if (axis == 1) p.y *= amount;
+            else p.z *= amount;
+        }
+        vertices[index].position = center + p;
+    }
+
+    edited.setData(std::move(vertices), edited.getIndices());
+    edited.recalculateNormals();
+    if (!edited.isValid() || edited.vertexCount() > 180000 ||
+        edited.triangleCount() > 300000) return -3;
+
+    recordUndo(true);
+    if (!gRenderer.uploadMesh(id, edited)) return -4;
+    found->second = std::move(edited);
+    gSculptMasks[id].resize(found->second.vertexCount(), 0.0f);
+    updateMeshComponentHighlight();
+    return 1;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeModelSelectedMesh(
     JNIEnv*, jclass, jint operationValue, jint elementIndex, jfloat amountValue
 ) {
