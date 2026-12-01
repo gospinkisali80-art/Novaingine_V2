@@ -22,6 +22,7 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
     private final Activity activity;
     private final EngineSurface engine;
     private final Runnable onExit;
+    private final Runnable onPlay;
     private final TextView status;
     private final TextView multiButton;
     private final TextView vertexButton;
@@ -35,11 +36,12 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
     private boolean placementMode;
     private boolean placementPointerActive;
 
-    public Meshy3DModelingWorkspace(Activity activity, EngineSurface engine, Runnable onExit) {
+    public Meshy3DModelingWorkspace(Activity activity, EngineSurface engine, Runnable onExit, Runnable onPlay) {
         super(activity);
         this.activity = activity;
         this.engine = engine;
         this.onExit = onExit;
+        this.onPlay = onPlay;
         setBackgroundColor(Color.TRANSPARENT);
 
         engine.setSculptOptions(false, 0, 0.18f, 0.12f, 0.5f, 0, false, 1.0f);
@@ -60,7 +62,17 @@ public final class Meshy3DModelingWorkspace extends FrameLayout {
 
         TextView home = button("NOVA", 54);
         top.addView(home);
-        home.setOnClickListener(v -> this.onExit.run());
+        home.setOnClickListener(v -> {
+            engine.endObjectPlacement();
+            this.onExit.run();
+        });
+
+        TextView play = button("PLAY", 54);
+        top.addView(play);
+        play.setOnClickListener(v -> {
+            engine.endObjectPlacement();
+            this.onPlay.run();
+        });
 
         TextView title = text("MESHY3D  /  EDIT MODE", 12, Color.WHITE, true);
         title.setGravity(Gravity.CENTER);
