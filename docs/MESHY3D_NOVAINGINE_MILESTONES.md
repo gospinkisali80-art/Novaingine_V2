@@ -14,15 +14,15 @@ This document is the engineering scope for the requested large upgrade. It separ
 
 | # | Workstream | Current implementation status |
 |---|---|---|
-| 1 | Modelling workspace | In progress. Native primitive-to-mesh conversion, vertex/edge/face picking, planar face-region selection, multi-select, depth-tested component highlights, batched face extrusion/inset, multi-edge bevel and selected-component Move/Rotate/Scale have been added on the modelling branch. Needs native/Java build and device validation. |
+| 1 | Modelling workspace | Native primitive-to-mesh conversion, vertex/edge/face picking, planar face-region selection, native multi-select, depth-tested component highlights, batched face extrusion/inset, multi-edge bevel and selected-component Move/Rotate/Scale are implemented. Android Java/NDK CI build succeeded for commit `9d20708ab006a851d80da109046cafc901147e76`. Target-device interaction and topology stress tests remain. |
 | 2 | Sculpting | Existing SculptMesh worker, brush settings and manual sculpt workspace are retained. Sculpt topology changes are deliberately protected until synchronization with the stored/render mesh is implemented. Dynamic topology and voxel remeshing are future work. |
 | 3 | Complex assets and vehicles | Not implemented as a complete workflow. Planned as multi-part editable assemblies, with separate body, wheel, door, glass, light and interior meshes, plus reliable import/export. |
-| 4 | Materials, UVs and textures | Existing PBR base colour, metallic and roughness values are retained. UV editing, texture painting, normal maps and texture asset management remain future work. |
+| 4 | Materials, UVs and textures | Selected-object PBR base-colour, roughness and metallic editing is connected to native renderer uniforms, scene undo and `.nova` serialization. UV editing, unwrap, texture painting, normal maps, texture assets and material slots remain future work. |
 | 5 | Animation | The project has scene/visual-script foundations, but a complete keyframe timeline, rigging, skinning and animation editor are not implemented. |
 | 6 | Game-engine systems | Existing native scene rendering, camera, shadows, environment controls, physics, terrain and foliage systems are retained. Production GI, reflections, audio, navigation and gameplay authoring need separate implementation and profiling. |
 | 7 | AI assistant | The Android AI editor assistant and remote-provider direction are retained. A full end-to-end AI asset pipeline still needs live API configuration, failure handling and tests against real multi-part output. |
 | 8 | Stability and project safety | Existing sculpt queue accounting, topology guards and .nova mesh persistence are retained. Regression, stress and device tests are still required before release. |
-| 9 | Build and validation | Android Gradle/NDK CI is configured for debug APK output. Pull-request builds have been enabled; successful build status and a device test must be recorded before calling this release-ready. |
+| 9 | Build and validation | Android Gradle/NDK CI successfully built and uploaded a debug APK for commit `9d20708ab006a851d80da109046cafc901147e76` (run #1395). Target-device installation, save/reopen and stress validation remain before release. |
 
 ## Modelling milestone: current scope and limits
 
@@ -31,11 +31,13 @@ The modelling implementation supports a **triangulated mesh** representation. Th
 - Component modes: Vertex, Edge and Face.
 - Face picking groups connected coplanar triangles into one selectable planar face region, so triangulated quads can be selected/extruded/inset as a single region. Vertex and edge picking reject taps too far from the component to avoid arbitrary corner/edge selection. The persistent mesh format is still triangles, not Blender-style polygon/N-gon records.
 - Edge IDs use one stable, unique undirected-edge ordering shared by picking and bevel.
-- Multi-selection is stored natively and can add/remove components by tapping in Multi mode.
+- Multi-selection is stored natively and can add/remove components by tapping in Multi mode. Component highlight lines are cached and refreshed only when selection, mesh geometry or object transforms change; coplanar face adjacency is built once for each multi-region operation.
 - Selection highlights are drawn by the renderer's existing depth-tested component-line path.
 - Face picking resolves connected coplanar triangles to a stable region representative. Face Extrude works on that selected planar region and creates walls only around the region boundary. Inset now uses connected-region topology rather than independently insetting adjacent triangles.
 - Inset now groups edge-connected selected triangles into regions, moves shared vertices consistently, and emits walls only along each selected region boundary. It still operates on triangles because the mesh format does not retain polygon/N-gon records; polygon-aware face grouping and exact Blender-style inset offsets remain future work.
+- Selected-component Move, Rotate and Scale operate on the selected component vertices around a computed selection centroid, with numeric X/Y/Z axis constraints. A draggable Blender-style transform gizmo and orientation modes remain future work.
 - Bevel currently splits triangles around selected unique edges. It is not yet a production bevel with configurable segments, profiles, miter limits or corner patch solving.
+- The modelling workspace includes a native PBR material editor for per-object base colour, roughness and metallic. Values are stored on the existing scene material, participate in Undo and are serialized in the existing `.nova` project format.
 - The active SculptMesh cannot be edited in this workspace until the two mesh representations can be synchronized safely.
 
 These limitations are intentional and visible in the workspace. They must not be described as full Blender parity.
@@ -44,13 +46,15 @@ These limitations are intentional and visible in the workspace. They must not be
 
 Before merging the modelling milestone:
 
-- [ ] Android Java compilation succeeds.
-- [ ] C++ NDK compilation succeeds for all configured ABIs.
+- [x] Android Java compilation succeeds in GitHub Actions.
+- [x] C++ NDK compilation and debug APK packaging succeed in GitHub Actions for the recorded commit.
+- [ ] Install and exercise the APK on the target Android device.
 - [ ] Open a project and select a regular scene primitive.
 - [ ] Enter Meshy3D Modelling and confirm the primitive converts without changing its transform.
 - [ ] Vertex, Edge and Face picking return stable component IDs.
 - [ ] Multi mode toggles multiple components and the highlights match selection.
 - [ ] Move, rotate and scale selected components along each local axis; undo each transform.
+- [ ] Edit selected-object base colour, roughness and metallic; undo and save/reopen the project to verify persistence.
 - [ ] Extrude a single triangle and a connected two-triangle region.
 - [ ] Inset a selected triangle and multiple triangles.
 - [ ] Bevel one edge and multiple edges.
@@ -68,6 +72,7 @@ These are public learning and technical references used to inform the workflow. 
 - Blender Manual — [Sculpt Brushes](https://docs.blender.org/manual/en/latest/sculpt_paint/sculpting/brushes/index.html)
 - Blender Manual — [Brush behavior and settings](https://docs.blender.org/manual/en/latest/sculpt_paint/sculpting/introduction/brush.html)
 - Blender Manual — [Inset Faces](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/face/inset_faces.html)
+- Blender Manual — [Material Properties](https://docs.blender.org/manual/en/latest/render/materials/index.html)
 - Blender Studio — [Basic Sculpting](https://studio.blender.org/training/blender-fundamentals-45-lts/basic-sculpting/)
 - Blender Manual — [Adaptive Resolution](https://docs.blender.org/manual/en/5.3/sculpt_paint/sculpting/introduction/adaptive.html)
 - YouTube — [Modeling in Blender for Complete Beginners, Joey Carlino](https://www.youtube.com/watch?v=8VmXzjgWQEg)
