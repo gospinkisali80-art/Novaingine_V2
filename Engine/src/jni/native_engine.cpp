@@ -1756,7 +1756,6 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
             loadedScript.nodes.push_back(node);
         }
     }
-    }
 
     std::vector<nova::glb::Asset> loadedGLBAssets;
     if (projectV3) {
@@ -2182,6 +2181,68 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         imported,gGLBAssets.back().nodes.size(),gGLBAssets.back().clips.size(),gGLBAssets.back().meshes.size());
     return static_cast<jint>(imported);
 }
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBAnimations(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    for(size_t ai=0;ai<gGLBAssets.size();++ai) {
+        const auto& asset=gGLBAssets[ai];
+        for(size_t ci=0;ci<asset.clips.size();++ci) {
+            const auto& clip=asset.clips[ci];
+            rows.push_back(std::to_string(ai)+"|"+std::to_string(ci)+"|"+asset.name+"|"+
+                clip.name+"|"+std::to_string(clip.duration));
+        }
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBAnimation(
+    JNIEnv*, jclass, jint assetIndex, jint clipIndex, jboolean playing
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size()) return JNI_FALSE;
+    auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+    if(clipIndex<0 || static_cast<size_t>(clipIndex)>=asset.clips.size()) return JNI_FALSE;
+    asset.activeClip=clipIndex;
+    asset.time=0.0f;
+    asset.playing=playing==JNI_TRUE;
+    updateGLBAssets(0.0f,false);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBAnimationTime(
+    JNIEnv*, jclass, jint assetIndex, jfloat seconds
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size() ||
+       !std::isfinite(seconds) || seconds<0.0f) return JNI_FALSE;
+    auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+    if(asset.activeClip<0 || static_cast<size_t>(asset.activeClip)>=asset.clips.size()) return JNI_FALSE;
+    const float duration=asset.clips[static_cast<size_t>(asset.activeClip)].duration;
+    asset.time=duration>1e-6f?std::fmod(seconds,duration):0.0f;
+    updateGLBAssets(0.0f,false);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBAnimationPlaying(
+    JNIEnv*, jclass, jint assetIndex, jboolean playing
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size()) return JNI_FALSE;
+    gGLBAssets[static_cast<size_t>(assetIndex)].playing=playing==JNI_TRUE;
+    return JNI_TRUE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeCreateSculptMesh(
     JNIEnv*, jclass, jint shapeValue, jint densityValue
