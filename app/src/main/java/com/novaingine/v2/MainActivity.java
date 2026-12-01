@@ -759,22 +759,42 @@ public final class MainActivity extends Activity
 
     private void openMeshy3DModeling() {
         if (meshy3DModelingWorkspace != null) return;
+        closeToolsDrawer();
         if (manualSculptWorkspace != null) closeManualSculpting();
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-        if (editorToolbar != null) editorToolbar.setVisibility(View.GONE);
-        if (viewportInput != null) viewportInput.setVisibility(View.GONE);
-        if (statisticsText != null) statisticsText.setVisibility(View.GONE);
-        if (editorPanels != null) editorPanels.setVisibility(View.GONE);
 
-        meshy3DModelingWorkspace = new Meshy3DModelingWorkspace(
-                this, engineSurface, this::closeMeshy3DModeling);
-        rootLayout.addView(meshy3DModelingWorkspace, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        // Convert the currently selected scene primitive to a retained editable
+        // mesh before exposing component tools. The sculpt-authoritative surface
+        // is rejected by the native engine rather than silently desynchronised.
+        engineSurface.makeSelectedMeshEditable(result -> {
+            if (result != 1) {
+                String message = result == -1
+                        ? "Select an object in the scene first."
+                        : result == -5
+                        ? "The active sculpt mesh is protected. Close Sculpt mode and choose a regular scene mesh."
+                        : result == -4
+                        ? "The selected mesh could not be uploaded to the renderer."
+                        : "Meshy3D could not prepare this object for modelling (" + result + ").";
+                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            if (editorToolbar != null) editorToolbar.setVisibility(View.GONE);
+            if (viewportInput != null) viewportInput.setVisibility(View.GONE);
+            if (statisticsText != null) statisticsText.setVisibility(View.GONE);
+            if (editorPanels != null) editorPanels.setVisibility(View.GONE);
+
+            meshy3DModelingWorkspace = new Meshy3DModelingWorkspace(
+                    this, engineSurface, this::closeMeshy3DModeling);
+            rootLayout.addView(meshy3DModelingWorkspace, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+        });
     }
 
     private void closeMeshy3DModeling() {
         if (meshy3DModelingWorkspace == null) return;
+        engineSurface.setModelingMode(false);
         rootLayout.removeView(meshy3DModelingWorkspace);
         meshy3DModelingWorkspace = null;
         if (editorToolbar != null) editorToolbar.setVisibility(View.VISIBLE);
