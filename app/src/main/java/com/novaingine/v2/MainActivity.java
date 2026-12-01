@@ -785,7 +785,11 @@ public final class MainActivity extends Activity
             if (editorPanels != null) editorPanels.setVisibility(View.GONE);
 
             meshy3DModelingWorkspace = new Meshy3DModelingWorkspace(
-                    this, engineSurface, this::closeMeshy3DModeling);
+                    this, engineSurface, this::closeMeshy3DModeling,
+                    () -> {
+                        closeMeshy3DModeling();
+                        onTogglePlay();
+                    });
             rootLayout.addView(meshy3DModelingWorkspace, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
@@ -795,6 +799,9 @@ public final class MainActivity extends Activity
     private void closeMeshy3DModeling() {
         if (meshy3DModelingWorkspace == null) return;
         engineSurface.setModelingMode(false);
+        if (activeProjectScene != null) {
+            engineSurface.saveSceneAsync(activeProjectScene.getAbsolutePath(), null);
+        }
         rootLayout.removeView(meshy3DModelingWorkspace);
         meshy3DModelingWorkspace = null;
         if (editorToolbar != null) editorToolbar.setVisibility(View.VISIBLE);
