@@ -166,7 +166,9 @@ void updateGLBAssets(float deltaTime, bool advanceTime) {
                 nova::glb::NodePose& node=pose[track.node];
                 if (track.path==1 && v.size()>=3) node.translation=nova::Vec3(v[0],v[1],v[2]);
                 else if (track.path==2 && v.size()>=4) {
-                    node.rotation={{v[0],v[1],v[2],v[3]}};
+                    node.rotation = track.interpolation==0
+                        ? nova::glb::sampleQuaternionLinear(track,asset.time)
+                        : std::array<float,4>{{v[0],v[1],v[2],v[3]}};
                     nova::glb::normalizeQuaternion(node.rotation);
                     node.matrixMode=false;
                 } else if (track.path==3 && v.size()>=3) {
