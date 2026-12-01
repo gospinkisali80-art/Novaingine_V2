@@ -132,6 +132,18 @@ inline bool invert(const Mat4& input, Mat4& output) {
     return true;
 }
 
+inline Mat4 inverseTranspose(const Mat4& matrix) {
+    Mat4 inverseMatrix;
+    if(!invert(matrix,inverseMatrix)) return Mat4{};
+    Mat4 result;
+    for(int c=0;c<4;++c) for(int r=0;r<4;++r)
+        result.m[c*4+r]=inverseMatrix.m[r*4+c];
+    result.m[12]=result.m[13]=result.m[14]=0.0f;
+    result.m[3]=result.m[7]=result.m[11]=0.0f;
+    result.m[15]=1.0f;
+    return result;
+}
+
 inline void computeWorldMatrices(const std::vector<NodePose>& nodes, std::vector<Mat4>& world) {
     world.assign(nodes.size(), Mat4{});
     std::vector<uint8_t> state(nodes.size(), 0);
