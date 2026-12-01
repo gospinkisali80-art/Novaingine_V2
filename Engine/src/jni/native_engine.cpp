@@ -403,31 +403,52 @@ void updateMeshComponentHighlight() {
     });
     const float marker = objectScale * 0.025f;
 
-    for (int raw : gMeshComponentSelection) {
-        if (raw < 0) continue;
-        const size_t element = static_cast<size_t>(raw);
-        if (gMeshComponentMode == 0) {
-            if (element >= vertices.size()) continue;
-            const nova::Vec3 p = world(static_cast<uint32_t>(element));
-            addLine(p - nova::Vec3(marker,0,0), p + nova::Vec3(marker,0,0), 1.0f,0.72f,0.08f);
-            addLine(p - nova::Vec3(0,marker,0), p + nova::Vec3(0,marker,0), 1.0f,0.72f,0.08f);
-            addLine(p - nova::Vec3(0,0,marker), p + nova::Vec3(0,0,marker), 1.0f,0.72f,0.08f);
-        } else if (gMeshComponentMode == 1) {
-            if (element >= edges.size()) continue;
-            const auto edge = edges[element];
-            if (edge.first >= vertices.size() || edge.second >= vertices.size()) continue;
-            addLine(world(edge.first), world(edge.second), 0.08f,0.88f,1.0f);
-        } else {
-            const size_t k = element * 3;
+    if (gMeshComponentMode == 2) {
+        // Treat adjacent selected triangles as one visible region: shared
+        // internal diagonals are suppressed and only the region outline remains.
+        std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> edgeDirections;
+        std::unordered_map<uint64_t, int> edgeUses;
+        edgeDirections.reserve(gMeshComponentSelection.size() * 3);
+        edgeUses.reserve(gMeshComponentSelection.size() * 3);
+        for (int raw : gMeshComponentSelection) {
+            if (raw < 0) continue;
+            const size_t k = static_cast<size_t>(raw) * 3;
             if (k + 2 >= indices.size()) continue;
-            const uint32_t a = indices[k], b = indices[k + 1], d = indices[k + 2];
-            if (a >= vertices.size() || b >= vertices.size() || d >= vertices.size()) continue;
-            const nova::Vec3 wa = world(a), wb = world(b), wd = world(d);
-            addLine(wa, wb, 1.0f,0.48f,0.06f);
-            addLine(wb, wd, 1.0f,0.48f,0.06f);
-            addLine(wd, wa, 1.0f,0.48f,0.06f);
+            const uint32_t tri[3] = {indices[k], indices[k + 1], indices[k + 2]};
+            if (tri[0] >= vertices.size() || tri[1] >= vertices.size() ||
+                tri[2] >= vertices.size()) continue;
+            for (int e = 0; e < 3; ++e) {
+                const uint32_t a = tri[e], b = tri[(e + 1) % 3];
+                const uint64_t key = nova::MeshModeling::edgeKey(a, b);
+                ++edgeUses[key];
+                if (edgeDirections.find(key) == edgeDirections.end())
+                    edgeDirections.emplace(key, std::make_pair(a, b));
+            }
         }
-        if (lines.size() >= 6144) break;
+        for (const auto& entry : edgeUses) {
+            if (entry.second != 1) continue;
+            const auto direction = edgeDirections.at(entry.first);
+            addLine(world(direction.first), world(direction.second), 1.0f,0.48f,0.06f);
+            if (lines.size() >= 6144) break;
+        }
+    } else {
+        for (int raw : gMeshComponentSelection) {
+            if (raw < 0) continue;
+            const size_t element = static_cast<size_t>(raw);
+            if (gMeshComponentMode == 0) {
+                if (element >= vertices.size()) continue;
+                const nova::Vec3 p = world(static_cast<uint32_t>(element));
+                addLine(p - nova::Vec3(marker,0,0), p + nova::Vec3(marker,0,0), 1.0f,0.72f,0.08f);
+                addLine(p - nova::Vec3(0,marker,0), p + nova::Vec3(0,marker,0), 1.0f,0.72f,0.08f);
+                addLine(p - nova::Vec3(0,0,marker), p + nova::Vec3(0,0,marker), 1.0f,0.72f,0.08f);
+            } else if (gMeshComponentMode == 1) {
+                if (element >= edges.size()) continue;
+                const auto edge = edges[element];
+                if (edge.first >= vertices.size() || edge.second >= vertices.size()) continue;
+                addLine(world(edge.first), world(edge.second), 0.08f,0.88f,1.0f);
+            }
+            if (lines.size() >= 6144) break;
+        }
     }
     gRenderer.setComponentSelectionLines(std::move(lines));
 }
