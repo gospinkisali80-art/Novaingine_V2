@@ -2215,6 +2215,27 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     return static_cast<jint>(imported);
 }
 JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBAssets(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    for(size_t ai=0;ai<gGLBAssets.size();++ai) {
+        const auto& asset=gGLBAssets[ai];
+        rows.push_back(std::to_string(ai)+"|"+asset.name+"|"+
+            std::to_string(asset.nodes.size())+"|"+
+            std::to_string(asset.meshes.size())+"|"+
+            std::to_string(asset.clips.size()));
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jobjectArray JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeGetGLBSkeleton(JNIEnv* env, jclass, jint assetIndex) {
     std::lock_guard<std::mutex> lock(engineMutex);
     std::vector<std::string> rows;
@@ -2251,8 +2272,6 @@ Java_com_novaingine_v2_NativeBridge_nativeGetGLBMorphTargets(
         const auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
         if(bindingIndex>=0 && static_cast<size_t>(bindingIndex)<asset.meshes.size()) {
             const auto& binding=asset.meshes[static_cast<size_t>(bindingIndex)];
-            const nova::SceneObject* object=gScene.find(binding.objectId);
-            (void)object;
             const auto& weights=asset.nodes[binding.node].morphWeights;
             for(size_t ti=0;ti<binding.morphTargets.size();++ti) {
                 const float weight=ti<weights.size()?weights[ti]:0.0f;
