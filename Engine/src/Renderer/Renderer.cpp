@@ -1885,10 +1885,6 @@ void Renderer::setComponentSelectionLines(std::vector<RenderLine> lines) {
     componentSelectionLines_ = std::move(lines);
 }
 
-void Renderer::setComponentHighlightLines(const std::vector<RenderLine>& lines) {
-    componentHighlightLines_ = lines;
-}
-
 void Renderer::render(Scene& scene, Camera& camera) {
     if (!initialized_ || !viewportEnabled_) return;
 
@@ -1921,12 +1917,6 @@ void Renderer::render(Scene& scene, Camera& camera) {
             ring.push_back({p0.x,p0.y,p0.z,p1.x,p1.y,p1.z,1.0f,0.62f,0.08f,1.0f});
         }
         glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); drawLines(ring,camera); glDepthMask(GL_TRUE);
-    }
-    if (!componentHighlightLines_.empty()) {
-        glEnable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        drawLines(componentHighlightLines_, camera);
-        glDepthMask(GL_TRUE);
     }
 }
 
