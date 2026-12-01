@@ -10,7 +10,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.text.InputType;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -158,9 +157,6 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
                     })).show();
         });
-        TextView model = button("MODEL");
-        top.addView(model, new LinearLayout.LayoutParams(dp(58), LayoutParams.MATCH_PARENT));
-        model.setOnClickListener(v -> showModelingTools());
         TextView project = label("NOVAINGINE  •  SCULPT WORKSPACE", 11, Color.WHITE, true);
         project.setGravity(Gravity.CENTER);
         top.addView(project, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
@@ -684,63 +680,6 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private void showBrushPicker() {
         new android.app.AlertDialog.Builder(activity).setTitle("Brushes")
                 .setItems(BRUSHES, (dialog, which) -> selectBrush(which)).show();
-    }
-
-    private void showModelingTools() {
-        final String[] operations = {
-                "Extrude face", "Inset face", "Bevel edge", "Loop cut",
-                "Subdivide", "Merge nearby vertices", "Knife triangle"
-        };
-        new android.app.AlertDialog.Builder(activity)
-                .setTitle("Mesh modelling")
-                .setItems(operations, (dialog, operation) -> {
-                    LinearLayout fields = new LinearLayout(activity);
-                    fields.setOrientation(LinearLayout.VERTICAL);
-                    fields.setPadding(dp(16), dp(8), dp(16), dp(4));
-
-                    TextView indexLabel = label("FACE / EDGE / ELEMENT INDEX", 10, Color.LTGRAY, true);
-                    fields.addView(indexLabel);
-                    EditText indexField = new EditText(activity);
-                    indexField.setSingleLine(true);
-                    indexField.setInputType(InputType.TYPE_CLASS_NUMBER);
-                    indexField.setText(operation == 4 ? "1" : "0");
-                    fields.addView(indexField);
-
-                    TextView amountLabel = label("AMOUNT / DISTANCE", 10, Color.LTGRAY, true);
-                    fields.addView(amountLabel);
-                    EditText amountField = new EditText(activity);
-                    amountField.setSingleLine(true);
-                    amountField.setInputType(InputType.TYPE_CLASS_NUMBER
-                            | InputType.TYPE_NUMBER_FLAG_DECIMAL
-                            | InputType.TYPE_NUMBER_FLAG_SIGNED);
-                    amountField.setText(operation == 1 ? "0.15" : "0.20");
-                    fields.addView(amountField);
-
-                    new android.app.AlertDialog.Builder(activity)
-                            .setTitle(operations[operation])
-                            .setView(fields)
-                            .setNegativeButton("CANCEL", null)
-                            .setPositiveButton("APPLY", (d, which) -> {
-                                int element;
-                                float amount;
-                                try {
-                                    element = Math.max(0, Integer.parseInt(indexField.getText().toString().trim()));
-                                    amount = Float.parseFloat(amountField.getText().toString().trim());
-                                    if (!Float.isFinite(amount) || amount <= 0.0f) throw new NumberFormatException();
-                                } catch (NumberFormatException ex) {
-                                    Toast.makeText(activity, "Enter a valid index and positive amount.", Toast.LENGTH_LONG).show();
-                                    return;
-                                }
-                                engine.modelSelectedMesh(operation, element, amount, result -> {
-                                    String message = result == 1 ? operations[operation] + " applied."
-                                            : result == -1 ? "Select a mesh in the modelling workspace first."
-                                            : result == -3 ? "That edit exceeds the mobile mesh limit."
-                                            : result == -4 ? "Mesh upload failed; the mesh was not changed."
-                                            : "The operation could not be applied to that element.";
-                                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
-                                });
-                            }).show();
-                }).show();
     }
 
     private void showBrushSettings() {
