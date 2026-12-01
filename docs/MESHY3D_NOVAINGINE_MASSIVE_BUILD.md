@@ -31,12 +31,12 @@ These references are workflow guidance, not code to copy. The implementation mus
 
 ### 1. Mesh editing and topology
 - Dedicated modelling mode separate from sculpt mode.
-- Vertex / Edge / Face selection, box/lasso selection, additive and subtractive multi-selection.
+- Vertex / Edge / Face selection, additive/toggle multi-selection, precise tap regions for vertices/edges, and connected coplanar face-region selection. Box/lasso selection remains future work.
 - Stable edge IDs based on canonical undirected edges, plus connected coplanar triangle-region representatives for planar face selection.
 - Per-component selected-state rendering.
 - Connected planar-region Extrude and Inset, selected-edge Bevel, plus future Loop Cut, Knife, Bridge, Fill, Dissolve, Merge, Separate, and Subdivide refinements.
 - Selection remapping after topology changes; operations must not use stale IDs.
-- Numeric transform fields and Move / Rotate / Scale gizmos.
+- Selected-component Move / Rotate / Scale along X, Y and Z with numeric amount entry. Transform gizmo handles and numeric position/rotation/scale fields remain future work.
 - Undo/redo snapshots for topology edits.
 
 ### 2. Sculpting
