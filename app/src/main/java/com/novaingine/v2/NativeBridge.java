@@ -102,6 +102,8 @@ public final class NativeBridge {
     public static native void nativeSetPaused(
             boolean paused
     );
+    public static native boolean nativeBeginPlayMode();
+    public static native void nativeEndPlayMode();
 
     public static native boolean nativeSaveScene(String path);
     public static native boolean nativeLoadScene(String path);
