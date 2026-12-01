@@ -9,7 +9,9 @@ import android.content.Intent;
 import android.net.Uri;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -609,9 +611,23 @@ public final class MainActivity extends Activity
     }
 
     private static final int REQUEST_IMPORT_GLB = 7412;
+    private static final int REQUEST_EXPORT_OBJ = 7413;
 
     public void openSculptAssetPicker() {
         openGlbPicker();
+    }
+
+    public void exportSelectedMeshFromMeshy3D() {
+        if (playMode) {
+            android.widget.Toast.makeText(this, "Stop Play Mode before exporting an editor mesh.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/octet-stream");
+        intent.putExtra(Intent.EXTRA_TITLE, "nova_selected_mesh.obj");
+        startActivityForResult(intent, REQUEST_EXPORT_OBJ);
     }
 
     public void saveProjectFromMeshy3D() {
@@ -639,6 +655,36 @@ public final class MainActivity extends Activity
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_EXPORT_OBJ) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri destination = data.getData();
+            final File exportFile = new File(getCacheDir(), "nova_export_" + System.currentTimeMillis() + ".obj");
+            engineSurface.exportSelectedObj(exportFile.getAbsolutePath(), success -> {
+                if (!success) {
+                    android.widget.Toast.makeText(this, "Select an editable mesh before exporting OBJ.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                    exportFile.delete();
+                    return;
+                }
+                new Thread(() -> {
+                    try (InputStream input = new FileInputStream(exportFile);
+                         OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+                        if (output == null) throw new IllegalStateException("Could not open the export destination.");
+                        byte[] buffer = new byte[8192];
+                        int read;
+                        while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                        runOnUiThread(() -> android.widget.Toast.makeText(this,
+                                "Selected mesh exported as OBJ.", android.widget.Toast.LENGTH_LONG).show());
+                    } catch (Exception error) {
+                        runOnUiThread(() -> android.widget.Toast.makeText(this,
+                                "OBJ export error: " + error.getMessage(), android.widget.Toast.LENGTH_LONG).show());
+                    } finally {
+                        exportFile.delete();
+                    }
+                }, "Nova-OBJ-Export").start();
+            });
+            return;
+        }
         if (requestCode != REQUEST_IMPORT_GLB || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         new Thread(() -> {
