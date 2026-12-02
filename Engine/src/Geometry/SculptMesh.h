@@ -653,23 +653,50 @@ public:
                 if(length(radialCenter-center)<b.radius*0.15f) continue;
                 const Vec3 radialNormal=normalize(rotateRadial(hitNormal,radialAxis,angle));
                 const Vec3 radialDelta=rotateRadial(dragDelta,radialAxis,angle);
+                Vec3 mirroredRadialCenter=radialCenter;
+                Vec3 mirroredRadialNormal=radialNormal;
+                Vec3 mirroredRadialDelta=radialDelta;
+                if(b.symmetryAxis==0) {
+                    mirroredRadialCenter.x=-mirroredRadialCenter.x;
+                    mirroredRadialNormal.x=-mirroredRadialNormal.x;
+                    mirroredRadialDelta.x=-mirroredRadialDelta.x;
+                } else if(b.symmetryAxis==1) {
+                    mirroredRadialCenter.y=-mirroredRadialCenter.y;
+                    mirroredRadialNormal.y=-mirroredRadialNormal.y;
+                    mirroredRadialDelta.y=-mirroredRadialDelta.y;
+                } else if(b.symmetryAxis==2) {
+                    mirroredRadialCenter.z=-mirroredRadialCenter.z;
+                    mirroredRadialNormal.z=-mirroredRadialNormal.z;
+                    mirroredRadialDelta.z=-mirroredRadialDelta.z;
+                }
                 if(b.type==2) {
                     if(!wasGrabCaptured) {
-                        std::vector<WeightedVertex> radialAffected;
-                        queryVertices(radialCenter,b.radius,b.hardness,radialAffected);
-                        for(const auto& item:radialAffected) {
-                            bool exists=false;
-                            for(const auto& oldItem:grabVertices)
-                                if(oldItem.index==item.index){exists=true;break;}
-                            if(!exists) {
-                                WeightedVertex radialItem=item;
-                                radialItem.radialCopy=copy;
-                                grabVertices.push_back(radialItem);
+                        auto captureRadialCopy=[&](const Vec3& copyCenter,bool mirroredCopy) {
+                            std::vector<WeightedVertex> radialAffected;
+                            queryVertices(copyCenter,b.radius,b.hardness,radialAffected);
+                            for(const auto& item:radialAffected) {
+                                bool exists=false;
+                                for(const auto& oldItem:grabVertices)
+                                    if(oldItem.index==item.index){exists=true;break;}
+                                if(!exists) {
+                                    WeightedVertex radialItem=item;
+                                    radialItem.radialCopy=copy;
+                                    radialItem.mirrored=mirroredCopy;
+                                    grabVertices.push_back(radialItem);
+                                }
                             }
-                        }
+                        };
+                        captureRadialCopy(radialCenter,false);
+                        if(b.symmetryAxis>=0&&b.symmetryAxis<=2 &&
+                           length(mirroredRadialCenter-radialCenter)>0.0001f)
+                            captureRadialCopy(mirroredRadialCenter,true);
                     }
                 } else {
                     changed=applyOne(radialCenter,radialNormal,radialDelta)||changed;
+                    if(b.symmetryAxis>=0&&b.symmetryAxis<=2 &&
+                       length(mirroredRadialCenter-radialCenter)>0.0001f)
+                        changed=applyOne(mirroredRadialCenter,mirroredRadialNormal,
+                                         mirroredRadialDelta)||changed;
                 }
             }
         }
