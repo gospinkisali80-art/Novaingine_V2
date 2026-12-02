@@ -154,9 +154,11 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     .setNegativeButton("CANCEL", null)
                     .setPositiveButton("REFINE", (dialog, which) -> engine.refineSculptMesh(result -> {
                         String message = result == 1 ? "Sculpt mesh refined."
-                                : result == -2 ? "Finish the current stroke, then try again."
-                                : result == -3 ? "Mesh is already at the mobile topology limit."
                                 : result == -1 ? "Enter Sculpt Mode and select its sculpt mesh first."
+                                : result == -2 ? "Finish the current stroke, then try again."
+                                : result == -3 ? "Could not synchronize the current sculpt mesh."
+                                : result == -5 ? "Mesh is already at the mobile topology limit."
+                                : result == -6 || result == -7 ? "The refined mesh could not finish its GPU update."
                                 : "Refinement failed (" + result + ").";
                         Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
                     })).show();
