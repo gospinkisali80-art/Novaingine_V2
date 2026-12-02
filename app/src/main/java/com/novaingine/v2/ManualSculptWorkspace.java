@@ -161,6 +161,34 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
                     })).show();
         });
+        TextView voxel = button("VOXEL");
+        top.addView(voxel, new LinearLayout.LayoutParams(dp(58), LayoutParams.MATCH_PARENT));
+        voxel.setOnClickListener(v -> {
+            String[] labels = {
+                    "Coarse  ·  32", "Balanced  ·  48", "Detailed  ·  64",
+                    "Fine  ·  80", "Ultra  ·  96"
+            };
+            int[] resolutions = {32, 48, 64, 80, 96};
+            new android.app.AlertDialog.Builder(activity)
+                    .setTitle("Voxel Remesh")
+                    .setMessage("Rebuild the mesh into even-sized voxels. Higher resolution preserves more detail but uses more phone memory and processing.")
+                    .setSingleChoiceItems(labels, 2, (dialog, which) -> {
+                        dialog.dismiss();
+                        status.setText("Voxel remeshing...");
+                        engine.voxelRemeshSculptMesh(resolutions[which], result -> {
+                            String message = result == 1 ? "Voxel remesh completed. The sculpt mask was transferred."
+                                    : result == -1 ? "Select the active sculpt mesh first."
+                                    : result == -2 ? "Finish the current stroke first."
+                                    : result == -3 ? "Could not synchronize the current sculpt mesh."
+                                    : result == -5 ? "The selected resolution exceeds mobile mesh limits."
+                                    : "Voxel remesh failed (" + result + ").";
+                            status.setText(message);
+                            Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+                        });
+                    })
+                    .setNegativeButton("CANCEL", null)
+                    .show();
+        });
         TextView project = label("NOVAINGINE  •  SCULPT WORKSPACE", 11, Color.WHITE, true);
         project.setGravity(Gravity.CENTER);
         top.addView(project, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
