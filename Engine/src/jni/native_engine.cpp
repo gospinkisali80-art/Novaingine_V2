@@ -2105,6 +2105,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             mesh.addVertex(nova::Vertex(position,normal,
                 uv?texcoords[t]:0.0f,uv?texcoords[t+1]:0.0f));
         }
+        bool valid = true;
         if(prim.indices) {
             const size_t ic=static_cast<size_t>(prim.indices->count);
             for(size_t i=0;i<ic;i+=3) {
