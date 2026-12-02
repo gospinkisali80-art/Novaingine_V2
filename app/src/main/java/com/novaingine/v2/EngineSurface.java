@@ -33,6 +33,9 @@ public final class EngineSurface extends GLSurfaceView
     private volatile float sculptStrength = 0.12f;
     private volatile float sculptFalloff = 0.5f;
     private volatile float sculptPressure = 1.0f;
+    private volatile float sculptSpacing = 0.25f;
+    private volatile float sculptStabilization = 0.0f;
+    private volatile boolean sculptFrontFacesOnly;
     private volatile int sculptBrush;
     private volatile int sculptSymmetryAxis = 0;
     private volatile boolean sculptSubtract;
@@ -135,7 +138,9 @@ public final class EngineSurface extends GLSurfaceView
         queueEvent(() -> NativeBridge.nativeSetManualSculptWorkspace(enabled));
     }
 
-    public void setSculptOptions(boolean enabled, int brush, float radius, float strength, float falloff, int symmetryAxis, boolean subtract, float pressure) {
+    public void setSculptOptions(boolean enabled, int brush, float radius, float strength,
+                                 float falloff, int symmetryAxis, boolean subtract, float pressure,
+                                 float spacing, float stabilization, boolean frontFacesOnly) {
         sculptMode = enabled;
         sculptBrush = Math.max(0, Math.min(24, brush));
         sculptRadius = Math.max(0.02f, Math.min(8.0f, radius));
@@ -144,6 +149,9 @@ public final class EngineSurface extends GLSurfaceView
         sculptSymmetryAxis = Math.max(-1, Math.min(2, symmetryAxis));
         sculptSubtract = subtract;
         sculptPressure = Math.max(0.05f, Math.min(1.0f, pressure));
+        sculptSpacing = Math.max(0.05f, Math.min(1.0f, spacing));
+        sculptStabilization = Math.max(0.0f, Math.min(0.9f, stabilization));
+        sculptFrontFacesOnly = frontFacesOnly;
         queueEvent(() -> NativeBridge.nativeSetSculptMode(enabled));
     }
 
@@ -183,6 +191,9 @@ public final class EngineSurface extends GLSurfaceView
             final float y = event.getY(0) + viewportTopOffset + coordinateOffsetY;
             float sensed = event.getPressure(0);
             final float pressure = (sensed > 0.05f && sensed <= 1.5f ? Math.min(1.0f, sensed) : 1.0f) * sculptPressure;
+            final float spacing = sculptSpacing;
+            final float stabilization = sculptStabilization;
+            final boolean frontFacesOnly = sculptFrontFacesOnly;
             final float radius = sculptRadius;
             final float strength = sculptStrength;
             final float hardness = sculptFalloff;
@@ -195,7 +206,8 @@ public final class EngineSurface extends GLSurfaceView
             }
             queueEvent(() -> {
                 NativeBridge.nativeSculptAtScreen(x, y, radius, strength, brush,
-                        hardness, symmetryAxis, subtract, pressure);
+                        hardness, symmetryAxis, subtract, pressure, spacing,
+                        stabilization, frontFacesOnly);
                 NativeBridge.nativeUpdateSculptCursor(x, y, radius, true);
             });
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
