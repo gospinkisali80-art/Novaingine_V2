@@ -684,6 +684,12 @@ SceneSnapshot captureScene(bool includeCustomMeshes = false) {
             snapshot.activeFaceSet=gSculptMesh->activeFaceSet;
             snapshot.activeMultiresLevel=gSculptMesh->activeMultiresLevel;
             snapshot.showFaceSets=gSculptMesh->showFaceSets;
+            if(snapshot.activeMultiresLevel>=0&&
+               static_cast<size_t>(snapshot.activeMultiresLevel)<snapshot.sculptMultiresLevels.size()){
+                auto& active=snapshot.sculptMultiresLevels[static_cast<size_t>(snapshot.activeMultiresLevel)];
+                active.positions=gSculptMesh->positions;active.indices=gSculptMesh->indices;
+                active.mask=gSculptMesh->mask;active.faceSets=gSculptMesh->faceSetIds;
+            }
         }
     }
     snapshot.selectedId = gScene.selectedId();
