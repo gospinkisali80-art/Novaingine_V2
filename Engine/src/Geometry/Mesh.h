@@ -18,12 +18,14 @@ struct Vertex {
 
     float u;
     float v;
+    Vec3 color;
 
     Vertex()
         : position(),
           normal(0.0f, 1.0f, 0.0f),
           u(0.0f),
-          v(0.0f) {}
+          v(0.0f),
+          color(1.0f, 1.0f, 1.0f) {}
 
     Vertex(
         const Vec3& positionValue,
@@ -33,7 +35,8 @@ struct Vertex {
         : position(positionValue),
           normal(normalValue),
           u(textureU),
-          v(textureV) {}
+          v(textureV),
+          color(1.0f, 1.0f, 1.0f) {}
 };
 
 struct Bounds {
