@@ -653,6 +653,11 @@ struct SceneSnapshot {
     std::unordered_map<uint32_t, nova::Mesh> customMeshes;
     std::unordered_map<uint32_t, std::vector<float>> sculptMasks;
     std::vector<nova::glb::Asset> glbAssets;
+    std::vector<uint32_t> sculptFaceSetIds;
+    std::vector<nova::SculptMesh::MultiresLevel> sculptMultiresLevels;
+    uint32_t activeFaceSet = 1;
+    int activeMultiresLevel = 0;
+    bool showFaceSets = true;
     bool includesCustomMeshes = false;
     uint32_t selectedId = 0;
 };
@@ -669,7 +674,18 @@ SceneSnapshot captureScene(bool includeCustomMeshes = false) {
     SceneSnapshot snapshot;
     snapshot.objects = gScene.getObjects();
     snapshot.includesCustomMeshes = includeCustomMeshes;
-    if (includeCustomMeshes) { snapshot.customMeshes = gCustomMeshes; snapshot.sculptMasks = gSculptMasks; snapshot.glbAssets = gGLBAssets; }
+    if (includeCustomMeshes) {
+        snapshot.customMeshes = gCustomMeshes;
+        snapshot.sculptMasks = gSculptMasks;
+        snapshot.glbAssets = gGLBAssets;
+        if(gSculptMesh){
+            snapshot.sculptFaceSetIds=gSculptMesh->faceSetIds;
+            snapshot.sculptMultiresLevels=gSculptMesh->multiresLevels;
+            snapshot.activeFaceSet=gSculptMesh->activeFaceSet;
+            snapshot.activeMultiresLevel=gSculptMesh->activeMultiresLevel;
+            snapshot.showFaceSets=gSculptMesh->showFaceSets;
+        }
+    }
     snapshot.selectedId = gScene.selectedId();
     return snapshot;
 }
@@ -709,6 +725,14 @@ void restoreScene(const SceneSnapshot& snapshot) {
             for(const auto& v:verts){gSculptMesh->positions.push_back(v.position);gSculptMesh->normals.push_back(v.normal);}
             gSculptMesh->indices=restored->second.getIndices();
             gSculptMesh->mask=gSculptMasks[gSculptMeshId];
+            if(snapshot.sculptFaceSetIds.size()==gSculptMesh->indices.size()/3)
+                gSculptMesh->faceSetIds=snapshot.sculptFaceSetIds;
+            else gSculptMesh->faceSetIds.assign(gSculptMesh->indices.size()/3,1u);
+            gSculptMesh->multiresLevels=snapshot.sculptMultiresLevels;
+            gSculptMesh->activeMultiresLevel=snapshot.activeMultiresLevel;
+            gSculptMesh->activeFaceSet=snapshot.activeFaceSet;
+            gActiveFaceSet=snapshot.activeFaceSet;
+            gSculptMesh->showFaceSets=snapshot.showFaceSets;
             gSculptMesh->buildAdjacency();gSculptMesh->buildChunks();gSculptMesh->buildBVH();
         } else if(gSculptMode) { gSculptMesh.reset();gSculptMeshId=0; }
         gSculptMeshDirty.store(false,std::memory_order_release);
@@ -1595,7 +1619,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file) return JNI_FALSE;
     file << std::setprecision(9);
-    file << "NOVA_PROJECT 4\n";
+    file << "NOVA_PROJECT 5\n";
     file << gScene.objectCount() << " " << gScene.selectedId() << " "
          << gSculptMeshId << "\n";
     file << gCamera.position.x << " " << gCamera.position.y << " " << gCamera.position.z << " "
@@ -1649,6 +1673,39 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
         }
         for (uint32_t index : gSculptMesh->indices) file << index << " ";
         file << "\n";
+        if(!gSculptMesh->multiresLevels.empty()&&gSculptMesh->activeMultiresLevel>=0&&
+           static_cast<size_t>(gSculptMesh->activeMultiresLevel)<gSculptMesh->multiresLevels.size()){
+            auto& active=gSculptMesh->multiresLevels[static_cast<size_t>(gSculptMesh->activeMultiresLevel)];
+            active.positions=gSculptMesh->positions;active.indices=gSculptMesh->indices;
+            active.mask=gSculptMesh->mask;active.faceSets=gSculptMesh->faceSetIds;
+        }
+        file << gSculptMesh->faceSetIds.size() << " " << gSculptMesh->activeFaceSet << " "
+             << (gSculptMesh->showFaceSets?1:0) << " " << gSculptMesh->activeMultiresLevel << " "
+             << gSculptMesh->multiresLevels.size() << "\n";
+        for(uint32_t setId:gSculptMesh->faceSetIds)file << setId << " ";
+        file << "\n";
+        for(const auto& level:gSculptMesh->multiresLevels){
+            file << level.positions.size() << " " << level.indices.size() << " "
+                 << level.mask.size() << " " << level.faceSets.size() << " "
+                 << level.parentA.size() << " " << level.parentB.size() << " "
+                 << level.detail.size() << " " << level.maskDetail.size() << "\n";
+            for(const auto& p:level.positions)file << p.x << " " << p.y << " " << p.z << " ";
+            file << "\n";
+            for(uint32_t index:level.indices)file << index << " ";
+            file << "\n";
+            for(float value:level.mask)file << value << " ";
+            file << "\n";
+            for(uint32_t setId:level.faceSets)file << setId << " ";
+            file << "\n";
+            for(uint32_t index:level.parentA)file << index << " ";
+            file << "\n";
+            for(uint32_t index:level.parentB)file << index << " ";
+            file << "\n";
+            for(const auto& value:level.detail)file << value.x << " " << value.y << " " << value.z << " ";
+            file << "\n";
+            for(float value:level.maskDetail)file << value << " ";
+            file << "\n";
+        }
     }
 
     file << gVisualScript.enabled << " " << gVisualScript.runOnBeginPlay << " "
@@ -1695,9 +1752,10 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     uint32_t selectedId = 0, sculptMeshId = 0;
     if (!(file >> magic >> version)) return JNI_FALSE;
     const bool legacy = magic == "NOVA_SCENE" && version == 1;
-    const bool current = magic == "NOVA_PROJECT" && (version >= 2 && version <= 4);
-    const bool projectHasGLB = magic == "NOVA_PROJECT" && (version == 3 || version == 4);
-    const bool projectV4 = magic == "NOVA_PROJECT" && version == 4;
+    const bool current = magic == "NOVA_PROJECT" && (version >= 2 && version <= 5);
+    const bool projectHasGLB = magic == "NOVA_PROJECT" && (version >= 3 && version <= 5);
+    const bool projectV4 = magic == "NOVA_PROJECT" && (version == 4 || version == 5);
+    const bool projectV5 = magic == "NOVA_PROJECT" && version == 5;
     if (!legacy && !current) return JNI_FALSE;
     if (!(file >> objectCount) || objectCount > 10000) return JNI_FALSE;
     if (current && !(file >> selectedId >> sculptMeshId)) return JNI_FALSE;
@@ -1812,6 +1870,72 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
             loadedSculpt->indices.resize(indexCount);
             for (uint32_t& index : loadedSculpt->indices) {
                 if (!(file >> index) || index >= vertexCount) return JNI_FALSE;
+            }
+            loadedSculpt->faceSetIds.assign(indexCount/3,1u);
+            if(projectV5){
+                size_t faceSetCount=0,levelCount=0;
+                int showFaceSets=1,activeLevel=0;
+                if(!(file>>faceSetCount>>loadedSculpt->activeFaceSet>>showFaceSets
+                        >>activeLevel>>levelCount)||
+                   faceSetCount!=indexCount/3||levelCount>5||
+                   showFaceSets<0||showFaceSets>1||
+                   (levelCount==0&&activeLevel!=0)||
+                   (levelCount>0&&(activeLevel<0||static_cast<size_t>(activeLevel)>=levelCount)))
+                    return JNI_FALSE;
+                for(uint32_t& id:loadedSculpt->faceSetIds){
+                    if(!(file>>id)||id>1000000u)return JNI_FALSE;
+                }
+                loadedSculpt->showFaceSets=showFaceSets==1;
+                loadedSculpt->activeMultiresLevel=activeLevel;
+                size_t totalLevelVertices=0;
+                for(size_t levelIndex=0;levelIndex<levelCount;++levelIndex){
+                    nova::SculptMesh::MultiresLevel level;
+                    size_t pCount=0,iCount=0,mCount=0,fCount=0,aCount=0,bCount=0,dCount=0,mdCount=0;
+                    if(!(file>>pCount>>iCount>>mCount>>fCount>>aCount>>bCount>>dCount>>mdCount)||
+                       pCount==0||pCount>180000||iCount==0||iCount>660000||iCount%3!=0||
+                       mCount!=pCount||fCount!=iCount/3||
+                       (levelIndex==0&&(aCount!=0||bCount!=0||dCount!=0||mdCount!=0))||
+                       (levelIndex>0&&(aCount!=pCount||bCount!=pCount||dCount!=pCount||mdCount!=pCount)))
+                        return JNI_FALSE;
+                    totalLevelVertices+=pCount;
+                    if(totalLevelVertices>500000)return JNI_FALSE;
+                    level.positions.resize(pCount);level.indices.resize(iCount);
+                    level.mask.resize(mCount);level.faceSets.resize(fCount);
+                    level.parentA.resize(aCount);level.parentB.resize(bCount);
+                    level.detail.resize(dCount);level.maskDetail.resize(mdCount);
+                    for(auto& p:level.positions){
+                        if(!(file>>p.x>>p.y>>p.z)||!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))
+                            return JNI_FALSE;
+                    }
+                    for(uint32_t& index:level.indices)
+                        if(!(file>>index)||index>=pCount)return JNI_FALSE;
+                    for(float& value:level.mask){
+                        if(!(file>>value)||!std::isfinite(value))return JNI_FALSE;
+                        value=std::clamp(value,0.0f,1.0f);
+                    }
+                    for(uint32_t& setId:level.faceSets)
+                        if(!(file>>setId)||setId>1000000u)return JNI_FALSE;
+                    for(uint32_t& index:level.parentA)if(!(file>>index))return JNI_FALSE;
+                    for(uint32_t& index:level.parentB)if(!(file>>index))return JNI_FALSE;
+                    for(size_t q=0;q<level.detail.size();++q){
+                        auto& v=level.detail[q];
+                        if(!(file>>v.x>>v.y>>v.z)||!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))
+                            return JNI_FALSE;
+                    }
+                    for(float& value:level.maskDetail)
+                        if(!(file>>value)||!std::isfinite(value))return JNI_FALSE;
+                    if(levelIndex>0){
+                        const size_t parentCount=loadedSculpt->multiresLevels.back().positions.size();
+                        for(size_t q=0;q<pCount;++q)
+                            if(level.parentA[q]>=parentCount||level.parentB[q]>=parentCount)return JNI_FALSE;
+                    }
+                    loadedSculpt->multiresLevels.push_back(std::move(level));
+                }
+                if(levelCount>0){
+                    const auto& active=loadedSculpt->multiresLevels[static_cast<size_t>(activeLevel)];
+                    if(active.positions.size()!=vertexCount||active.indices.size()!=indexCount)
+                        return JNI_FALSE;
+                }
             }
             loadedSculpt->buildAdjacency();
             loadedSculpt->buildChunks();
