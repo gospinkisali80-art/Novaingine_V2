@@ -52,6 +52,9 @@ jobs:
           unzip -q gradle-8.9-bin.zip
           echo "$GITHUB_WORKSPACE/gradle-8.9/bin" >> "$GITHUB_PATH"
 
+      - name: Compile native C++ engine
+        run: gradle --no-daemon :app:externalNativeBuildDebug
+
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
