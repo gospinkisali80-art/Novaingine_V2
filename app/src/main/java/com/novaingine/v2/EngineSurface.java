@@ -38,6 +38,7 @@ public final class EngineSurface extends GLSurfaceView
     private volatile boolean sculptFrontFacesOnly;
     private volatile int sculptBrush;
     private volatile int sculptSymmetryAxis = 0;
+    private volatile int sculptRadialCount = 1;
     private volatile boolean sculptSubtract;
     private boolean sculptStrokeActive;
 
@@ -140,7 +141,8 @@ public final class EngineSurface extends GLSurfaceView
 
     public void setSculptOptions(boolean enabled, int brush, float radius, float strength,
                                  float falloff, int symmetryAxis, boolean subtract, float pressure,
-                                 float spacing, float stabilization, boolean frontFacesOnly) {
+                                 float spacing, float stabilization, boolean frontFacesOnly,
+                                 int radialCount) {
         sculptMode = enabled;
         sculptBrush = Math.max(0, Math.min(24, brush));
         sculptRadius = Math.max(0.02f, Math.min(8.0f, radius));
@@ -152,6 +154,7 @@ public final class EngineSurface extends GLSurfaceView
         sculptSpacing = Math.max(0.05f, Math.min(1.0f, spacing));
         sculptStabilization = Math.max(0.0f, Math.min(0.9f, stabilization));
         sculptFrontFacesOnly = frontFacesOnly;
+        sculptRadialCount = Math.max(1, Math.min(12, radialCount));
         queueEvent(() -> NativeBridge.nativeSetSculptMode(enabled));
     }
 
@@ -194,6 +197,7 @@ public final class EngineSurface extends GLSurfaceView
             final float spacing = sculptSpacing;
             final float stabilization = sculptStabilization;
             final boolean frontFacesOnly = sculptFrontFacesOnly;
+            final int radialCount = sculptRadialCount;
             final float radius = sculptRadius;
             final float strength = sculptStrength;
             final float hardness = sculptFalloff;
@@ -207,7 +211,7 @@ public final class EngineSurface extends GLSurfaceView
             queueEvent(() -> {
                 NativeBridge.nativeSculptAtScreen(x, y, radius, strength, brush,
                         hardness, symmetryAxis, subtract, pressure, spacing,
-                        stabilization, frontFacesOnly);
+                        stabilization, frontFacesOnly, radialCount);
                 NativeBridge.nativeUpdateSculptCursor(x, y, radius, true);
             });
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
