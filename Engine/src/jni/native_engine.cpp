@@ -56,6 +56,10 @@ bool gSculptWorkspacePreviousShowShadows = true;
 std::vector<std::pair<uint32_t, bool>> gSculptWorkspaceVisibility;
 bool gSculptStrokeActive = false;
 bool gHasPreviousSculptHit = false;
+bool gDynamicTopologyEnabled = false;
+float gDynamicTopologyDetail = 0.20f;
+bool gFaceSetPaintMode = false;
+uint32_t gActiveFaceSet = 1;
 nova::Vec3 gPreviousSculptHit;
 nova::Vec3 gPreviousSculptNormal;
 nova::VisualScript gVisualScript;
@@ -559,7 +563,14 @@ void startSculptWorker() {
             std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
             if(!gSculptMesh) { completeSculptJobs(); continue; }
             if(job.begin){gSculptMesh->beginStroke();completeSculptJobs();continue;}
-            if(job.end){gSculptMesh->endStroke();completeSculptJobs();continue;}
+            if(job.end){
+                gSculptMesh->endStroke();
+                if(gSculptMesh->runQueuedDynamicTopology()){
+                    gSculptMeshDirty.store(true,std::memory_order_release);
+                    gSculptMaskDirty.store(true,std::memory_order_release);
+                }
+                completeSculptJobs();continue;
+            }
             if(gSculptMesh->applyDab(job.center,job.normal,job.delta,job.brush)) {
                 if(job.brush.type==7||job.brush.type==11) {
                     gSculptMaskDirty.store(true,std::memory_order_release);
@@ -2791,6 +2802,21 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
     brush.symmetryAxis=std::clamp((int)symmetryAxisValue,-1,2);
     brush.radialCount=std::clamp((int)radialCountValue,1,12);
     brush.subtract=subtractValue==JNI_TRUE;
+    brush.dynamicTopology=gDynamicTopologyEnabled;
+    brush.dynamicTopologyDetail=gDynamicTopologyDetail;
+
+    if(gFaceSetPaintMode){
+        bool painted=false;
+        {
+            std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+            if(gSculptMesh)painted=gSculptMesh->paintFaceSet(hit.triangle,hit.point,brush.radius,gActiveFaceSet);
+        }
+        if(painted)gSculptMeshDirty.store(true,std::memory_order_release);
+        gPreviousSculptHit=hit.point;gPreviousSculptNormal=hit.normal;gHasPreviousSculptHit=true;
+        gRenderer.setSculptCursor(true,sculptLocalToWorldPoint(hit.point,object->transform),
+            sculptLocalToWorldNormal(hit.normal,object->transform),(float)radiusValue);
+        return painted?1:0;
+    }
 
     if(!gHasPreviousSculptHit) {
         enqueueSculptJob(SculptDabJob{hit.point,hit.normal,nova::Vec3(),brush,false,false});
@@ -3593,6 +3619,96 @@ Java_com_novaingine_v2_NativeBridge_nativeVoxelRemeshSculptMesh(
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMaskDirty.store(false,std::memory_order_release);
     return 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetDynamicTopologyOptions(
+    JNIEnv*,jclass,jboolean enabled,jfloat detailValue
+){
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gDynamicTopologyEnabled=enabled==JNI_TRUE;
+    gDynamicTopologyDetail=std::clamp(static_cast<float>(detailValue),0.06f,0.75f);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAddMultiresLevel(JNIEnv*,jclass){
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if(!gInitialized||!gSculptMode||gSculptMeshId==0||
+       gScene.selectedId()!=gSculptMeshId||!gSculptMesh)return -1;
+    if(gSculptStrokeActive)return -2;
+    waitForSculptJobs();
+    if(!syncSculptMeshToScene(gSculptMeshId))return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if(!gSculptMesh->addMultiresLevel())return -4;
+    nova::Mesh updated;
+    if(!gSculptMesh->toMesh(updated)||!updated.isValid())return -5;
+    gCustomMeshes[gSculptMeshId]=std::move(updated);
+    gSculptMasks[gSculptMeshId]=gSculptMesh->mask;
+    if(!gRenderer.uploadMesh(gSculptMeshId,gCustomMeshes[gSculptMeshId])){
+        gSculptMeshDirty.store(true,std::memory_order_release);return -6;
+    }
+    if(!gSculptMesh->uploadChunks()){
+        gSculptMeshDirty.store(true,std::memory_order_release);return -7;
+    }
+    gSculptMeshDirty.store(false,std::memory_order_release);
+    gSculptMaskDirty.store(false,std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetMultiresLevel(JNIEnv*,jclass,jint levelValue){
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if(!gInitialized||!gSculptMode||gSculptMeshId==0||
+       gScene.selectedId()!=gSculptMeshId||!gSculptMesh)return -1;
+    if(gSculptStrokeActive)return -2;
+    waitForSculptJobs();
+    if(!syncSculptMeshToScene(gSculptMeshId))return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if(!gSculptMesh->setMultiresLevel(static_cast<int>(levelValue)))return -4;
+    nova::Mesh updated;
+    if(!gSculptMesh->toMesh(updated)||!updated.isValid())return -5;
+    gCustomMeshes[gSculptMeshId]=std::move(updated);
+    gSculptMasks[gSculptMeshId]=gSculptMesh->mask;
+    if(!gRenderer.uploadMesh(gSculptMeshId,gCustomMeshes[gSculptMeshId])){
+        gSculptMeshDirty.store(true,std::memory_order_release);return -6;
+    }
+    if(!gSculptMesh->uploadChunks()){
+        gSculptMeshDirty.store(true,std::memory_order_release);return -7;
+    }
+    gSculptMeshDirty.store(false,std::memory_order_release);
+    gSculptMaskDirty.store(false,std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeCreateFaceSet(JNIEnv*,jclass){
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if(!gInitialized||!gSculptMode||!gSculptMesh||gSculptMeshId==0||
+       gScene.selectedId()!=gSculptMeshId)return -1;
+    if(gSculptStrokeActive)return -2;
+    waitForSculptJobs();
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    gActiveFaceSet=gSculptMesh->createFaceSet();
+    gSculptMesh->activeFaceSet=gActiveFaceSet;
+    gFaceSetPaintMode=true;
+    return static_cast<jint>(gActiveFaceSet);
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetPaintMode(JNIEnv*,jclass,jboolean enabled){
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gFaceSetPaintMode=enabled==JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetOverlay(JNIEnv*,jclass,jboolean enabled){
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if(!gSculptMesh)return;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    gSculptMesh->setFaceSetOverlay(enabled==JNI_TRUE);
+    gSculptMeshDirty.store(true,std::memory_order_release);
 }
 
 JNIEXPORT jint JNICALL
