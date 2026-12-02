@@ -85,7 +85,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private float dynamicTopologyDetail = 0.20f;
     private int multiresLevel;
     private boolean faceSetPainting;
-    private boolean faceSetOverlay = true;
+    private boolean faceSetOverlay = false;
     private boolean orbitMode = false;
     private TextView orbitButton;
     private EditText[] positionInputs = new EditText[3];
@@ -113,6 +113,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         float availableHeightDp = getResources().getDisplayMetrics().heightPixels / density;
         uiScale = Math.max(0.55f, Math.min(1.0f, availableHeightDp / 260.0f));
         setBackgroundColor(Color.TRANSPARENT);
+        status = label("Drag on the model to sculpt.", 9, 0xFFB8C4D1, false);
 
         SculptTouchSurface touch = new SculptTouchSurface();
 
@@ -408,7 +409,6 @@ public final class ManualSculptWorkspace extends FrameLayout {
             }
         }
 
-        status = label("Drag on the model to sculpt.", 9, 0xFFB8C4D1, false);
         status.setGravity(Gravity.CENTER_VERTICAL);
         browser.addView(status, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(23)));
 
@@ -779,6 +779,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 "Dynamic Topology: COARSE",
                 "Add Multiresolution Level",
                 "Lower Multiresolution Level",
+                "Raise Multiresolution Level",
                 faceSetPainting ? "Stop Face Set Painting" : "Start Face Set Painting",
                 "Create New Face Set",
                 faceSetOverlay ? "Hide Face Set Colors" : "Show Face Set Colors"
@@ -820,22 +821,37 @@ public final class ManualSculptWorkspace extends FrameLayout {
                             });
                         }
                     } else if (which == 6) {
+                        engine.setMultiresLevel(multiresLevel + 1, result -> {
+                            if (result >= 0) {
+                                multiresLevel = result;
+                                status.setText("Multiresolution level " + result + " active.");
+                            } else {
+                                status.setText("No higher multiresolution level is stored yet.");
+                            }
+                        });
+                    } else if (which == 7) {
                         faceSetPainting = !faceSetPainting;
+                        if (faceSetPainting) {
+                            faceSetOverlay = true;
+                            engine.setFaceSetOverlay(true);
+                        }
                         engine.setFaceSetPaintMode(faceSetPainting);
                         status.setText(faceSetPainting
                                 ? "Face Set Paint active. Drag on the mesh to paint connected face regions."
                                 : "Face Set Paint stopped.");
-                    } else if (which == 7) {
+                    } else if (which == 8) {
                         status.setText("Creating a new Face Set...");
                         engine.createFaceSet(result -> {
                             if (result > 0) {
                                 faceSetPainting = true;
+                                faceSetOverlay = true;
+                                engine.setFaceSetOverlay(true);
                                 status.setText("Face Set " + result + " active. Paint a connected region on the mesh.");
                             } else {
                                 status.setText("Could not create a Face Set (" + result + ").");
                             }
                         });
-                    } else if (which == 8) {
+                    } else if (which == 9) {
                         faceSetOverlay = !faceSetOverlay;
                         engine.setFaceSetOverlay(faceSetOverlay);
                         status.setText(faceSetOverlay ? "Face Set colors shown." : "Face Set colors hidden.");
