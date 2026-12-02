@@ -3522,4 +3522,82 @@ Java_com_novaingine_v2_NativeBridge_nativeRefineSculptMesh(
     return 1;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeApplySculptMaskOperation(
+    JNIEnv*, jclass, jint operationValue, jfloat strengthValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+
+    // Drain pending mask dabs and synchronize the displayed mesh before creating
+    // an undo baseline. This makes mask operations undoable with the exact prior state.
+    waitForSculptJobs();
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh || gSculptMesh->positions.empty()) return -4;
+    const int operation = std::clamp(static_cast<int>(operationValue), 0, 5);
+    const float strength = std::clamp(static_cast<float>(strengthValue), 0.0f, 1.0f);
+    const std::vector<float>& original = gSculptMesh->mask;
+    if (original.size() != gSculptMesh->positions.size()) return -5;
+
+    std::vector<float> updated = original;
+    for (size_t i = 0; i < original.size(); ++i) {
+        const float current = std::clamp(original[i], 0.0f, 1.0f);
+        if (operation == 0) {
+            updated[i] = 0.0f; // Clear
+            continue;
+        }
+        if (operation == 1) {
+            updated[i] = 1.0f - current; // Invert
+            continue;
+        }
+
+        float sum = current;
+        float minimum = current;
+        float maximum = current;
+        uint32_t count = 1;
+        if (i + 1 < gSculptMesh->adjacencyOffsets.size()) {
+            for (uint32_t q = gSculptMesh->adjacencyOffsets[i];
+                 q < gSculptMesh->adjacencyOffsets[i + 1]; ++q) {
+                const uint32_t neighbor = gSculptMesh->adjacency[q];
+                if (neighbor >= original.size()) continue;
+                const float value = std::clamp(original[neighbor], 0.0f, 1.0f);
+                sum += value;
+                minimum = std::min(minimum, value);
+                maximum = std::max(maximum, value);
+                ++count;
+            }
+        }
+        const float average = sum / static_cast<float>(count);
+        if (operation == 2) { // Blur
+            updated[i] = current + (average - current) * strength;
+        } else if (operation == 3) { // Sharpen
+            updated[i] = std::clamp(current + (current - average) * strength, 0.0f, 1.0f);
+        } else if (operation == 4) { // Grow
+            updated[i] = current + (maximum - current) * strength;
+        } else { // Shrink
+            updated[i] = current + (minimum - current) * strength;
+        }
+    }
+
+    bool changed = false;
+    for (size_t i = 0; i < updated.size(); ++i) {
+        if (std::fabs(updated[i] - original[i]) > 0.00001f) {
+            changed = true;
+            break;
+        }
+    }
+    if (!changed) return 0;
+
+    recordUndo(true);
+    gSculptMesh->mask = std::move(updated);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    gSculptMaskDirty.store(true, std::memory_order_release);
+    gSculptMeshDirty.store(true, std::memory_order_release);
+    return 1;
+}
+
 } // extern "C"
