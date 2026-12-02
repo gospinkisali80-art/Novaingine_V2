@@ -922,10 +922,40 @@ public:
         positions.swap(nextPositions);
         mask.swap(nextMask);
         indices.swap(nextIndices);
-        recalculateNormals();
+
         buildAdjacency();
-        buildChunks();
         buildBVH();
+
+        // Two Taubin lambda/mu cycles soften voxel stair-stepping while the
+        // negative pass compensates for the shrinkage of ordinary Laplacian
+        // smoothing. The topology and transferred mask remain unchanged.
+        std::vector<Vec3> smoothed(positions.size());
+        auto laplacianPass=[&](float factor) {
+            for(size_t i=0;i<positions.size();++i) {
+                Vec3 average;
+                uint32_t count=0;
+                if(i+1<adjacencyOffsets.size()) {
+                    for(uint32_t q=adjacencyOffsets[i];q<adjacencyOffsets[i+1];++q) {
+                        const uint32_t neighbor=adjacency[q];
+                        if(neighbor<positions.size()) {
+                            average=average+positions[neighbor];
+                            ++count;
+                        }
+                    }
+                }
+                smoothed[i]=count
+                        ? positions[i]+(average/static_cast<float>(count)-positions[i])*factor
+                        : positions[i];
+            }
+            positions.swap(smoothed);
+        };
+        for(int iteration=0;iteration<2;++iteration) {
+            laplacianPass(0.45f);
+            laplacianPass(-0.47f);
+        }
+
+        recalculateNormals();
+        buildChunks();
         return true;
     }
 
