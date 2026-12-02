@@ -2721,7 +2721,8 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
     JNIEnv*, jclass, jfloat screenX, jfloat screenY,
     jfloat radiusValue, jfloat strengthValue, jint brushValue,
     jfloat falloffValue, jint symmetryAxisValue, jboolean subtractValue,
-    jfloat pressureValue
+    jfloat pressureValue, jfloat spacingValue, jfloat stabilizationValue,
+    jboolean frontFacesOnlyValue
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
     if(!gInitialized||!gSculptMode||!gSculptStrokeActive)return 0;
@@ -2740,6 +2741,17 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
         hit=gSculptMesh->raycast(localOrigin,localRay);
     }
     if(!hit.found){gHasPreviousSculptHit=false;gRenderer.setSculptCursor(false,nova::Vec3(),nova::Vec3(0,1,0),0.18f);return 0;}
+    if (frontFacesOnlyValue == JNI_TRUE && nova::dot(hit.normal, localRay) >= -0.0001f) {
+        gHasPreviousSculptHit = false;
+        gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0,1,0), 0.18f);
+        return 0;
+    }
+    const float stabilization = std::clamp(static_cast<float>(stabilizationValue), 0.0f, 0.9f);
+    if (gHasPreviousSculptHit && stabilization > 0.0f) {
+        const float follow = 1.0f - stabilization * 0.85f;
+        hit.point = gPreviousSculptHit + (hit.point - gPreviousSculptHit) * follow;
+        hit.normal = nova::normalize(gPreviousSculptNormal * (1.0f - follow) + hit.normal * follow);
+    }
     nova::SculptMesh::Brush brush;
     brush.radius=std::clamp(sculptLocalRadius((float)radiusValue,object->transform),0.02f,8.0f);
     brush.strength=std::clamp((float)strengthValue,0.0f,1.0f);
@@ -2756,8 +2768,9 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
         nova::Vec3 view=ray;
         segment=segment-view*nova::dot(segment,view);
         float distance=nova::length(hit.point-gPreviousSculptHit);
-        float spacing=std::max(0.005f,brush.radius*0.25f);
-        int steps=std::clamp((int)std::ceil(distance/spacing),1,128);
+        const float spacingFactor = std::clamp(static_cast<float>(spacingValue), 0.05f, 1.0f);
+        const float spacing = std::max(0.002f, brush.radius * spacingFactor);
+        int steps=std::clamp((int)std::ceil(distance/spacing),1,512);
         nova::Vec3 previous=gPreviousSculptHit;
         nova::Vec3 previousNormal=gPreviousSculptNormal;
         for(int step=1;step<=steps;step++) {
