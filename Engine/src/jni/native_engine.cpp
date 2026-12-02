@@ -3835,14 +3835,22 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateFaceSet(JNIEnv*,jclass){
     std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
     gActiveFaceSet=gSculptMesh->createFaceSet();
     gSculptMesh->activeFaceSet=gActiveFaceSet;
+    gSculptMesh->setFaceSetOverlay(true);
+    gSculptMeshDirty.store(true,std::memory_order_release);
     gFaceSetPaintMode=true;
     return static_cast<jint>(gActiveFaceSet);
 }
 
 JNIEXPORT void JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetPaintMode(JNIEnv*,jclass,jboolean enabled){
-    std::lock_guard<std::mutex> lock(engineMutex);
+    std::lock_guard<std::mutex> engineLock(engineMutex);
     gFaceSetPaintMode=enabled==JNI_TRUE;
+    if(gFaceSetPaintMode&&gSculptMesh){
+        std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+        gSculptMesh->setFaceSetOverlay(true);
+        gSculptMesh->activeFaceSet=gActiveFaceSet;
+        gSculptMeshDirty.store(true,std::memory_order_release);
+    }
 }
 
 JNIEXPORT void JNICALL
