@@ -3536,7 +3536,11 @@ Java_com_novaingine_v2_NativeBridge_nativeRefineSculptMesh(
 
     nova::Mesh refined;
     if (!gSculptMesh->toMesh(refined) || !refined.isValid()) return -4;
-    if (!gRenderer.uploadMesh(gSculptMeshId, refined)) return -5;
+    if (!gRenderer.uploadMesh(gSculptMeshId, refined)) return -6;
+    if (!gSculptMesh->uploadChunks()) {
+        gSculptMeshDirty.store(true, std::memory_order_release);
+        return -7;
+    }
     gCustomMeshes[gSculptMeshId] = std::move(refined);
     gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
     gSculptMeshDirty.store(false, std::memory_order_release);
