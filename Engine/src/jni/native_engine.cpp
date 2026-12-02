@@ -587,7 +587,9 @@ void clearQueuedSculptJobs() {
 }
 
 void waitForSculptJobs() {
-    waitForSculptJobs();
+    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
 }
 
 bool syncSculptMeshToScene(uint32_t objectId) {
