@@ -1849,7 +1849,13 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     gRenderer.setSculptCursor(false, nova::Vec3(), nova::Vec3(0, 1, 0), 0.18f);
     gSculptMeshDirty.store(false, std::memory_order_release);
     gSculptMaskDirty.store(false, std::memory_order_release);
-    for (const auto& entry : gCustomMeshes) {
+    for (auto& entry : gCustomMeshes) {
+        if (gSculptMesh && gSculptMeshId != 0 && entry.first == gSculptMeshId) {
+            nova::Mesh restoredSculptDisplay;
+            if (!gSculptMesh->toMesh(restoredSculptDisplay) ||
+                !restoredSculptDisplay.isValid()) return JNI_FALSE;
+            entry.second = std::move(restoredSculptDisplay);
+        }
         if (!gRenderer.uploadMesh(entry.first, entry.second)) return JNI_FALSE;
     }
     updateGLBAssets(0.0f, false);
