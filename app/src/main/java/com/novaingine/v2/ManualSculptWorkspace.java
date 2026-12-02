@@ -769,6 +769,9 @@ public final class ManualSculptWorkspace extends FrameLayout {
     }
 
     private void showAdvancedSculptTools() {
+        engine.getMultiresLevel(result -> {
+            if (result >= 0) multiresLevel = result;
+        });
         String[] items = {
                 "Dynamic Topology: OFF",
                 "Dynamic Topology: FINE",
