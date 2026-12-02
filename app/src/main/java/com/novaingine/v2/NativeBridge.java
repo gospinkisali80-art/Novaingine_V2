@@ -137,6 +137,7 @@ public final class NativeBridge {
     public static native void nativeSetDynamicTopologyOptions(boolean enabled, float detail);
     public static native int nativeAddMultiresLevel();
     public static native int nativeSetMultiresLevel(int level);
+    public static native int nativeGetMultiresLevel();
     public static native int nativeCreateFaceSet();
     public static native void nativeSetFaceSetPaintMode(boolean enabled);
     public static native void nativeSetFaceSetOverlay(boolean enabled);
