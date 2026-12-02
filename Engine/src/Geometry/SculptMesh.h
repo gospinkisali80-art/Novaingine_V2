@@ -487,6 +487,197 @@ public:
     void beginStroke() { grabVertices.clear();grabCaptured=false;grabLastCenter=Vec3(); }
     void endStroke() { grabVertices.clear();grabCaptured=false; }
 
+    void queueDynamicTopologyDab(const Vec3& center,float radius,float detail){
+        const float r=std::clamp(radius,0.02f,8.0f);
+        const Vec3 extent(r,r,r),lo=center-extent,hi=center+extent;
+        if(!dynamicTopologyPending){
+            dynamicTopologyMin=lo;dynamicTopologyMax=hi;
+            dynamicTopologyTargetEdge=r*std::clamp(detail,0.06f,0.75f);
+            dynamicTopologyPending=true;
+        }else{
+            dynamicTopologyMin.x=std::min(dynamicTopologyMin.x,lo.x);
+            dynamicTopologyMin.y=std::min(dynamicTopologyMin.y,lo.y);
+            dynamicTopologyMin.z=std::min(dynamicTopologyMin.z,lo.z);
+            dynamicTopologyMax.x=std::max(dynamicTopologyMax.x,hi.x);
+            dynamicTopologyMax.y=std::max(dynamicTopologyMax.y,hi.y);
+            dynamicTopologyMax.z=std::max(dynamicTopologyMax.z,hi.z);
+            dynamicTopologyTargetEdge=std::min(dynamicTopologyTargetEdge,
+                r*std::clamp(detail,0.06f,0.75f));
+        }
+    }
+
+    bool runQueuedDynamicTopology(){
+        if(!dynamicTopologyPending)return false;
+        const Vec3 lo=dynamicTopologyMin,hi=dynamicTopologyMax;
+        const float target=dynamicTopologyTargetEdge;
+        dynamicTopologyPending=false;
+        dynamicTopologyMin=Vec3(std::numeric_limits<float>::max(),
+                                std::numeric_limits<float>::max(),
+                                std::numeric_limits<float>::max());
+        dynamicTopologyMax=Vec3(-std::numeric_limits<float>::max(),
+                                -std::numeric_limits<float>::max(),
+                                -std::numeric_limits<float>::max());
+        return dynamicTopologyRemesh((lo+hi)*0.5f,length(hi-lo)*0.5f,target);
+    }
+
+    bool dynamicTopologyRemesh(const Vec3& center,float regionRadius,float targetEdge,
+                               size_t maxTriangles=220000){
+        try{
+            const size_t triangleCount=indices.size()/3;
+            if(positions.size()<3||triangleCount==0||triangleCount>maxTriangles||
+               positions.size()>180000||indices.size()%3!=0)return false;
+            targetEdge=std::clamp(targetEdge,0.005f,2.0f);
+            regionRadius=std::clamp(regionRadius,0.02f,12.0f);
+            if(faceSetIds.size()!=triangleCount)faceSetIds.assign(triangleCount,1u);
+
+            SculptMesh split;
+            split.positions=positions;
+            split.mask=mask.size()==positions.size()?mask:std::vector<float>(positions.size(),0.0f);
+            std::unordered_map<uint64_t,uint32_t> midpoints;
+            midpoints.reserve(indices.size()/2);
+            auto needsSplit=[&](uint32_t a,uint32_t b){
+                const float len=length(positions[a]-positions[b]);
+                return len>targetEdge*1.65f&&
+                    length((positions[a]+positions[b])*0.5f-center)<=regionRadius+len*0.5f;
+            };
+            auto midpoint=[&](uint32_t a,uint32_t b)->uint32_t{
+                const uint64_t key=edgeKey(a,b);
+                auto found=midpoints.find(key);if(found!=midpoints.end())return found->second;
+                const uint32_t id=static_cast<uint32_t>(split.positions.size());
+                split.positions.push_back((positions[a]+positions[b])*0.5f);
+                split.mask.push_back((split.mask[a]+split.mask[b])*0.5f);
+                midpoints.emplace(key,id);return id;
+            };
+            std::vector<uint32_t> outIndices,outFaceSets;
+            outIndices.reserve(indices.size()*2);outFaceSets.reserve(triangleCount*2);
+            for(uint32_t t=0;t<triangleCount;++t){
+                const uint32_t a=indices[t*3],b=indices[t*3+1],c=indices[t*3+2];
+                if(a>=positions.size()||b>=positions.size()||c>=positions.size())return false;
+                const bool sab=needsSplit(a,b),sbc=needsSplit(b,c),sca=needsSplit(c,a);
+                if(!sab&&!sbc&&!sca){
+                    outIndices.insert(outIndices.end(),{a,b,c});outFaceSets.push_back(faceSetIds[t]);continue;
+                }
+                std::vector<uint32_t> boundary;boundary.reserve(6);
+                boundary.push_back(a);if(sab)boundary.push_back(midpoint(a,b));
+                boundary.push_back(b);if(sbc)boundary.push_back(midpoint(b,c));
+                boundary.push_back(c);if(sca)boundary.push_back(midpoint(c,a));
+                const uint32_t centroid=static_cast<uint32_t>(split.positions.size());
+                split.positions.push_back((positions[a]+positions[b]+positions[c])/3.0f);
+                split.mask.push_back((split.mask[a]+split.mask[b]+split.mask[c])/3.0f);
+                for(size_t q=0;q<boundary.size();++q){
+                    const uint32_t u=boundary[q],v=boundary[(q+1)%boundary.size()];
+                    if(length(cross(split.positions[u]-split.positions[centroid],
+                                    split.positions[v]-split.positions[centroid]))<1e-10f)continue;
+                    outIndices.insert(outIndices.end(),{centroid,u,v});
+                    outFaceSets.push_back(faceSetIds[t]);
+                }
+                if(outIndices.size()/3>maxTriangles||split.positions.size()>240000)return false;
+            }
+            if(midpoints.empty())return false;
+            split.indices=std::move(outIndices);split.faceSetIds=std::move(outFaceSets);
+            split.buildAdjacency();
+
+            // Collapse only short, two-face edges satisfying the manifold link condition.
+            struct Candidate{uint32_t a,b;float length;};
+            std::vector<Candidate> candidates;
+            std::unordered_map<uint64_t,uint8_t> edgeUse;edgeUse.reserve(split.indices.size());
+            for(size_t i=0;i+2<split.indices.size();i+=3){
+                const uint32_t a=split.indices[i],b=split.indices[i+1],c=split.indices[i+2];
+                uint64_t keys[3]={edgeKey(a,b),edgeKey(b,c),edgeKey(c,a)};
+                for(uint64_t key:keys){uint8_t& count=edgeUse[key];if(count<255)++count;}
+            }
+            for(uint32_t a=0;a<split.positions.size();++a){
+                for(uint32_t q=split.adjacencyOffsets[a];q<split.adjacencyOffsets[a+1];++q){
+                    const uint32_t b=split.adjacency[q];if(b<=a)continue;
+                    const float len=length(split.positions[a]-split.positions[b]);
+                    if(len<targetEdge*0.28f&&edgeUse[edgeKey(a,b)]==2&&
+                       length((split.positions[a]+split.positions[b])*0.5f-center)<=regionRadius)
+                        candidates.push_back({a,b,len});
+                }
+            }
+            std::sort(candidates.begin(),candidates.end(),[](const Candidate& a,const Candidate& b){
+                return a.length<b.length;
+            });
+            std::vector<uint8_t> used(split.positions.size(),0);
+            std::vector<uint32_t> collapseTo(split.positions.size());
+            std::iota(collapseTo.begin(),collapseTo.end(),0u);
+            bool didCollapse=false;
+            for(const Candidate& candidate:candidates){
+                const uint32_t a=candidate.a,b=candidate.b;
+                if(used[a]||used[b])continue;
+                const uint32_t da=split.adjacencyOffsets[a+1]-split.adjacencyOffsets[a];
+                const uint32_t db=split.adjacencyOffsets[b+1]-split.adjacencyOffsets[b];
+                if(da<4||db<4)continue;
+                uint32_t common=0;
+                for(uint32_t qa=split.adjacencyOffsets[a];qa<split.adjacencyOffsets[a+1];++qa){
+                    const uint32_t na=split.adjacency[qa];if(na==b)continue;
+                    for(uint32_t qb=split.adjacencyOffsets[b];qb<split.adjacencyOffsets[b+1];++qb)
+                        if(split.adjacency[qb]==na){++common;break;}
+                }
+                if(common!=2)continue;
+                const Vec3 merged=(split.positions[a]+split.positions[b])*0.5f;
+                std::vector<uint32_t> incident;
+                for(uint32_t q=split.faceOffsets[a];q<split.faceOffsets[a+1];++q)
+                    incident.push_back(split.vertexTriangles[q]);
+                for(uint32_t q=split.faceOffsets[b];q<split.faceOffsets[b+1];++q)
+                    incident.push_back(split.vertexTriangles[q]);
+                std::sort(incident.begin(),incident.end());
+                incident.erase(std::unique(incident.begin(),incident.end()),incident.end());
+                bool safe=true;
+                for(uint32_t tri:incident){
+                    const uint32_t ia=split.indices[tri*3],ib=split.indices[tri*3+1],ic=split.indices[tri*3+2];
+                    if((ia==a||ia==b)&&(ib==a||ib==b))continue;
+                    if((ib==a||ib==b)&&(ic==a||ic==b))continue;
+                    if((ic==a||ic==b)&&(ia==a||ia==b))continue;
+                    auto moved=[&](uint32_t v){return (v==a||v==b)?merged:split.positions[v];};
+                    const Vec3 oldN=cross(split.positions[ib]-split.positions[ia],split.positions[ic]-split.positions[ia]);
+                    const Vec3 newN=cross(moved(ib)-moved(ia),moved(ic)-moved(ia));
+                    const float oldL=length(oldN),newL=length(newN);
+                    if(newL<1e-9f||dot(oldN,newN)<oldL*newL*0.08f){safe=false;break;}
+                }
+                if(!safe)continue;
+                split.positions[a]=merged;
+                split.mask[a]=(split.mask[a]+split.mask[b])*0.5f;
+                collapseTo[b]=a;used[a]=used[b]=1;didCollapse=true;
+            }
+
+            SculptMesh rebuilt;
+            if(didCollapse){
+                std::vector<uint8_t> vertexUsed(split.positions.size(),0);
+                std::vector<uint32_t> remap(split.positions.size(),std::numeric_limits<uint32_t>::max());
+                std::vector<uint32_t> tempIndices,tempSets;
+                tempIndices.reserve(split.indices.size());tempSets.reserve(split.faceSetIds.size());
+                for(size_t i=0;i+2<split.indices.size();i+=3){
+                    const uint32_t a=collapseTo[split.indices[i]],b=collapseTo[split.indices[i+1]],
+                                   c=collapseTo[split.indices[i+2]];
+                    if(a==b||b==c||c==a)continue;
+                    tempIndices.insert(tempIndices.end(),{a,b,c});
+                    tempSets.push_back(split.faceSetIds[i/3]);
+                    vertexUsed[a]=vertexUsed[b]=vertexUsed[c]=1;
+                }
+                for(uint32_t old=0;old<vertexUsed.size();++old)if(vertexUsed[old]){
+                    remap[old]=static_cast<uint32_t>(rebuilt.positions.size());
+                    rebuilt.positions.push_back(split.positions[old]);
+                    rebuilt.mask.push_back(split.mask[old]);
+                }
+                rebuilt.indices.reserve(tempIndices.size());
+                for(uint32_t index:tempIndices)rebuilt.indices.push_back(remap[index]);
+                rebuilt.faceSetIds=std::move(tempSets);
+            }else{
+                rebuilt.positions=std::move(split.positions);rebuilt.mask=std::move(split.mask);
+                rebuilt.indices=std::move(split.indices);rebuilt.faceSetIds=std::move(split.faceSetIds);
+            }
+            if(rebuilt.positions.size()<3||rebuilt.positions.size()>180000||
+               rebuilt.indices.empty()||rebuilt.indices.size()/3>maxTriangles)return false;
+            for(uint32_t v:rebuilt.indices)if(v>=rebuilt.positions.size())return false;
+            rebuilt.activeFaceSet=activeFaceSet;rebuilt.showFaceSets=showFaceSets;
+            rebuilt.multiresLevels.clear();rebuilt.activeMultiresLevel=0;
+            rebuilt.recalculateNormals();rebuilt.buildAdjacency();rebuilt.buildChunks();rebuilt.buildBVH();
+            *this=std::move(rebuilt);
+            return true;
+        }catch(...){return false;}
+    }
+
     bool applyDab(const Vec3& center,const Vec3& hitNormal,const Vec3& dragDelta,const Brush& input) {
         if(positions.empty()||indices.empty())return false;
         Brush b=input;
@@ -822,6 +1013,8 @@ public:
                 }
             }
         }
+        if(changed&&b.dynamicTopology&&b.type!=7&&b.type!=11)
+            queueDynamicTopologyDab(center,b.radius,b.dynamicTopologyDetail);
         return changed;
     }
 
