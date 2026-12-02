@@ -47,7 +47,12 @@ public:
     };
     struct Hit { bool found=false; float distance=0; Vec3 point{},normal{}; uint32_t triangle=0; };
     struct BVHNode { AABB bounds; int left=-1,right=-1,parent=-1; uint32_t first=0,count=0; bool leaf()const{return left<0;} };
-    struct WeightedVertex { uint32_t index=0; float weight=0.0f; bool mirrored=false; };
+    struct WeightedVertex {
+        uint32_t index=0;
+        float weight=0.0f;
+        bool mirrored=false;
+        int radialCopy=0;
+    };
 
     std::vector<Vec3> positions;
     std::vector<Vec3> normals;
@@ -296,6 +301,7 @@ public:
         float radius=0.18f, strength=0.12f, hardness=0.5f, pressure=1.0f;
         int type=0;
         int symmetryAxis=0;
+        int radialCount=1;
         bool subtract=false;
     };
 
@@ -306,6 +312,20 @@ public:
     static float smoothStep(float x) {
         x=std::clamp(x,0.0f,1.0f);
         return x*x*(3.0f-2.0f*x);
+    }
+    static Vec3 rotateRadial(const Vec3& value, int axis, float angle) {
+        const float cosine=std::cos(angle), sine=std::sin(angle);
+        if(axis==0) return Vec3(value.x,
+            value.y*cosine-value.z*sine,
+            value.y*sine+value.z*cosine);
+        if(axis==1) return Vec3(
+            value.x*cosine+value.z*sine,
+            value.y,
+            -value.x*sine+value.z*cosine);
+        return Vec3(
+            value.x*cosine-value.y*sine,
+            value.x*sine+value.y*cosine,
+            value.z);
     }
     static bool sphereIntersects(const AABB& b,const Vec3& p,float r) {
         float dx=std::max(std::max(b.lo.x-p.x,0.0f),p.x-b.hi.x);
@@ -379,6 +399,13 @@ public:
                     for(const auto& item:grabVertices) {
                         float protection=1.0f-std::clamp(mask[item.index],0.0f,1.0f);
                         Vec3 move=strokeMovement;
+                        if(item.radialCopy>0) {
+                            const int radialAxis=b.symmetryAxis>=0?b.symmetryAxis:1;
+                            const float angle=6.2831853071795864769f*
+                                    static_cast<float>(item.radialCopy)/
+                                    static_cast<float>(std::max(1,b.radialCount));
+                            move=rotateRadial(move,radialAxis,angle);
+                        }
                         if(item.mirrored) {
                             if(b.symmetryAxis==0)move.x=-move.x;
                             if(b.symmetryAxis==1)move.y=-move.y;
@@ -610,6 +637,40 @@ public:
                         grabCaptured=true;grabLastCenter=center;
                     }
                 } else changed=applyOne(mirrored,mirroredNormal,mirroredDelta)||changed;
+            }
+        }
+
+        // Radial copies are evaluated in sculpt-local space. Non-Grab brushes can
+        // directly apply each rotated dab; Grab stores each copy's vertex set once
+        // and rotates subsequent drag deltas into that copy's local orientation.
+        const int radialCount=std::clamp(b.radialCount,1,12);
+        if(radialCount>1) {
+            const int radialAxis=b.symmetryAxis>=0?b.symmetryAxis:1;
+            for(int copy=1;copy<radialCount;++copy) {
+                const float angle=6.2831853071795864769f*
+                        static_cast<float>(copy)/static_cast<float>(radialCount);
+                const Vec3 radialCenter=rotateRadial(center,radialAxis,angle);
+                if(length(radialCenter-center)<b.radius*0.15f) continue;
+                const Vec3 radialNormal=normalize(rotateRadial(hitNormal,radialAxis,angle));
+                const Vec3 radialDelta=rotateRadial(dragDelta,radialAxis,angle);
+                if(b.type==2) {
+                    if(!wasGrabCaptured) {
+                        std::vector<WeightedVertex> radialAffected;
+                        queryVertices(radialCenter,b.radius,b.hardness,radialAffected);
+                        for(const auto& item:radialAffected) {
+                            bool exists=false;
+                            for(const auto& oldItem:grabVertices)
+                                if(oldItem.index==item.index){exists=true;break;}
+                            if(!exists) {
+                                WeightedVertex radialItem=item;
+                                radialItem.radialCopy=copy;
+                                grabVertices.push_back(radialItem);
+                            }
+                        }
+                    }
+                } else {
+                    changed=applyOne(radialCenter,radialNormal,radialDelta)||changed;
+                }
             }
         }
         return changed;
