@@ -713,8 +713,12 @@ bool applyUndo(bool undo) {
     std::vector<SceneSnapshot>& destination = undo ? gRedoStack : gUndoStack;
     if (source.empty()) return false;
 
-    destination.push_back(captureScene(source.back().includesCustomMeshes));
-    if (destination.size() > MAX_UNDO_STEPS) {
+    const bool includesCustomMeshes = source.back().includesCustomMeshes;
+    destination.push_back(captureScene(includesCustomMeshes));
+    const size_t historyLimit = includesCustomMeshes
+            ? MAX_CUSTOM_MESH_UNDO_STEPS
+            : MAX_UNDO_STEPS;
+    while (destination.size() > historyLimit) {
         destination.erase(destination.begin());
     }
 
