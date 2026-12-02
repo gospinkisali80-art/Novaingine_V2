@@ -691,6 +691,7 @@ SceneSnapshot captureScene(bool includeCustomMeshes = false) {
 }
 
 void recordUndo(bool includeCustomMeshes = false) {
+    if(includeCustomMeshes)waitForSculptJobs();
     gUndoStack.push_back(captureScene(includeCustomMeshes));
     const size_t limit = includeCustomMeshes
             ? MAX_CUSTOM_MESH_UNDO_STEPS
