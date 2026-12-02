@@ -363,6 +363,13 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    public void getMultiresLevel(java.util.function.IntConsumer callback){
+        queueEvent(()->{
+            int result=NativeBridge.nativeGetMultiresLevel();
+            if(callback!=null)post(()->callback.accept(result));
+        });
+    }
+
     public void setFaceSetPaintMode(boolean enabled){
         queueEvent(()->NativeBridge.nativeSetFaceSetPaintMode(enabled));
     }
