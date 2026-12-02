@@ -73,6 +73,8 @@ std::mutex gSculptDataMutex;
 std::mutex gSculptQueueMutex;
 std::condition_variable gSculptQueueCv;
 std::condition_variable gSculptQueueSpaceCv;
+std::mutex gSculptDrainMutex;
+std::condition_variable gSculptJobsDrainedCv;
 std::deque<SculptDabJob> gSculptQueue;
 constexpr size_t MAX_SCULPT_QUEUE_JOBS = 8192;
 std::thread gSculptWorker;
@@ -80,6 +82,23 @@ std::atomic<bool> gSculptWorkerStarted{false};
 std::atomic<bool> gSculptMeshDirty{false};
 std::atomic<bool> gSculptMaskDirty{false};
 std::atomic<uint32_t> gSculptJobsPending{0};
+
+void completeSculptJobs(uint32_t count = 1) {
+    if (count == 0) return;
+    const uint32_t previous = gSculptJobsPending.fetch_sub(count, std::memory_order_acq_rel);
+    if (previous == count) {
+        std::lock_guard<std::mutex> lock(gSculptDrainMutex);
+        gSculptJobsDrainedCv.notify_all();
+    }
+}
+
+void waitForSculptJobs() {
+    std::unique_lock<std::mutex> lock(gSculptDrainMutex);
+    gSculptJobsDrainedCv.wait(lock, []() {
+        return gSculptJobsPending.load(std::memory_order_acquire) == 0;
+    });
+}
+
 std::vector<nova::glb::Asset> gGLBAssets;
 
 
@@ -538,9 +557,9 @@ void startSculptWorker() {
             }
             gSculptQueueSpaceCv.notify_one();
             std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
-            if(!gSculptMesh) { gSculptJobsPending.fetch_sub(1, std::memory_order_release); continue; }
-            if(job.begin){gSculptMesh->beginStroke();gSculptJobsPending.fetch_sub(1,std::memory_order_release);continue;}
-            if(job.end){gSculptMesh->endStroke();gSculptJobsPending.fetch_sub(1,std::memory_order_release);continue;}
+            if(!gSculptMesh) { completeSculptJobs(); continue; }
+            if(job.begin){gSculptMesh->beginStroke();completeSculptJobs();continue;}
+            if(job.end){gSculptMesh->endStroke();completeSculptJobs();continue;}
             if(gSculptMesh->applyDab(job.center,job.normal,job.delta,job.brush)) {
                 if(job.brush.type==7||job.brush.type==11) {
                     gSculptMaskDirty.store(true,std::memory_order_release);
@@ -548,7 +567,7 @@ void startSculptWorker() {
                     gSculptMeshDirty.store(true,std::memory_order_release);
                 } else gSculptMeshDirty.store(true,std::memory_order_release);
             }
-            gSculptJobsPending.fetch_sub(1, std::memory_order_release);
+            completeSculptJobs();
         }
     }).detach();
 }
@@ -576,20 +595,12 @@ void clearQueuedSculptJobs() {
     if (dropped != 0) {
         // Pending also includes a job already being processed, so subtract only
         // the jobs that were actually removed while holding the queue mutex.
-        gSculptJobsPending.fetch_sub(dropped, std::memory_order_acq_rel);
+        completeSculptJobs(dropped);
     }
     gSculptQueueSpaceCv.notify_all();
     // Any job already removed from the queue may still be executing. Do not
     // replace or restore the SculptMesh until that in-flight job has finished.
-    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
-        std::this_thread::yield();
-    }
-}
-
-void waitForSculptJobs() {
-    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
-        std::this_thread::yield();
-    }
+    waitForSculptJobs();
 }
 
 bool syncSculptMeshToScene(uint32_t objectId) {
@@ -1555,9 +1566,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     env->ReleaseStringUTFChars(pathValue, rawPath);
 
     std::lock_guard<std::mutex> lock(engineMutex);
-    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
-        std::this_thread::yield();
-    }
+    waitForSculptJobs();
     std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
 
     const std::string temporaryPath = path + ".tmp";
@@ -1824,9 +1833,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     }
 
     std::lock_guard<std::mutex> lock(engineMutex);
-    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
-        std::this_thread::yield();
-    }
+    waitForSculptJobs();
     std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
     recordUndo(true);
     gRenderer.releaseAllMeshes();
