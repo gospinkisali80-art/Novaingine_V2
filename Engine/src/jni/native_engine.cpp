@@ -3525,12 +3525,14 @@ Java_com_novaingine_v2_NativeBridge_nativeRefineSculptMesh(
     std::lock_guard<std::mutex> engineLock(engineMutex);
     if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
         gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
-    if (gSculptJobsPending.load(std::memory_order_acquire) != 0) return -2;
+    if (gSculptStrokeActive) return -2;
+    waitForSculptJobs();
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
 
     std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
-    if (!gSculptMesh) return -3;
-    recordUndo(true);
-    if (!gSculptMesh->subdivideOnce()) return -3;
+    if (!gSculptMesh) return -4;
+    if (!gSculptMesh->subdivideOnce()) return -5;
 
     nova::Mesh refined;
     if (!gSculptMesh->toMesh(refined) || !refined.isValid()) return -4;
@@ -3539,6 +3541,36 @@ Java_com_novaingine_v2_NativeBridge_nativeRefineSculptMesh(
     gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
     gSculptMeshDirty.store(false, std::memory_order_release);
     gSculptMaskDirty.store(false, std::memory_order_release);
+    return 1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeVoxelRemeshSculptMesh(
+    JNIEnv*, jclass, jint resolutionValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+
+    waitForSculptJobs();
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh) return -4;
+    const int resolution=std::clamp(static_cast<int>(resolutionValue),24,96);
+    if (!gSculptMesh->voxelRemesh(resolution)) return -5;
+
+    nova::Mesh remeshed;
+    if (!gSculptMesh->toMesh(remeshed) || !remeshed.isValid()) return -6;
+    // Topology and edge indices changed, so rebuild the scene GPU buffers.
+    if (!gRenderer.uploadMesh(gSculptMeshId, remeshed)) return -7;
+    if (!gSculptMesh->uploadChunks()) return -8;
+    gCustomMeshes[gSculptMeshId]=std::move(remeshed);
+    gSculptMasks[gSculptMeshId]=gSculptMesh->mask;
+    gSculptMeshDirty.store(false,std::memory_order_release);
+    gSculptMaskDirty.store(false,std::memory_order_release);
     return 1;
 }
 
