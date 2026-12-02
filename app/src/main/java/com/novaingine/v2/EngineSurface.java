@@ -320,6 +320,16 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    public void applySculptMaskOperation(int operation, float strength,
+                                         java.util.function.IntConsumer callback) {
+        int safeOperation = Math.max(0, Math.min(5, operation));
+        float safeStrength = Math.max(0.0f, Math.min(1.0f, strength));
+        queueEvent(() -> {
+            int result = NativeBridge.nativeApplySculptMaskOperation(safeOperation, safeStrength);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
     public void sculptSelectedMesh(float x, float y, float z, float radius, float strength, int mode, boolean symmetry, java.util.function.IntConsumer callback) {
         queueEvent(() -> {
             int result = NativeBridge.nativeSculptSelectedMesh(x, y, z, radius, strength, mode, symmetry);
