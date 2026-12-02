@@ -1993,6 +1993,8 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     gGLBAssets = std::move(loadedGLBAssets);
     gSculptMesh = std::move(loadedSculpt);
     gSculptMeshId = current ? sculptMeshId : 0;
+    gActiveFaceSet=gSculptMesh?gSculptMesh->activeFaceSet:1u;
+    gFaceSetPaintMode=false;
     gVisualScript = std::move(loadedScript);
     gVisualScriptStarted = false;
     if (current) gCamera = loadedCamera;
@@ -2712,6 +2714,8 @@ Java_com_novaingine_v2_NativeBridge_nativeEnterSculptMode(JNIEnv*, jclass) {
     gSculptStrokeActive = false;
     gHasPreviousSculptHit = false;
     gSculptMode = true;
+    gFaceSetPaintMode=false;
+    gActiveFaceSet=1;
 
     { std::lock_guard<std::mutex> dataLock(gSculptDataMutex); gSculptMesh.reset(new nova::SculptMesh(nova::SculptMesh::cubeSphere(64, 1.0f))); }
     nova::Mesh renderMesh;
@@ -3804,6 +3808,14 @@ Java_com_novaingine_v2_NativeBridge_nativeSetMultiresLevel(JNIEnv*,jclass,jint l
     }
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMaskDirty.store(false,std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetMultiresLevel(JNIEnv*,jclass){
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if(!gSculptMesh)return 0;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
     return gSculptMesh->activeMultiresLevel;
 }
 
