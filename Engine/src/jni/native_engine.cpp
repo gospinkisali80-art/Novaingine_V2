@@ -2752,7 +2752,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
     jfloat radiusValue, jfloat strengthValue, jint brushValue,
     jfloat falloffValue, jint symmetryAxisValue, jboolean subtractValue,
     jfloat pressureValue, jfloat spacingValue, jfloat stabilizationValue,
-    jboolean frontFacesOnlyValue
+    jboolean frontFacesOnlyValue, jint radialCountValue
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
     if(!gInitialized||!gSculptMode||!gSculptStrokeActive)return 0;
@@ -2789,6 +2789,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
     brush.pressure=std::clamp((float)pressureValue,0.0f,1.0f);
     brush.type=std::clamp((int)brushValue,0,24);
     brush.symmetryAxis=std::clamp((int)symmetryAxisValue,-1,2);
+    brush.radialCount=std::clamp((int)radialCountValue,1,12);
     brush.subtract=subtractValue==JNI_TRUE;
 
     if(!gHasPreviousSculptHit) {
