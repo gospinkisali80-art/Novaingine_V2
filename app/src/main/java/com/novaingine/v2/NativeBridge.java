@@ -134,6 +134,12 @@ public final class NativeBridge {
     public static native int nativeRefineSculptMesh();
     public static native int nativeVoxelRemeshSculptMesh(int resolution);
     public static native int nativeApplySculptMaskOperation(int operation, float strength);
+    public static native void nativeSetDynamicTopologyOptions(boolean enabled, float detail);
+    public static native int nativeAddMultiresLevel();
+    public static native int nativeSetMultiresLevel(int level);
+    public static native int nativeCreateFaceSet();
+    public static native void nativeSetFaceSetPaintMode(boolean enabled);
+    public static native void nativeSetFaceSetOverlay(boolean enabled);
     public static native int nativeCreateMeshPart(float[] positions, int[] triangles, String name, float x, float y, float z, float r, float g, float b);
     public static native boolean nativeExportSelectedObj(String path);
     public static native void nativeSetManualSculptWorkspace(boolean enabled);
