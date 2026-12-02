@@ -3576,11 +3576,20 @@ Java_com_novaingine_v2_NativeBridge_nativeVoxelRemeshSculptMesh(
 
     nova::Mesh remeshed;
     if (!gSculptMesh->toMesh(remeshed) || !remeshed.isValid()) return -6;
-    // Topology and edge indices changed, so rebuild the scene GPU buffers.
-    if (!gRenderer.uploadMesh(gSculptMeshId, remeshed)) return -7;
-    if (!gSculptMesh->uploadChunks()) return -8;
+    // Store the CPU-authoritative result before GPU uploads. If either upload
+    // fails, nativeRender retries from this correct mesh on the next frame.
     gCustomMeshes[gSculptMeshId]=std::move(remeshed);
     gSculptMasks[gSculptMeshId]=gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) {
+        gSculptMeshDirty.store(true,std::memory_order_release);
+        gSculptMaskDirty.store(true,std::memory_order_release);
+        return -7;
+    }
+    if (!gSculptMesh->uploadChunks()) {
+        gSculptMeshDirty.store(true,std::memory_order_release);
+        gSculptMaskDirty.store(true,std::memory_order_release);
+        return -8;
+    }
     gSculptMeshDirty.store(false,std::memory_order_release);
     gSculptMaskDirty.store(false,std::memory_order_release);
     return 1;
