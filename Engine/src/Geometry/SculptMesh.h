@@ -47,6 +47,7 @@ public:
     };
     struct Hit { bool found=false; float distance=0; Vec3 point{},normal{}; uint32_t triangle=0; };
     struct BVHNode { AABB bounds; int left=-1,right=-1,parent=-1; uint32_t first=0,count=0; bool leaf()const{return left<0;} };
+    struct WeightedVertex { uint32_t index=0; float weight=0.0f; bool mirrored=false; };
 
     std::vector<Vec3> positions;
     std::vector<Vec3> normals;
@@ -66,6 +67,8 @@ public:
     // of dabs; retaining these avoids repeatedly allocating mesh-sized arrays.
     mutable std::vector<uint32_t> queryVisitStamp;
     mutable uint32_t queryVisitCounter=0;
+    std::vector<uint32_t> bvhVisitStamp;
+    uint32_t bvhVisitCounter=0;
     std::vector<uint32_t> touchedVisitStamp;
     uint32_t touchedVisitCounter=0;
     std::vector<uint32_t> touchedVerticesScratch;
@@ -190,7 +193,6 @@ public:
             bins[key].push_back(t);
         }
         triangleChunk.assign(indices.size()/3, std::numeric_limits<uint32_t>::max());
-        chunkVisitStamp.assign(0,0);
         for(auto& entry:bins){
             auto& list=entry.second;
             for(size_t begin=0;begin<list.size();begin+=4000){
@@ -240,21 +242,26 @@ public:
     }
     void refitBVHForTouchedVertices(const std::vector<uint32_t>& touchedVertices) {
         if (bvh.empty() || touchedVertices.empty()) return;
-        std::vector<uint8_t> dirtyNodes(bvh.size(), 0);
+        if (bvhVisitStamp.size()!=bvh.size()) bvhVisitStamp.assign(bvh.size(),0);
+        if (++bvhVisitCounter==0) {
+            std::fill(bvhVisitStamp.begin(),bvhVisitStamp.end(),0);
+            bvhVisitCounter=1;
+        }
+        const uint32_t visit=bvhVisitCounter;
         for (uint32_t vertex : touchedVertices) {
-            if (vertex >= faceOffsets.size() - 1) continue;
+            if (faceOffsets.empty() || vertex >= faceOffsets.size() - 1) continue;
             for (uint32_t q=faceOffsets[vertex];q<faceOffsets[vertex+1];++q) {
                 const uint32_t triangle=vertexTriangles[q];
                 if (triangle >= triangleLeaf.size()) continue;
                 int node=static_cast<int>(triangleLeaf[triangle]);
-                while (node >= 0 && !dirtyNodes[static_cast<size_t>(node)]) {
-                    dirtyNodes[static_cast<size_t>(node)]=1;
+                while (node >= 0 && bvhVisitStamp[static_cast<size_t>(node)]!=visit) {
+                    bvhVisitStamp[static_cast<size_t>(node)]=visit;
                     node=bvh[static_cast<size_t>(node)].parent;
                 }
             }
         }
         for (int i=static_cast<int>(bvh.size())-1;i>=0;--i) {
-            if (!dirtyNodes[static_cast<size_t>(i)]) continue;
+            if (bvhVisitStamp[static_cast<size_t>(i)]!=visit) continue;
             BVHNode& node=bvh[static_cast<size_t>(i)];
             node.bounds=AABB{};
             if (node.leaf()) {
@@ -291,7 +298,7 @@ public:
         int symmetryAxis=0;
         bool subtract=false;
     };
-    struct WeightedVertex { uint32_t index=0; float weight=0.0f; bool mirrored=false; };
+
     std::vector<WeightedVertex> grabVertices;
     Vec3 grabLastCenter{};
     bool grabCaptured=false;
@@ -685,6 +692,6 @@ public:
         glBindVertexArray(0);return true;
     }
 private:
-    void moveFrom(SculptMesh&& o){positions=std::move(o.positions);normals=std::move(o.normals);indices=std::move(o.indices);mask=std::move(o.mask);adjacencyOffsets=std::move(o.adjacencyOffsets);adjacency=std::move(o.adjacency);faceOffsets=std::move(o.faceOffsets);vertexTriangles=std::move(o.vertexTriangles);chunks=std::move(o.chunks);bvh=std::move(o.bvh);triangleOrder=std::move(o.triangleOrder);triangleLeaf=std::move(o.triangleLeaf);triangleChunk=std::move(o.triangleChunk);queryVisitStamp=std::move(o.queryVisitStamp);queryVisitCounter=o.queryVisitCounter;touchedVisitStamp=std::move(o.touchedVisitStamp);touchedVisitCounter=o.touchedVisitCounter;touchedVerticesScratch=std::move(o.touchedVerticesScratch);chunkVisitStamp=std::move(o.chunkVisitStamp);chunkVisitCounter=o.chunkVisitCounter;dirtyChunksScratch=std::move(o.dirtyChunksScratch);affectedScratch=std::move(o.affectedScratch);neighborAverageScratch=std::move(o.neighborAverageScratch);o.chunks.clear();}
+    void moveFrom(SculptMesh&& o){positions=std::move(o.positions);normals=std::move(o.normals);indices=std::move(o.indices);mask=std::move(o.mask);adjacencyOffsets=std::move(o.adjacencyOffsets);adjacency=std::move(o.adjacency);faceOffsets=std::move(o.faceOffsets);vertexTriangles=std::move(o.vertexTriangles);chunks=std::move(o.chunks);bvh=std::move(o.bvh);triangleOrder=std::move(o.triangleOrder);triangleLeaf=std::move(o.triangleLeaf);triangleChunk=std::move(o.triangleChunk);queryVisitStamp=std::move(o.queryVisitStamp);queryVisitCounter=o.queryVisitCounter;bvhVisitStamp=std::move(o.bvhVisitStamp);bvhVisitCounter=o.bvhVisitCounter;touchedVisitStamp=std::move(o.touchedVisitStamp);touchedVisitCounter=o.touchedVisitCounter;touchedVerticesScratch=std::move(o.touchedVerticesScratch);chunkVisitStamp=std::move(o.chunkVisitStamp);chunkVisitCounter=o.chunkVisitCounter;dirtyChunksScratch=std::move(o.dirtyChunksScratch);affectedScratch=std::move(o.affectedScratch);neighborAverageScratch=std::move(o.neighborAverageScratch);o.chunks.clear();}
 };
 }
