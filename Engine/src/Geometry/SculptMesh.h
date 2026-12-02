@@ -83,7 +83,7 @@ public:
     std::vector<MultiresLevel> multiresLevels;
     int activeMultiresLevel=0;
     uint32_t activeFaceSet=1;
-    bool showFaceSets=true;
+    bool showFaceSets=false;
     bool dynamicTopologyPending=false;
     Vec3 dynamicTopologyMin{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()};
     Vec3 dynamicTopologyMax{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()};
