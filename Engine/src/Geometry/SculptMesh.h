@@ -1271,8 +1271,12 @@ public:
             laplacianPass(-0.47f);
         }
 
+        rebuilt.faceSetIds.assign(rebuilt.indices.size()/3,1u);
+        rebuilt.activeFaceSet=1;rebuilt.showFaceSets=showFaceSets;
+        rebuilt.multiresLevels.clear();rebuilt.activeMultiresLevel=0;
         rebuilt.recalculateNormals();
-        rebuilt.buildChunks();
+        rebuilt.buildAdjacency();
+        rebuilt.buildChunks();rebuilt.buildBVH();
         *this=std::move(rebuilt);
         return true;
     }
@@ -1475,9 +1479,17 @@ public:
         for(size_t i=0;i<positions.size();++i) {
             Vertex vertex(positions[i],normals[i],0.0f,0.0f);
             const float maskValue=i<mask.size()?std::clamp(mask[i],0.0f,1.0f):0.0f;
-            // Display protected geometry with a soft red overlay, matching sculpt mask conventions.
-            vertex.color=Vec3(1.0f,1.0f-maskValue*0.84f,1.0f-maskValue*0.88f);
-            v.push_back(vertex);
+            Vec3 color(0.82f,0.84f,0.87f);
+            if(showFaceSets&&i+1<faceOffsets.size()){
+                Vec3 sum;float count=0.0f;
+                for(uint32_t q=faceOffsets[i];q<faceOffsets[i+1];++q){
+                    const uint32_t triangle=vertexTriangles[q];
+                    if(triangle<faceSetIds.size()){sum=sum+faceSetPalette(faceSetIds[triangle]);count+=1.0f;}
+                }
+                if(count>0.0f)color=sum*(0.72f/count)+color*0.28f;
+            }
+            color=color*(1.0f-maskValue*0.86f)+Vec3(1.0f,0.16f,0.12f)*(maskValue*0.86f);
+            vertex.color=color;v.push_back(vertex);
         }
         out.setData(std::move(v),indices);return out.isValid();
     }
@@ -1490,7 +1502,11 @@ public:
                 uint32_t src=indices[t*3+k];uint32_t dst=(uint32_t)verts.size();
                 Vertex vertex(positions[src],normals[src],0,0);
                 const float maskValue=src<mask.size()?std::clamp(mask[src],0.0f,1.0f):0.0f;
-                vertex.color=Vec3(1.0f,1.0f-maskValue*0.84f,1.0f-maskValue*0.88f);
+                Vec3 color=showFaceSets&&t<faceSetIds.size()
+                    ? faceSetPalette(faceSetIds[t])*0.72f+Vec3(0.82f,0.84f,0.87f)*0.28f
+                    : Vec3(0.82f,0.84f,0.87f);
+                color=color*(1.0f-maskValue*0.86f)+Vec3(1.0f,0.16f,0.12f)*(maskValue*0.86f);
+                vertex.color=color;
                 verts.push_back(vertex);inds.push_back(dst);
             }
             bool fresh=!c.vao;
@@ -1509,6 +1525,24 @@ public:
         glBindVertexArray(0);return true;
     }
 private:
-    void moveFrom(SculptMesh&& o){positions=std::move(o.positions);normals=std::move(o.normals);indices=std::move(o.indices);mask=std::move(o.mask);adjacencyOffsets=std::move(o.adjacencyOffsets);adjacency=std::move(o.adjacency);faceOffsets=std::move(o.faceOffsets);vertexTriangles=std::move(o.vertexTriangles);chunks=std::move(o.chunks);bvh=std::move(o.bvh);triangleOrder=std::move(o.triangleOrder);triangleLeaf=std::move(o.triangleLeaf);triangleChunk=std::move(o.triangleChunk);queryVisitStamp=std::move(o.queryVisitStamp);queryVisitCounter=o.queryVisitCounter;bvhVisitStamp=std::move(o.bvhVisitStamp);bvhVisitCounter=o.bvhVisitCounter;touchedVisitStamp=std::move(o.touchedVisitStamp);touchedVisitCounter=o.touchedVisitCounter;touchedVerticesScratch=std::move(o.touchedVerticesScratch);chunkVisitStamp=std::move(o.chunkVisitStamp);chunkVisitCounter=o.chunkVisitCounter;dirtyChunksScratch=std::move(o.dirtyChunksScratch);affectedScratch=std::move(o.affectedScratch);neighborAverageScratch=std::move(o.neighborAverageScratch);o.chunks.clear();}
+    void moveFrom(SculptMesh&& o){
+        positions=std::move(o.positions);normals=std::move(o.normals);indices=std::move(o.indices);mask=std::move(o.mask);
+        adjacencyOffsets=std::move(o.adjacencyOffsets);adjacency=std::move(o.adjacency);
+        faceOffsets=std::move(o.faceOffsets);vertexTriangles=std::move(o.vertexTriangles);
+        chunks=std::move(o.chunks);bvh=std::move(o.bvh);triangleOrder=std::move(o.triangleOrder);
+        triangleLeaf=std::move(o.triangleLeaf);triangleChunk=std::move(o.triangleChunk);
+        faceSetIds=std::move(o.faceSetIds);triangleAdjacencyOffsets=std::move(o.triangleAdjacencyOffsets);
+        triangleAdjacency=std::move(o.triangleAdjacency);multiresLevels=std::move(o.multiresLevels);
+        activeMultiresLevel=o.activeMultiresLevel;activeFaceSet=o.activeFaceSet;showFaceSets=o.showFaceSets;
+        dynamicTopologyPending=o.dynamicTopologyPending;dynamicTopologyMin=o.dynamicTopologyMin;
+        dynamicTopologyMax=o.dynamicTopologyMax;dynamicTopologyTargetEdge=o.dynamicTopologyTargetEdge;
+        queryVisitStamp=std::move(o.queryVisitStamp);queryVisitCounter=o.queryVisitCounter;
+        bvhVisitStamp=std::move(o.bvhVisitStamp);bvhVisitCounter=o.bvhVisitCounter;
+        touchedVisitStamp=std::move(o.touchedVisitStamp);touchedVisitCounter=o.touchedVisitCounter;
+        touchedVerticesScratch=std::move(o.touchedVerticesScratch);chunkVisitStamp=std::move(o.chunkVisitStamp);
+        chunkVisitCounter=o.chunkVisitCounter;dirtyChunksScratch=std::move(o.dirtyChunksScratch);
+        affectedScratch=std::move(o.affectedScratch);neighborAverageScratch=std::move(o.neighborAverageScratch);
+        o.chunks.clear();
+    }
 };
 }
