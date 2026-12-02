@@ -59,7 +59,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private final Activity activity;
     private final EngineSurface engine;
     private final Runnable onExit;
-    private final TextView status;
+    private TextView status;
     private final TextView[] brushButtons = new TextView[BRUSHES.length];
     private LinearLayout brushControls;
     private int gizmoAxis = -1;
