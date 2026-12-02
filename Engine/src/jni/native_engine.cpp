@@ -576,6 +576,11 @@ void clearQueuedSculptJobs() {
         gSculptJobsPending.fetch_sub(dropped, std::memory_order_acq_rel);
     }
     gSculptQueueSpaceCv.notify_all();
+    // Any job already removed from the queue may still be executing. Do not
+    // replace or restore the SculptMesh until that in-flight job has finished.
+    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
 }
 
 void waitForSculptJobs() {
