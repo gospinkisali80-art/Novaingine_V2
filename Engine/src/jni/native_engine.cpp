@@ -649,6 +649,10 @@ struct SceneSnapshot {
 std::vector<SceneSnapshot> gUndoStack;
 std::vector<SceneSnapshot> gRedoStack;
 constexpr size_t MAX_UNDO_STEPS = 64;
+// Full custom-mesh snapshots are much heavier than ordinary scene snapshots.
+// Keep sculpt/model undo bounded for mobile memory while retaining a larger
+// lightweight history for transform and scene-only operations.
+constexpr size_t MAX_CUSTOM_MESH_UNDO_STEPS = 12;
 
 SceneSnapshot captureScene(bool includeCustomMeshes = false) {
     SceneSnapshot snapshot;
@@ -661,7 +665,10 @@ SceneSnapshot captureScene(bool includeCustomMeshes = false) {
 
 void recordUndo(bool includeCustomMeshes = false) {
     gUndoStack.push_back(captureScene(includeCustomMeshes));
-    if (gUndoStack.size() > MAX_UNDO_STEPS) {
+    const size_t limit = includeCustomMeshes
+            ? MAX_CUSTOM_MESH_UNDO_STEPS
+            : MAX_UNDO_STEPS;
+    while (gUndoStack.size() > limit) {
         gUndoStack.erase(gUndoStack.begin());
     }
     gRedoStack.clear();
