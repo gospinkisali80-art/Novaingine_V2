@@ -324,6 +324,15 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    public void voxelRemeshSculptMesh(int resolution,
+                                      java.util.function.IntConsumer callback) {
+        int safeResolution = Math.max(24, Math.min(96, resolution));
+        queueEvent(() -> {
+            int result = NativeBridge.nativeVoxelRemeshSculptMesh(safeResolution);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
     public void applySculptMaskOperation(int operation, float strength,
                                          java.util.function.IntConsumer callback) {
         int safeOperation = Math.max(0, Math.min(5, operation));
