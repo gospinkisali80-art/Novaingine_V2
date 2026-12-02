@@ -76,6 +76,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private float pressure = 1.0f;
     private float spacing = 0.25f;
     private float stabilization = 0.0f;
+    private int radialCount = 1;
     private int symmetryAxis = 0;
     private boolean frontFacesOnly;
     private boolean subtract;
@@ -218,6 +219,18 @@ public final class ManualSculptWorkspace extends FrameLayout {
             symmetry.setText(symmetryAxis < 0 ? "Ø" : symmetryAxis == 0 ? "X" : symmetryAxis == 1 ? "Y" : "Z");
             symmetry.setTextColor(symmetryAxis < 0 ? Color.WHITE : ACCENT);
             applyOptions();
+        });
+        TextView radialQuick = button("R1");
+        leftRail.addView(radialQuick, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
+        radialQuick.setOnClickListener(v -> {
+            radialCount = radialCount == 1 ? 2 : radialCount == 2 ? 4 :
+                    radialCount == 4 ? 6 : radialCount == 6 ? 8 :
+                    radialCount == 8 ? 12 : 1;
+            radialQuick.setText("R" + radialCount);
+            radialQuick.setTextColor(radialCount > 1 ? ACCENT : Color.WHITE);
+            applyOptions();
+            status.setText(radialCount == 1 ? "Radial symmetry off." :
+                    radialCount + "-fold radial symmetry enabled.");
         });
         TextView subtractQuick = button("±");
         leftRail.addView(subtractQuick, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
@@ -876,7 +889,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private void applyOptions() {
         engine.setSculptOptions(sculptEnabled, selectedBrush, radius, strength,
                 falloff, symmetryAxis, subtract, pressure, spacing, stabilization,
-                frontFacesOnly);
+                frontFacesOnly, radialCount);
     }
 
     private void updateBrushButtons() {
