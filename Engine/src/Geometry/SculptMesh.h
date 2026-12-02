@@ -668,7 +668,13 @@ public:
     bool toMesh(Mesh& out)const{
         if(positions.empty()||indices.empty()||positions.size()!=normals.size())return false;
         std::vector<Vertex> v;v.reserve(positions.size());
-        for(size_t i=0;i<positions.size();++i)v.emplace_back(positions[i],normals[i],0.0f,0.0f);
+        for(size_t i=0;i<positions.size();++i) {
+            Vertex vertex(positions[i],normals[i],0.0f,0.0f);
+            const float maskValue=i<mask.size()?std::clamp(mask[i],0.0f,1.0f):0.0f;
+            // Display protected geometry with a soft red overlay, matching sculpt mask conventions.
+            vertex.color=Vec3(1.0f,1.0f-maskValue*0.84f,1.0f-maskValue*0.88f);
+            v.push_back(vertex);
+        }
         out.setData(std::move(v),indices);return out.isValid();
     }
     void releaseGpu(){for(auto& c:chunks)c.release();}
@@ -676,7 +682,13 @@ public:
         for(auto& c:chunks){
             if(c.vao&&!c.dirty)continue;
             std::vector<Vertex> verts;std::vector<uint32_t> inds;verts.reserve(c.triangles.size()*3);inds.reserve(c.triangles.size()*3);
-            for(uint32_t t:c.triangles)for(int k=0;k<3;k++){uint32_t src=indices[t*3+k];uint32_t dst=(uint32_t)verts.size();verts.emplace_back(positions[src],normals[src],0,0);inds.push_back(dst);}
+            for(uint32_t t:c.triangles)for(int k=0;k<3;k++){
+                uint32_t src=indices[t*3+k];uint32_t dst=(uint32_t)verts.size();
+                Vertex vertex(positions[src],normals[src],0,0);
+                const float maskValue=src<mask.size()?std::clamp(mask[src],0.0f,1.0f):0.0f;
+                vertex.color=Vec3(1.0f,1.0f-maskValue*0.84f,1.0f-maskValue*0.88f);
+                verts.push_back(vertex);inds.push_back(dst);
+            }
             bool fresh=!c.vao;
             if(fresh){glGenVertexArrays(1,&c.vao);glGenBuffers(1,&c.vbo);glGenBuffers(1,&c.ibo);}
             glBindVertexArray(c.vao);glBindBuffer(GL_ARRAY_BUFFER,c.vbo);
@@ -685,6 +697,7 @@ public:
             glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)offsetof(Vertex,position));
             glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)offsetof(Vertex,normal));
             glEnableVertexAttribArray(2);glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)offsetof(Vertex,u));
+            glEnableVertexAttribArray(3);glVertexAttribPointer(3,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)offsetof(Vertex,color));
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,c.ibo);
             if(fresh)glBufferData(GL_ELEMENT_ARRAY_BUFFER,inds.size()*sizeof(uint32_t),inds.data(),GL_STATIC_DRAW);
             c.allocated=true;c.indexCount=(GLsizei)inds.size();c.dirty=false;
