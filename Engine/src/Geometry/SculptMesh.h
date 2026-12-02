@@ -46,7 +46,7 @@ public:
         void release(){ if(ibo)glDeleteBuffers(1,&ibo); if(vbo)glDeleteBuffers(1,&vbo); if(vao)glDeleteVertexArrays(1,&vao); vao=vbo=ibo=0; indexCount=0; }
     };
     struct Hit { bool found=false; float distance=0; Vec3 point{},normal{}; uint32_t triangle=0; };
-    struct BVHNode { AABB bounds; int left=-1,right=-1; uint32_t first=0,count=0; bool leaf()const{return left<0;} };
+    struct BVHNode { AABB bounds; int left=-1,right=-1,parent=-1; uint32_t first=0,count=0; bool leaf()const{return left<0;} };
 
     std::vector<Vec3> positions;
     std::vector<Vec3> normals;
@@ -59,6 +59,21 @@ public:
     std::vector<Chunk> chunks;
     std::vector<BVHNode> bvh;
     std::vector<uint32_t> triangleOrder;
+    std::vector<uint32_t> triangleLeaf;
+    std::vector<uint32_t> triangleChunk;
+
+    // Reused worker-side scratch buffers. Sculpt strokes can generate hundreds
+    // of dabs; retaining these avoids repeatedly allocating mesh-sized arrays.
+    mutable std::vector<uint32_t> queryVisitStamp;
+    mutable uint32_t queryVisitCounter=0;
+    std::vector<uint32_t> touchedVisitStamp;
+    uint32_t touchedVisitCounter=0;
+    std::vector<uint32_t> touchedVerticesScratch;
+    std::vector<uint32_t> chunkVisitStamp;
+    uint32_t chunkVisitCounter=0;
+    std::vector<uint32_t> dirtyChunksScratch;
+    std::vector<WeightedVertex> affectedScratch;
+    std::vector<Vec3> neighborAverageScratch;
 
     SculptMesh()=default;
     ~SculptMesh(){ releaseGpu(); }
@@ -174,20 +189,27 @@ public:
             CellKey key{(int)std::floor((c.x+1.001f)*2.0f),(int)std::floor((c.y+1.001f)*2.0f),(int)std::floor((c.z+1.001f)*2.0f)};
             bins[key].push_back(t);
         }
+        triangleChunk.assign(indices.size()/3, std::numeric_limits<uint32_t>::max());
+        chunkVisitStamp.assign(0,0);
         for(auto& entry:bins){
             auto& list=entry.second;
             for(size_t begin=0;begin<list.size();begin+=4000){
                 Chunk chunk; size_t end=std::min(list.size(),begin+4000);
                 chunk.triangles.assign(list.begin()+begin,list.begin()+end);
                 for(uint32_t t:chunk.triangles)for(int k=0;k<3;k++)chunk.bounds.add(positions[indices[t*3+k]]);
+                const uint32_t chunkIndex=static_cast<uint32_t>(chunks.size());
+                for(uint32_t t:chunk.triangles) if(t<triangleChunk.size()) triangleChunk[t]=chunkIndex;
                 chunks.push_back(std::move(chunk));
             }
         }
+        chunkVisitStamp.assign(chunks.size(),0);
+        chunkVisitCounter=0;
     }
 
     void buildBVH(){
         bvh.clear();triangleOrder.resize(indices.size()/3);
         std::iota(triangleOrder.begin(),triangleOrder.end(),0u);
+        triangleLeaf.assign(triangleOrder.size(),0);
         if(!triangleOrder.empty())buildNode(0,(uint32_t)triangleOrder.size());
     }
     AABB triangleBounds(uint32_t t)const{AABB b;for(int k=0;k<3;k++)b.add(positions[indices[t*3+k]]);return b;}
@@ -196,19 +218,52 @@ public:
         int id=(int)bvh.size();bvh.emplace_back(); AABB bounds,centers;
         for(uint32_t i=first;i<first+count;i++){uint32_t t=triangleOrder[i];bounds.merge(triangleBounds(t));centers.add(triangleCenter(t));}
         bvh[id].bounds=bounds;bvh[id].first=first;bvh[id].count=count;
-        if(count<=8)return id;
+        if(count<=8) {
+            for(uint32_t i=first;i<first+count;i++) triangleLeaf[triangleOrder[i]]=static_cast<uint32_t>(id);
+            return id;
+        }
         Vec3 e=centers.hi-centers.lo;int axis=(e.y>e.x)?1:0;if((axis==0?e.x:e.y)<e.z)axis=2;
         uint32_t mid=first+count/2;
         auto coord=[&](uint32_t t){Vec3 c=triangleCenter(t);return axis==0?c.x:(axis==1?c.y:c.z);};
         std::nth_element(triangleOrder.begin()+first,triangleOrder.begin()+mid,triangleOrder.begin()+first+count,[&](uint32_t a,uint32_t b){return coord(a)<coord(b);});
         int l=buildNode(first,mid-first),r=buildNode(mid,first+count-mid);
-        bvh[id].left=l;bvh[id].right=r;bvh[id].count=0;return id;
+        bvh[id].left=l;bvh[id].right=r;bvh[id].count=0;
+        bvh[l].parent=id;bvh[r].parent=id;
+        return id;
     }
     void refitBVH(){
         for(int i=(int)bvh.size()-1;i>=0;--i){
             auto& n=bvh[(size_t)i];n.bounds=AABB{};
             if(n.leaf()){for(uint32_t j=n.first;j<n.first+n.count;j++)n.bounds.merge(triangleBounds(triangleOrder[j]));}
             else {n.bounds.merge(bvh[n.left].bounds);n.bounds.merge(bvh[n.right].bounds);}
+        }
+    }
+    void refitBVHForTouchedVertices(const std::vector<uint32_t>& touchedVertices) {
+        if (bvh.empty() || touchedVertices.empty()) return;
+        std::vector<uint8_t> dirtyNodes(bvh.size(), 0);
+        for (uint32_t vertex : touchedVertices) {
+            if (vertex >= faceOffsets.size() - 1) continue;
+            for (uint32_t q=faceOffsets[vertex];q<faceOffsets[vertex+1];++q) {
+                const uint32_t triangle=vertexTriangles[q];
+                if (triangle >= triangleLeaf.size()) continue;
+                int node=static_cast<int>(triangleLeaf[triangle]);
+                while (node >= 0 && !dirtyNodes[static_cast<size_t>(node)]) {
+                    dirtyNodes[static_cast<size_t>(node)]=1;
+                    node=bvh[static_cast<size_t>(node)].parent;
+                }
+            }
+        }
+        for (int i=static_cast<int>(bvh.size())-1;i>=0;--i) {
+            if (!dirtyNodes[static_cast<size_t>(i)]) continue;
+            BVHNode& node=bvh[static_cast<size_t>(i)];
+            node.bounds=AABB{};
+            if (node.leaf()) {
+                for(uint32_t j=node.first;j<node.first+node.count;j++)
+                    node.bounds.merge(triangleBounds(triangleOrder[j]));
+            } else {
+                node.bounds.merge(bvh[static_cast<size_t>(node.left)].bounds);
+                node.bounds.merge(bvh[static_cast<size_t>(node.right)].bounds);
+            }
         }
     }
     static bool rayTriangle(const Vec3& o,const Vec3& d,const Vec3& a,const Vec3& b,const Vec3& c,float& t,float& u,float& v){
@@ -254,7 +309,12 @@ public:
     void queryVertices(const Vec3& center,float radius,float hardness,std::vector<WeightedVertex>& out) const {
         out.clear();
         if(bvh.empty()||radius<=0.0f)return;
-        std::vector<uint8_t> seen(positions.size(),0);
+        if (queryVisitStamp.size()!=positions.size()) queryVisitStamp.assign(positions.size(),0);
+        if (++queryVisitCounter==0) {
+            std::fill(queryVisitStamp.begin(),queryVisitStamp.end(),0);
+            queryVisitCounter=1;
+        }
+        const uint32_t visit=queryVisitCounter;
         std::array<int,128> stack{};int top=0;stack[top++]=0;
         const float r2=radius*radius;
         while(top) {
@@ -264,8 +324,8 @@ public:
                 for(uint32_t j=node.first;j<node.first+node.count;j++) {
                     uint32_t t=triangleOrder[j];
                     for(int k=0;k<3;k++) {
-                        uint32_t v=indices[t*3+k];if(v>=positions.size()||seen[v])continue;
-                        seen[v]=1;float d2=dot(positions[v]-center,positions[v]-center);
+                        uint32_t v=indices[t*3+k];if(v>=positions.size()||queryVisitStamp[v]==visit)continue;
+                        queryVisitStamp[v]=visit;float d2=dot(positions[v]-center,positions[v]-center);
                         if(d2>r2)continue;
                         float falloff=1.0f-std::sqrt(d2)/radius;
                         float w=std::pow(smoothStep(falloff),1.0f+std::clamp(hardness,0.0f,1.0f)*7.0f);
@@ -287,9 +347,10 @@ public:
         b.pressure=std::clamp(b.pressure,0.0f,1.0f);
         if(b.strength<=0.0f||b.pressure<=0.0f)return false;
         auto applyOne=[&](const Vec3& c,const Vec3& hn,const Vec3& movement)->bool {
-            std::vector<WeightedVertex> affected;
-            queryVertices(c,b.radius,b.hardness,affected);
-            if(affected.empty())return false;
+            affectedScratch.clear();
+            queryVertices(c,b.radius,b.hardness,affectedScratch);
+            if(affectedScratch.empty())return false;
+            const std::vector<WeightedVertex>& affected=affectedScratch;
             Vec3 averageNormal,averagePosition;
             float totalWeight=0.0f;
             for(const auto& item:affected) {
@@ -324,9 +385,23 @@ public:
             } else {
                 // Smooth uses a stable Jacobi snapshot: every vertex reads the same
                 // pre-dab surface, avoiding directional bias and lumpy sequential updates.
-                std::vector<Vec3> smoothSource;
-                if(b.type==1) smoothSource=positions;
-                for(const auto& item:affected) {
+                // Precompute one-ring averages before any vertex is changed.
+                // This preserves Jacobi-style smoothing without copying the entire mesh
+                // for every finger-movement dab.
+                if (b.type==1 || b.type==19 || b.type==24) {
+                    neighborAverageScratch.resize(affected.size());
+                    for (size_t k=0;k<affected.size();++k) {
+                        const uint32_t vertex=affected[k].index;
+                        Vec3 sum; uint32_t count=0;
+                        for(uint32_t q=adjacencyOffsets[vertex];q<adjacencyOffsets[vertex+1];++q) {
+                            const uint32_t neighbor=adjacency[q];
+                            if(neighbor<positions.size()){sum=sum+positions[neighbor];++count;}
+                        }
+                        neighborAverageScratch[k]=count?sum/(float)count:positions[vertex];
+                    }
+                }
+                for(size_t affectedIndex=0;affectedIndex<affected.size();++affectedIndex) {
+                    const auto& item=affected[affectedIndex];
                     uint32_t i=item.index;float w=item.weight;
                     float protection=1.0f-std::clamp(mask[i],0.0f,1.0f);
                     Vec3 p=positions[i],ownNormal=normalize(normals[i]);
@@ -347,16 +422,9 @@ public:
                     switch(b.type) {
                         case 0: p=p+averageNormal*(amount*b.radius*0.45f);break;
                         case 1: {
-                            Vec3 sum;uint32_t count=0;
-                            for(uint32_t k=adjacencyOffsets[i];k<adjacencyOffsets[i+1];k++){
-                                uint32_t neighbor=adjacency[k];
-                                if(neighbor<smoothSource.size()){sum=sum+smoothSource[neighbor];++count;}
-                            }
-                            if(count){
-                                Vec3 avg=sum/(float)count;
-                                float relax=std::clamp(amount*0.85f,-0.85f,0.85f);
-                                p=p+(avg-smoothSource[i])*relax;
-                            }
+                            const Vec3 avg=neighborAverageScratch[affectedIndex];
+                            const float relax=std::clamp(amount*0.85f,-0.85f,0.85f);
+                            p=p+(avg-p)*relax;
                             break;
                         }
                         case 3: p=p+ownNormal*(amount*b.radius*0.45f);break;
@@ -417,10 +485,10 @@ public:
                             p=p+ownNormal*(amount*b.radius*0.42f*edgeWeight);
                             break;
                         }
-                        case 19: { // Slide Relax: blend toward neighbor average.
-                            Vec3 sum;uint32_t count=0;
-                            for(uint32_t k=adjacencyOffsets[i];k<adjacencyOffsets[i+1];k++){uint32_t n=adjacency[k];if(n<positions.size()){sum=sum+positions[n];++count;}}
-                            if(count){Vec3 avg=sum/(float)count;Vec3 tangent=(avg-p)-ownNormal*dot(avg-p,ownNormal);p=p+tangent*std::clamp(amount*1.8f,-0.8f,0.8f);}
+                        case 19: { // Slide Relax: blend toward a stable tangent-plane neighbor average.
+                            const Vec3 avg=neighborAverageScratch[affectedIndex];
+                            const Vec3 tangent=(avg-p)-ownNormal*dot(avg-p,ownNormal);
+                            p=p+tangent*std::clamp(amount*1.8f,-0.8f,0.8f);
                             break;
                         }
                         case 20: { // Multiplane Scrape: project against a slightly varied plane.
@@ -444,9 +512,8 @@ public:
                             break;
                         }
                         case 24: { // Simplify: stronger local relaxation.
-                            Vec3 sum;uint32_t count=0;
-                            for(uint32_t k=adjacencyOffsets[i];k<adjacencyOffsets[i+1];k++){uint32_t n=adjacency[k];if(n<positions.size()){sum=sum+positions[n];++count;}}
-                            if(count){Vec3 avg=sum/(float)count;p=p+(avg-p)*std::clamp(amount*2.5f,-0.75f,0.75f);}
+                            const Vec3 avg=neighborAverageScratch[affectedIndex];
+                            p=p+(avg-p)*std::clamp(amount*2.5f,-0.75f,0.75f);
                             break;
                         }
                     }
@@ -454,32 +521,54 @@ public:
                 }
             }
             if(changed&&b.type!=7&&b.type!=11) {
-                std::vector<uint8_t> touched(positions.size(),0);
-                if(b.type==2) {
-                    for(const auto& item:grabVertices)touched[item.index]=1;
-                    for(const auto& item:grabVertices)for(uint32_t k=adjacencyOffsets[item.index];k<adjacencyOffsets[item.index+1];k++)touched[adjacency[k]]=1;
-                } else {
-                    for(const auto& item:affected)touched[item.index]=1;
-                    for(const auto& item:affected)for(uint32_t k=adjacencyOffsets[item.index];k<adjacencyOffsets[item.index+1];k++)touched[adjacency[k]]=1;
+                if (touchedVisitStamp.size()!=positions.size()) touchedVisitStamp.assign(positions.size(),0);
+                if (++touchedVisitCounter==0) {
+                    std::fill(touchedVisitStamp.begin(),touchedVisitStamp.end(),0);
+                    touchedVisitCounter=1;
                 }
-                for(size_t i=0;i<touched.size();i++)if(touched[i]) {
+                const uint32_t touchedVisit=touchedVisitCounter;
+                touchedVerticesScratch.clear();
+                auto markTouched=[&](uint32_t vertex) {
+                    if(vertex>=positions.size()||touchedVisitStamp[vertex]==touchedVisit)return;
+                    touchedVisitStamp[vertex]=touchedVisit;
+                    touchedVerticesScratch.push_back(vertex);
+                };
+                const std::vector<WeightedVertex>& changedVertices=(b.type==2)?grabVertices:affected;
+                for(const auto& item:changedVertices) {
+                    markTouched(item.index);
+                    for(uint32_t k=adjacencyOffsets[item.index];k<adjacencyOffsets[item.index+1];k++)
+                        markTouched(adjacency[k]);
+                }
+                for(uint32_t vertex:touchedVerticesScratch) {
                     Vec3 sum;
-                    for(uint32_t q=faceOffsets[i];q<faceOffsets[i+1];q++) {
-                        uint32_t tri=vertexTriangles[q],a=indices[tri*3],bb=indices[tri*3+1],cc=indices[tri*3+2];
+                    for(uint32_t q=faceOffsets[vertex];q<faceOffsets[vertex+1];q++) {
+                        const uint32_t tri=vertexTriangles[q],a=indices[tri*3],bb=indices[tri*3+1],cc=indices[tri*3+2];
                         sum=sum+cross(positions[bb]-positions[a],positions[cc]-positions[a]);
                     }
-                    if(length(sum)>1e-8f)normals[i]=normalize(sum);
+                    if(length(sum)>1e-8f)normals[vertex]=normalize(sum);
                 }
-                refitBVH();
-                for(auto& chunk:chunks) {
-                    bool dirty=false;
-                    for(uint32_t tri:chunk.triangles)if(touched[indices[tri*3]]||touched[indices[tri*3+1]]||touched[indices[tri*3+2]]){dirty=true;break;}
-                    if(dirty) {
-                        chunk.dirty=true;
-                        chunk.bounds=AABB{};
-                        for(uint32_t tri:chunk.triangles)
-                            for(int k=0;k<3;k++)chunk.bounds.add(positions[indices[tri*3+k]]);
+                refitBVHForTouchedVertices(touchedVerticesScratch);
+
+                if(chunkVisitStamp.size()!=chunks.size())chunkVisitStamp.assign(chunks.size(),0);
+                if(++chunkVisitCounter==0){std::fill(chunkVisitStamp.begin(),chunkVisitStamp.end(),0);chunkVisitCounter=1;}
+                const uint32_t chunkVisit=chunkVisitCounter;
+                dirtyChunksScratch.clear();
+                for(uint32_t vertex:touchedVerticesScratch) {
+                    for(uint32_t q=faceOffsets[vertex];q<faceOffsets[vertex+1];q++) {
+                        const uint32_t tri=vertexTriangles[q];
+                        if(tri>=triangleChunk.size())continue;
+                        const uint32_t chunkIndex=triangleChunk[tri];
+                        if(chunkIndex>=chunks.size()||chunkVisitStamp[chunkIndex]==chunkVisit)continue;
+                        chunkVisitStamp[chunkIndex]=chunkVisit;
+                        dirtyChunksScratch.push_back(chunkIndex);
                     }
+                }
+                for(uint32_t chunkIndex:dirtyChunksScratch) {
+                    Chunk& chunk=chunks[chunkIndex];
+                    chunk.dirty=true;
+                    chunk.bounds=AABB{};
+                    for(uint32_t tri:chunk.triangles)
+                        for(int k=0;k<3;k++)chunk.bounds.add(positions[indices[tri*3+k]]);
                 }
             }
             return changed;
@@ -596,6 +685,6 @@ public:
         glBindVertexArray(0);return true;
     }
 private:
-    void moveFrom(SculptMesh&& o){positions=std::move(o.positions);normals=std::move(o.normals);indices=std::move(o.indices);mask=std::move(o.mask);adjacencyOffsets=std::move(o.adjacencyOffsets);adjacency=std::move(o.adjacency);faceOffsets=std::move(o.faceOffsets);vertexTriangles=std::move(o.vertexTriangles);chunks=std::move(o.chunks);bvh=std::move(o.bvh);triangleOrder=std::move(o.triangleOrder);o.chunks.clear();}
+    void moveFrom(SculptMesh&& o){positions=std::move(o.positions);normals=std::move(o.normals);indices=std::move(o.indices);mask=std::move(o.mask);adjacencyOffsets=std::move(o.adjacencyOffsets);adjacency=std::move(o.adjacency);faceOffsets=std::move(o.faceOffsets);vertexTriangles=std::move(o.vertexTriangles);chunks=std::move(o.chunks);bvh=std::move(o.bvh);triangleOrder=std::move(o.triangleOrder);triangleLeaf=std::move(o.triangleLeaf);triangleChunk=std::move(o.triangleChunk);queryVisitStamp=std::move(o.queryVisitStamp);queryVisitCounter=o.queryVisitCounter;touchedVisitStamp=std::move(o.touchedVisitStamp);touchedVisitCounter=o.touchedVisitCounter;touchedVerticesScratch=std::move(o.touchedVerticesScratch);chunkVisitStamp=std::move(o.chunkVisitStamp);chunkVisitCounter=o.chunkVisitCounter;dirtyChunksScratch=std::move(o.dirtyChunksScratch);affectedScratch=std::move(o.affectedScratch);neighborAverageScratch=std::move(o.neighborAverageScratch);o.chunks.clear();}
 };
 }
