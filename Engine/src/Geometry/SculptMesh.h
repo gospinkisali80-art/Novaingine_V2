@@ -919,43 +919,47 @@ public:
         }
         if(nextPositions.size()<4||nextIndices.size()<6||nextIndices.size()/3>300000)return false;
 
-        positions.swap(nextPositions);
-        mask.swap(nextMask);
-        indices.swap(nextIndices);
-
-        buildAdjacency();
-        buildBVH();
+        // Construct the replacement as a separate mesh. If allocation or any
+        // topology build step fails, the currently active sculpt mesh remains intact.
+        SculptMesh rebuilt;
+        rebuilt.positions=std::move(nextPositions);
+        rebuilt.mask=std::move(nextMask);
+        rebuilt.indices=std::move(nextIndices);
+        rebuilt.buildAdjacency();
+        rebuilt.buildBVH();
 
         // Two Taubin lambda/mu cycles soften voxel stair-stepping while the
         // negative pass compensates for the shrinkage of ordinary Laplacian
         // smoothing. The topology and transferred mask remain unchanged.
-        std::vector<Vec3> smoothed(positions.size());
+        std::vector<Vec3> smoothed(rebuilt.positions.size());
         auto laplacianPass=[&](float factor) {
-            for(size_t i=0;i<positions.size();++i) {
+            for(size_t i=0;i<rebuilt.positions.size();++i) {
                 Vec3 average;
                 uint32_t count=0;
-                if(i+1<adjacencyOffsets.size()) {
-                    for(uint32_t q=adjacencyOffsets[i];q<adjacencyOffsets[i+1];++q) {
-                        const uint32_t neighbor=adjacency[q];
-                        if(neighbor<positions.size()) {
-                            average=average+positions[neighbor];
+                if(i+1<rebuilt.adjacencyOffsets.size()) {
+                    for(uint32_t q=rebuilt.adjacencyOffsets[i];q<rebuilt.adjacencyOffsets[i+1];++q) {
+                        const uint32_t neighbor=rebuilt.adjacency[q];
+                        if(neighbor<rebuilt.positions.size()) {
+                            average=average+rebuilt.positions[neighbor];
                             ++count;
                         }
                     }
                 }
                 smoothed[i]=count
-                        ? positions[i]+(average/static_cast<float>(count)-positions[i])*factor
-                        : positions[i];
+                        ? rebuilt.positions[i]+
+                          (average/static_cast<float>(count)-rebuilt.positions[i])*factor
+                        : rebuilt.positions[i];
             }
-            positions.swap(smoothed);
+            rebuilt.positions.swap(smoothed);
         };
         for(int iteration=0;iteration<2;++iteration) {
             laplacianPass(0.45f);
             laplacianPass(-0.47f);
         }
 
-        recalculateNormals();
-        buildChunks();
+        rebuilt.recalculateNormals();
+        rebuilt.buildChunks();
+        *this=std::move(rebuilt);
         return true;
     }
 
