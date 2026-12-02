@@ -81,6 +81,11 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private boolean frontFacesOnly;
     private boolean subtract;
     private boolean sculptEnabled = true;
+    private boolean dynamicTopologyEnabled;
+    private float dynamicTopologyDetail = 0.20f;
+    private int multiresLevel;
+    private boolean faceSetPainting;
+    private boolean faceSetOverlay = true;
     private boolean orbitMode = false;
     private TextView orbitButton;
     private EditText[] positionInputs = new EditText[3];
@@ -191,6 +196,10 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     .setNegativeButton("CANCEL", null)
                     .show();
         });
+        TextView advanced = button("ADV");
+        top.addView(advanced, new LinearLayout.LayoutParams(dp(46), LayoutParams.MATCH_PARENT));
+        advanced.setOnClickListener(v -> showAdvancedSculptTools());
+
         TextView project = label("NOVAINGINE  •  SCULPT WORKSPACE", 11, Color.WHITE, true);
         project.setGravity(Gravity.CENTER);
         top.addView(project, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
@@ -757,6 +766,80 @@ public final class ManualSculptWorkspace extends FrameLayout {
         int[] densities = {64, 128, 32, 48, 48, 48, 48, 32, 64};
         new android.app.AlertDialog.Builder(activity).setTitle("Shapes")
                 .setItems(names, (dialog, which) -> createMesh(which, densities[which])).show();
+    }
+
+    private void showAdvancedSculptTools() {
+        String[] items = {
+                "Dynamic Topology: OFF",
+                "Dynamic Topology: FINE",
+                "Dynamic Topology: BALANCED",
+                "Dynamic Topology: COARSE",
+                "Add Multiresolution Level",
+                "Lower Multiresolution Level",
+                faceSetPainting ? "Stop Face Set Painting" : "Start Face Set Painting",
+                "Create New Face Set",
+                faceSetOverlay ? "Hide Face Set Colors" : "Show Face Set Colors"
+        };
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("Advanced Sculpt Topology")
+                .setItems(items, (dialog, which) -> {
+                    if (which >= 0 && which <= 3) {
+                        dynamicTopologyEnabled = which != 0;
+                        dynamicTopologyDetail = which == 1 ? 0.14f : which == 2 ? 0.20f : 0.32f;
+                        engine.setDynamicTopologyOptions(dynamicTopologyEnabled, dynamicTopologyDetail);
+                        status.setText(!dynamicTopologyEnabled ? "Dynamic Topology disabled."
+                                : which == 1 ? "Dynamic Topology enabled: fine detail."
+                                : which == 2 ? "Dynamic Topology enabled: balanced detail."
+                                : "Dynamic Topology enabled: coarse detail.");
+                    } else if (which == 4) {
+                        status.setText("Building multiresolution level...");
+                        engine.addMultiresLevel(result -> {
+                            if (result >= 0) {
+                                multiresLevel = result;
+                                status.setText("Multiresolution level " + result + " active. Fine sculpt detail is retained.");
+                            } else {
+                                status.setText(result == -2 ? "Finish the current stroke first."
+                                        : result == -3 ? "Could not synchronize the sculpt mesh."
+                                        : "Multiresolution limit reached or operation failed (" + result + ").");
+                            }
+                        });
+                    } else if (which == 5) {
+                        if (multiresLevel <= 0) {
+                            status.setText("Already at the base multiresolution level.");
+                        } else {
+                            engine.setMultiresLevel(multiresLevel - 1, result -> {
+                                if (result >= 0) {
+                                    multiresLevel = result;
+                                    status.setText("Multiresolution level " + result + " active. Higher-level detail is stored.");
+                                } else {
+                                    status.setText("Could not change multiresolution level (" + result + ").");
+                                }
+                            });
+                        }
+                    } else if (which == 6) {
+                        faceSetPainting = !faceSetPainting;
+                        engine.setFaceSetPaintMode(faceSetPainting);
+                        status.setText(faceSetPainting
+                                ? "Face Set Paint active. Drag on the mesh to paint connected face regions."
+                                : "Face Set Paint stopped.");
+                    } else if (which == 7) {
+                        status.setText("Creating a new Face Set...");
+                        engine.createFaceSet(result -> {
+                            if (result > 0) {
+                                faceSetPainting = true;
+                                status.setText("Face Set " + result + " active. Paint a connected region on the mesh.");
+                            } else {
+                                status.setText("Could not create a Face Set (" + result + ").");
+                            }
+                        });
+                    } else if (which == 8) {
+                        faceSetOverlay = !faceSetOverlay;
+                        engine.setFaceSetOverlay(faceSetOverlay);
+                        status.setText(faceSetOverlay ? "Face Set colors shown." : "Face Set colors hidden.");
+                    }
+                })
+                .setNegativeButton("CLOSE", null)
+                .show();
     }
 
     private void showMaskOperations() {
