@@ -12,7 +12,7 @@ on:
       - master
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: novaingine-android-${{ github.ref }}
@@ -64,6 +64,20 @@ jobs:
 
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+
+      - name: Publish APK to repository
+        if: github.event_name != 'pull_request'
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Novaingine-V2-debug.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Novaingine-V2-debug.apk
+          if git diff --cached --quiet; then
+            echo "APK is already up to date in the repository."
+          else
+            git commit -m "Publish latest Novaingine V2 debug APK"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
