@@ -985,9 +985,23 @@ public:
 
     void recalculateNormals(){
         normals.assign(positions.size(),Vec3());
-        for(size_t i=0;i+2<indices.size();i+=3){uint32_t a=indices[i],b=indices[i+1],c=indices[i+2];Vec3 n=cross(positions[b]-positions[a],positions[c]-positions[a]);normals[a]=normals[a]+n;normals[b]=normals[b]+n;normals[c]=normals[c]+n;}
+        for(size_t i=0;i+2<indices.size();i+=3){
+            const uint32_t a=indices[i],b=indices[i+1],c=indices[i+2];
+            if(a>=positions.size()||b>=positions.size()||c>=positions.size())continue;
+            const Vec3 faceNormal=cross(positions[b]-positions[a],positions[c]-positions[a]);
+            normals[a]=normals[a]+faceNormal;
+            normals[b]=normals[b]+faceNormal;
+            normals[c]=normals[c]+faceNormal;
+        }
         for(auto& n:normals)n=normalize(n);
-        refitBVH();
+        // A topology rebuild may change the triangle count. Never refit a stale
+        // BVH permutation against a different index buffer.
+        if(triangleOrder.size()==indices.size()/3&&!bvh.empty()) refitBVH();
+        else {
+            bvh.clear();
+            triangleOrder.clear();
+            triangleLeaf.clear();
+        }
     }
     bool toMesh(Mesh& out)const{
         if(positions.empty()||indices.empty()||positions.size()!=normals.size())return false;
