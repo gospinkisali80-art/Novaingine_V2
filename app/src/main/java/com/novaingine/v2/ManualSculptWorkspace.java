@@ -74,7 +74,10 @@ public final class ManualSculptWorkspace extends FrameLayout {
     private float strength = 0.40f;
     private float falloff = 0.5f;
     private float pressure = 1.0f;
+    private float spacing = 0.25f;
+    private float stabilization = 0.0f;
     private int symmetryAxis = 0;
+    private boolean frontFacesOnly;
     private boolean subtract;
     private boolean sculptEnabled = true;
     private boolean orbitMode = false;
@@ -230,6 +233,15 @@ public final class ManualSculptWorkspace extends FrameLayout {
         TextView maskQuick = button("M");
         leftRail.addView(maskQuick, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
         maskQuick.setOnClickListener(v -> selectBrush(7));
+        TextView frontOnlyQuick = button("F");
+        leftRail.addView(frontOnlyQuick, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
+        frontOnlyQuick.setOnClickListener(v -> {
+            frontFacesOnly = !frontFacesOnly;
+            frontOnlyQuick.setTextColor(frontFacesOnly ? ACCENT : Color.WHITE);
+            frontOnlyQuick.setBackground(background(frontFacesOnly ? 0xFF51402B : 0xFF303B48));
+            applyOptions();
+            status.setText(frontFacesOnly ? "Front Faces Only enabled." : "Front Faces Only disabled.");
+        });
         TextView undoQuick = button("↶");
         leftRail.addView(undoQuick, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
         undoQuick.setOnClickListener(v -> engine.undoScene());
@@ -351,7 +363,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
         brushControls = new LinearLayout(activity);
         brushControls.setOrientation(LinearLayout.VERTICAL);
         brushControls.setPadding(dp(2), 0, dp(2), 0);
-        browser.addView(brushControls, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(112)));
+        browser.addView(brushControls, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(188)));
         addSlider(brushControls, "SIZE", 1, 300, 7, value -> {
             radius = 0.02f + ((value - 1) / 299.0f) * 7.98f; applyOptions();
         });
@@ -363,6 +375,12 @@ public final class ManualSculptWorkspace extends FrameLayout {
         });
         addSlider(brushControls, "PRESSURE", 5, 100, 100, value -> {
             pressure = value / 100.0f; applyOptions();
+        });
+        addSlider(brushControls, "SPACING", 5, 100, 25, value -> {
+            spacing = value / 100.0f; applyOptions();
+        });
+        addSlider(brushControls, "STABILIZE", 0, 90, 0, value -> {
+            stabilization = value / 100.0f; applyOptions();
         });
 
         // The center remains an unobstructed 3D viewport.
@@ -830,7 +848,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     private void applyOptions() {
         engine.setSculptOptions(sculptEnabled, selectedBrush, radius, strength,
-                falloff, symmetryAxis, subtract, pressure);
+                falloff, symmetryAxis, subtract, pressure, spacing, stabilization,
+                frontFacesOnly);
     }
 
     private void updateBrushButtons() {
