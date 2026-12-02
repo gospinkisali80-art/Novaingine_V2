@@ -492,6 +492,9 @@ public final class ManualSculptWorkspace extends FrameLayout {
         TextView shapeShelf = button("SHAPES");
         shelf.addView(shapeShelf, new LinearLayout.LayoutParams(dp(76), LayoutParams.MATCH_PARENT));
         shapeShelf.setOnClickListener(v -> showShapes());
+        TextView maskOpsShelf = button("MASK OPS");
+        shelf.addView(maskOpsShelf, new LinearLayout.LayoutParams(dp(88), LayoutParams.MATCH_PARENT));
+        maskOpsShelf.setOnClickListener(v -> showMaskOperations());
         TextView moveShelf = button("MOVE");
         shelf.addView(moveShelf, new LinearLayout.LayoutParams(dp(64), LayoutParams.MATCH_PARENT));
         moveShelf.setOnClickListener(v -> setTransformMode(0, touch));
@@ -711,6 +714,30 @@ public final class ManualSculptWorkspace extends FrameLayout {
         int[] densities = {64, 128, 32, 48, 48, 48, 48, 32, 64};
         new android.app.AlertDialog.Builder(activity).setTitle("Shapes")
                 .setItems(names, (dialog, which) -> createMesh(which, densities[which])).show();
+    }
+
+    private void showMaskOperations() {
+        String[] operations = {
+                "Clear Mask", "Invert Mask", "Blur Mask",
+                "Sharpen Mask", "Grow Mask", "Shrink Mask"
+        };
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("Sculpt Mask Operations")
+                .setItems(operations, (dialog, which) -> {
+                    float amount = which <= 1 ? 1.0f : strength;
+                    status.setText(operations[which] + "...");
+                    engine.applySculptMaskOperation(which, amount, result -> {
+                        if (result == 1) {
+                            status.setText(operations[which] + " completed. Red areas show the protected mask.");
+                        } else if (result == 0) {
+                            status.setText("Mask unchanged.");
+                        } else {
+                            status.setText("Mask operation could not run. Finish the current stroke and select the sculpt mesh.");
+                        }
+                    });
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
     }
 
     private void setTransformMode(int mode, View touch) {
