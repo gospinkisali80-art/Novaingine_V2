@@ -3595,6 +3595,9 @@ Java_com_novaingine_v2_NativeBridge_nativeApplySculptMaskOperation(
     recordUndo(true);
     gSculptMesh->mask = std::move(updated);
     gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    // Every chunk carries its own vertex-color copy, so bulk mask operations
+    // must invalidate all chunk color buffers even though positions are unchanged.
+    for (auto& chunk : gSculptMesh->chunks) chunk.dirty = true;
     gSculptMaskDirty.store(true, std::memory_order_release);
     gSculptMeshDirty.store(true, std::memory_order_release);
     return 1;
