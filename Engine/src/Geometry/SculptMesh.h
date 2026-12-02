@@ -573,24 +573,33 @@ public:
                 }
                 if(outIndices.size()/3>maxTriangles||split.positions.size()>240000)return false;
             }
-            if(midpoints.empty())return false;
+            const bool didSplit=!midpoints.empty();
             split.indices=std::move(outIndices);split.faceSetIds=std::move(outFaceSets);
             split.buildAdjacency();
 
             // Collapse only short, two-face edges satisfying the manifold link condition.
             struct Candidate{uint32_t a,b;float length;};
             std::vector<Candidate> candidates;
-            std::unordered_map<uint64_t,uint8_t> edgeUse;edgeUse.reserve(split.indices.size());
+            std::unordered_map<uint64_t,uint8_t> edgeUse;
+            std::unordered_map<uint64_t,uint32_t> edgeFirstSet;
+            std::unordered_map<uint64_t,uint8_t> edgeSetBoundary;
+            edgeUse.reserve(split.indices.size());edgeFirstSet.reserve(split.indices.size());
             for(size_t i=0;i+2<split.indices.size();i+=3){
                 const uint32_t a=split.indices[i],b=split.indices[i+1],c=split.indices[i+2];
+                const uint32_t setId=split.faceSetIds[i/3];
                 uint64_t keys[3]={edgeKey(a,b),edgeKey(b,c),edgeKey(c,a)};
-                for(uint64_t key:keys){uint8_t& count=edgeUse[key];if(count<255)++count;}
+                for(uint64_t key:keys){
+                    uint8_t& count=edgeUse[key];if(count<255)++count;
+                    auto first=edgeFirstSet.emplace(key,setId);
+                    if(!first.second&&first.first->second!=setId)edgeSetBoundary[key]=1;
+                }
             }
             for(uint32_t a=0;a<split.positions.size();++a){
                 for(uint32_t q=split.adjacencyOffsets[a];q<split.adjacencyOffsets[a+1];++q){
                     const uint32_t b=split.adjacency[q];if(b<=a)continue;
                     const float len=length(split.positions[a]-split.positions[b]);
-                    if(len<targetEdge*0.28f&&edgeUse[edgeKey(a,b)]==2&&
+                    const uint64_t key=edgeKey(a,b);
+                    if(len<targetEdge*0.28f&&edgeUse[key]==2&&!edgeSetBoundary[key]&&
                        length((split.positions[a]+split.positions[b])*0.5f-center)<=regionRadius)
                         candidates.push_back({a,b,len});
                 }
@@ -641,6 +650,7 @@ public:
                 collapseTo[b]=a;used[a]=used[b]=1;didCollapse=true;
             }
 
+            if(!didSplit&&!didCollapse)return false;
             SculptMesh rebuilt;
             if(didCollapse){
                 std::vector<uint8_t> vertexUsed(split.positions.size(),0);
