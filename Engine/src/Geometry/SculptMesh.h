@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <queue>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -701,6 +702,231 @@ public:
             }
         }
         return changed;
+    }
+
+    static bool triangleBoxOverlap(const Vec3& a,const Vec3& b,const Vec3& c,
+                                   const Vec3& center,const Vec3& half) {
+        const Vec3 v0=a-center, v1=b-center, v2=c-center;
+        const Vec3 edges[3]={v1-v0,v2-v1,v0-v2};
+        auto axisOverlap=[&](const Vec3& axis) {
+            const float axisLength2=dot(axis,axis);
+            if(axisLength2<1e-12f)return true;
+            const float p0=dot(v0,axis),p1=dot(v1,axis),p2=dot(v2,axis);
+            const float minimum=std::min(p0,std::min(p1,p2));
+            const float maximum=std::max(p0,std::max(p1,p2));
+            const float radius=half.x*std::fabs(axis.x)+
+                    half.y*std::fabs(axis.y)+half.z*std::fabs(axis.z);
+            return minimum<=radius+1e-6f && maximum>=-radius-1e-6f;
+        };
+        if(!axisOverlap(Vec3(1,0,0))||!axisOverlap(Vec3(0,1,0))||
+           !axisOverlap(Vec3(0,0,1)))return false;
+        const Vec3 normal=cross(edges[0],edges[1]);
+        if(!axisOverlap(normal))return false;
+        const Vec3 boxAxes[3]={Vec3(1,0,0),Vec3(0,1,0),Vec3(0,0,1)};
+        for(const Vec3& edge:edges)
+            for(const Vec3& boxAxis:boxAxes)
+                if(!axisOverlap(cross(edge,boxAxis)))return false;
+        return true;
+    }
+
+    // Uniform voxel remeshing: conservative triangle voxelization, exterior
+    // flood-fill, interior classification, and welded boundary extraction.
+    // All topology and mask changes are built in temporary buffers first.
+    bool voxelRemesh(int requestedResolution=64,size_t maxCells=1400000) {
+        const size_t oldTriangleCount=indices.size()/3;
+        if(positions.size()<3||oldTriangleCount==0||oldTriangleCount>300000||
+           positions.size()>180000||mask.size()!=positions.size())return false;
+
+        Vec3 boundsMin(std::numeric_limits<float>::max(),
+                       std::numeric_limits<float>::max(),
+                       std::numeric_limits<float>::max());
+        Vec3 boundsMax(-std::numeric_limits<float>::max(),
+                       -std::numeric_limits<float>::max(),
+                       -std::numeric_limits<float>::max());
+        for(const Vec3& p:positions) {
+            if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return false;
+            boundsMin.x=std::min(boundsMin.x,p.x);boundsMin.y=std::min(boundsMin.y,p.y);boundsMin.z=std::min(boundsMin.z,p.z);
+            boundsMax.x=std::max(boundsMax.x,p.x);boundsMax.y=std::max(boundsMax.y,p.y);boundsMax.z=std::max(boundsMax.z,p.z);
+        }
+        const Vec3 extent=boundsMax-boundsMin;
+        const float maximumExtent=std::max(extent.x,std::max(extent.y,extent.z));
+        const int resolution=std::clamp(requestedResolution,24,96);
+        if(!std::isfinite(maximumExtent)||maximumExtent<1e-5f)return false;
+        const float voxelSize=maximumExtent/static_cast<float>(resolution);
+        if(!std::isfinite(voxelSize)||voxelSize<1e-6f)return false;
+
+        const Vec3 origin=boundsMin-Vec3(voxelSize*2.0f,voxelSize*2.0f,voxelSize*2.0f);
+        const int nx=std::max(4,static_cast<int>(std::ceil(extent.x/voxelSize))+4);
+        const int ny=std::max(4,static_cast<int>(std::ceil(extent.y/voxelSize))+4);
+        const int nz=std::max(4,static_cast<int>(std::ceil(extent.z/voxelSize))+4);
+        const uint64_t cellCount64=static_cast<uint64_t>(nx)*static_cast<uint64_t>(ny)*static_cast<uint64_t>(nz);
+        if(cellCount64>maxCells||cellCount64>std::numeric_limits<uint32_t>::max())return false;
+        const size_t cellCount=static_cast<size_t>(cellCount64);
+        auto cellIndex=[&](int x,int y,int z)->size_t {
+            return (static_cast<size_t>(z)*static_cast<size_t>(ny)+static_cast<size_t>(y))*
+                    static_cast<size_t>(nx)+static_cast<size_t>(x);
+        };
+        auto gridCoord=[&](const Vec3& p,int axis)->int {
+            const float value=axis==0?p.x-origin.x:axis==1?p.y-origin.y:p.z-origin.z;
+            const int dimension=axis==0?nx:axis==1?ny:nz;
+            return std::clamp(static_cast<int>(std::floor(value/voxelSize)),0,dimension-1);
+        };
+
+        std::vector<uint8_t> solid(cellCount,0);
+        const Vec3 half(voxelSize*0.5f,voxelSize*0.5f,voxelSize*0.5f);
+        for(size_t t=0;t<oldTriangleCount;++t) {
+            const uint32_t ia=indices[t*3],ib=indices[t*3+1],ic=indices[t*3+2];
+            if(ia>=positions.size()||ib>=positions.size()||ic>=positions.size())return false;
+            const Vec3& a=positions[ia];const Vec3& b=positions[ib];const Vec3& d=positions[ic];
+            const int minX=std::max(0,std::min(gridCoord(a,0),std::min(gridCoord(b,0),gridCoord(d,0)))-1);
+            const int minY=std::max(0,std::min(gridCoord(a,1),std::min(gridCoord(b,1),gridCoord(d,1)))-1);
+            const int minZ=std::max(0,std::min(gridCoord(a,2),std::min(gridCoord(b,2),gridCoord(d,2)))-1);
+            const int maxX=std::min(nx-1,std::max(gridCoord(a,0),std::max(gridCoord(b,0),gridCoord(d,0)))+1);
+            const int maxY=std::min(ny-1,std::max(gridCoord(a,1),std::max(gridCoord(b,1),gridCoord(d,1)))+1);
+            const int maxZ=std::min(nz-1,std::max(gridCoord(a,2),std::max(gridCoord(b,2),gridCoord(d,2)))+1);
+            for(int z=minZ;z<=maxZ;++z)for(int y=minY;y<=maxY;++y)for(int x=minX;x<=maxX;++x) {
+                const Vec3 center=origin+Vec3((x+0.5f)*voxelSize,
+                                              (y+0.5f)*voxelSize,
+                                              (z+0.5f)*voxelSize);
+                if(triangleBoxOverlap(a,b,d,center,half))solid[cellIndex(x,y,z)]=1;
+            }
+        }
+
+        // Empty cells reachable from the grid boundary are exterior. Empty cells
+        // not reached by this flood are enclosed interior and become solid.
+        std::vector<uint8_t> exterior(cellCount,0);
+        std::vector<uint32_t> queue;
+        queue.reserve(cellCount/8);
+        auto enqueueExterior=[&](int x,int y,int z) {
+            const size_t id=cellIndex(x,y,z);
+            if(!solid[id]&&!exterior[id]) {
+                exterior[id]=1;
+                queue.push_back(static_cast<uint32_t>(id));
+            }
+        };
+        for(int z=0;z<nz;++z)for(int y=0;y<ny;++y) {
+            enqueueExterior(0,y,z);enqueueExterior(nx-1,y,z);
+        }
+        for(int z=0;z<nz;++z)for(int x=0;x<nx;++x) {
+            enqueueExterior(x,0,z);enqueueExterior(x,ny-1,z);
+        }
+        for(int y=0;y<ny;++y)for(int x=0;x<nx;++x) {
+            enqueueExterior(x,y,0);enqueueExterior(x,y,nz-1);
+        }
+        size_t head=0;
+        while(head<queue.size()) {
+            const uint32_t id=queue[head++];
+            const int x=static_cast<int>(id%static_cast<uint32_t>(nx));
+            const int y=static_cast<int>((id/static_cast<uint32_t>(nx))%static_cast<uint32_t>(ny));
+            const int z=static_cast<int>(id/(static_cast<uint32_t>(nx)*static_cast<uint32_t>(ny)));
+            if(x>0)enqueueExterior(x-1,y,z);
+            if(x+1<nx)enqueueExterior(x+1,y,z);
+            if(y>0)enqueueExterior(x,y-1,z);
+            if(y+1<ny)enqueueExterior(x,y+1,z);
+            if(z>0)enqueueExterior(x,y,z-1);
+            if(z+1<nz)enqueueExterior(x,y,z+1);
+        }
+        size_t solidCount=0;
+        for(size_t i=0;i<cellCount;++i) {
+            if(!exterior[i])solid[i]=1;
+            if(solid[i])++solidCount;
+        }
+        if(solidCount==0)return false;
+
+        // Spatial mask lookup keeps painted protection when the voxel grid changes
+        // vertex positions and connectivity.
+        const int maskNX=nx,maskNY=ny,maskNZ=nz;
+        std::unordered_map<uint64_t,std::vector<uint32_t>> maskBins;
+        maskBins.reserve(positions.size()/2+1);
+        auto packCell=[](int x,int y,int z)->uint64_t {
+            return (static_cast<uint64_t>(static_cast<uint32_t>(x))<<32)|
+                   (static_cast<uint64_t>(static_cast<uint32_t>(y))<<16)|
+                   static_cast<uint64_t>(static_cast<uint32_t>(z));
+        };
+        for(uint32_t i=0;i<positions.size();++i) {
+            const int x=gridCoord(positions[i],0),y=gridCoord(positions[i],1),z=gridCoord(positions[i],2);
+            maskBins[packCell(x,y,z)].push_back(i);
+        }
+        auto nearestMask=[&](const Vec3& point)->float {
+            const int cx=gridCoord(point,0),cy=gridCoord(point,1),cz=gridCoord(point,2);
+            float bestDistance=voxelSize*voxelSize*4.0f;
+            float bestMask=0.0f;
+            for(int z=std::max(0,cz-2);z<=std::min(maskNZ-1,cz+2);++z)
+                for(int y=std::max(0,cy-2);y<=std::min(maskNY-1,cy+2);++y)
+                    for(int x=std::max(0,cx-2);x<=std::min(maskNX-1,cx+2);++x) {
+                        auto found=maskBins.find(packCell(x,y,z));
+                        if(found==maskBins.end())continue;
+                        for(uint32_t id:found->second) {
+                            const Vec3 delta=positions[id]-point;
+                            const float distance=dot(delta,delta);
+                            if(distance<bestDistance) {
+                                bestDistance=distance;
+                                bestMask=std::clamp(mask[id],0.0f,1.0f);
+                            }
+                        }
+                    }
+            return bestMask;
+        };
+
+        std::vector<Vec3> nextPositions;
+        std::vector<float> nextMask;
+        std::vector<uint32_t> nextIndices;
+        std::unordered_map<uint64_t,uint32_t> vertexMap;
+        nextPositions.reserve(std::min<size_t>(solidCount/2+1,220000));
+        nextMask.reserve(nextPositions.capacity());
+        nextIndices.reserve(std::min<size_t>(solidCount*9,900000));
+        vertexMap.reserve(std::min<size_t>(solidCount,220000));
+        auto getVertex=[&](int x,int y,int z)->uint32_t {
+            const uint64_t key=packCell(x,y,z);
+            auto found=vertexMap.find(key);
+            if(found!=vertexMap.end())return found->second;
+            if(nextPositions.size()>=220000)return std::numeric_limits<uint32_t>::max();
+            const Vec3 point=origin+Vec3(x*voxelSize,y*voxelSize,z*voxelSize);
+            const uint32_t id=static_cast<uint32_t>(nextPositions.size());
+            vertexMap.emplace(key,id);
+            nextPositions.push_back(point);
+            nextMask.push_back(nearestMask(point));
+            return id;
+        };
+        const int faceCorners[6][4][3]={
+            {{1,0,0},{1,1,0},{1,1,1},{1,0,1}},
+            {{0,0,0},{0,0,1},{0,1,1},{0,1,0}},
+            {{0,1,0},{0,1,1},{1,1,1},{1,1,0}},
+            {{0,0,0},{1,0,0},{1,0,1},{0,0,1}},
+            {{0,0,1},{1,0,1},{1,1,1},{0,1,1}},
+            {{0,0,0},{0,1,0},{1,1,0},{1,0,0}}
+        };
+        const int neighborOffset[6][3]={
+            {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}
+        };
+        for(int z=0;z<nz;++z)for(int y=0;y<ny;++y)for(int x=0;x<nx;++x) {
+            if(!solid[cellIndex(x,y,z)])continue;
+            for(int face=0;face<6;++face) {
+                const int nxp=x+neighborOffset[face][0];
+                const int nyp=y+neighborOffset[face][1];
+                const int nzp=z+neighborOffset[face][2];
+                if(nxp>=0&&nxp<nx&&nyp>=0&&nyp<ny&&nzp>=0&&nzp<nz&&
+                   solid[cellIndex(nxp,nyp,nzp)])continue;
+                uint32_t v[4];
+                for(int k=0;k<4;++k) {
+                    const int* corner=faceCorners[face][k];
+                    v[k]=getVertex(x+corner[0],y+corner[1],z+corner[2]);
+                    if(v[k]==std::numeric_limits<uint32_t>::max())return false;
+                }
+                nextIndices.insert(nextIndices.end(),{v[0],v[1],v[2],v[0],v[2],v[3]});
+                if(nextIndices.size()>900000)return false;
+            }
+        }
+        if(nextPositions.size()<4||nextIndices.size()<6||nextIndices.size()/3>300000)return false;
+
+        positions.swap(nextPositions);
+        mask.swap(nextMask);
+        indices.swap(nextIndices);
+        recalculateNormals();
+        buildAdjacency();
+        buildChunks();
+        buildBVH();
+        return true;
     }
 
     // Uniform midpoint refinement for the active sculpt surface.
