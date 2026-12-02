@@ -3560,7 +3560,15 @@ Java_com_novaingine_v2_NativeBridge_nativeVoxelRemeshSculptMesh(
     std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
     if (!gSculptMesh) return -4;
     const int resolution=std::clamp(static_cast<int>(resolutionValue),24,96);
-    if (!gSculptMesh->voxelRemesh(resolution)) return -5;
+    bool remeshSucceeded=false;
+    try {
+        remeshSucceeded=gSculptMesh->voxelRemesh(resolution);
+    } catch (...) {
+        // Native allocation failures must not escape across the JNI boundary.
+        // voxelRemesh builds a temporary mesh, so the active sculpt mesh is intact.
+        return -5;
+    }
+    if (!remeshSucceeded) return -5;
 
     nova::Mesh remeshed;
     if (!gSculptMesh->toMesh(remeshed) || !remeshed.isValid()) return -6;
