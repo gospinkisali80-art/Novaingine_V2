@@ -598,7 +598,7 @@ bool syncSculptMeshToScene(uint32_t objectId) {
     if (!gSculptMesh || objectId != gSculptMeshId) return false;
     nova::Mesh synchronized;
     if (!gSculptMesh->toMesh(synchronized) || !synchronized.isValid()) return false;
-    if (!gRenderer.uploadMesh(objectId, synchronized)) return false;
+    if (!gRenderer.updateMesh(objectId, synchronized)) return false;
     gCustomMeshes[objectId] = std::move(synchronized);
     gSculptMasks[objectId] = gSculptMesh->mask;
     gSculptMeshDirty.store(false, std::memory_order_release);
@@ -1173,7 +1173,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
                 gSculptMesh->uploadChunks();
                 gCustomMeshes[gSculptMeshId]=std::move(updated);
                 gSculptMasks[gSculptMeshId]=gSculptMesh->mask;
-                gRenderer.uploadMesh(gSculptMeshId,gCustomMeshes[gSculptMeshId]);
+                gRenderer.updateMesh(gSculptMeshId,gCustomMeshes[gSculptMeshId]);
                 gSculptMeshDirty.store(false,std::memory_order_release);
             }
         }
