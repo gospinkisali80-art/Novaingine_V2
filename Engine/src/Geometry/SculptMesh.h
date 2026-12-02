@@ -412,17 +412,27 @@ public:
                     uint32_t i=item.index;float w=item.weight;
                     float protection=1.0f-std::clamp(mask[i],0.0f,1.0f);
                     Vec3 p=positions[i],ownNormal=normalize(normals[i]);
-                    if(b.type==7) {
-                        float before=mask[i];
-                        float direction=b.subtract?-1.0f:1.0f;
+                    if(b.type==7 || b.type==11) {
+                        const float before=mask[i];
+                        const float direction=b.type==7
+                                ? (b.subtract ? -1.0f : 1.0f)
+                                : (b.subtract ? 1.0f : -1.0f);
                         mask[i]=std::clamp(before+direction*b.strength*b.pressure*w,0.0f,1.0f);
-                        changed=changed||mask[i]!=before;continue;
-                    }
-                    if(b.type==11) {
-                        float before=mask[i];
-                        float direction=b.subtract?1.0f:-1.0f;
-                        mask[i]=std::clamp(before+direction*b.strength*b.pressure*w,0.0f,1.0f);
-                        changed=changed||mask[i]!=before;continue;
+                        if(mask[i]!=before) {
+                            changed=true;
+                            // Mask overlays are uploaded through the per-chunk sculpt buffers too.
+                            // Their geometry bounds stay unchanged; only the color attribute is dirty.
+                            if(i+1<faceOffsets.size()) {
+                                for(uint32_t q=faceOffsets[i];q<faceOffsets[i+1];++q) {
+                                    const uint32_t tri=vertexTriangles[q];
+                                    if(tri<triangleChunk.size()) {
+                                        const uint32_t chunkIndex=triangleChunk[tri];
+                                        if(chunkIndex<chunks.size()) chunks[chunkIndex].dirty=true;
+                                    }
+                                }
+                            }
+                        }
+                        continue;
                     }
                     if(protection<=0.0f)continue;
                     const float amount=signedStrength*w*protection;
