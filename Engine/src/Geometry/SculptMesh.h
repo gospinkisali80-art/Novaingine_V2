@@ -54,6 +54,16 @@ public:
         bool mirrored=false;
         int radialCopy=0;
     };
+    struct MultiresLevel {
+        std::vector<Vec3> positions;
+        std::vector<uint32_t> indices;
+        std::vector<float> mask;
+        std::vector<uint32_t> faceSets;
+        std::vector<uint32_t> parentA,parentB;
+        std::vector<Vec3> detail;
+        std::vector<float> maskDetail;
+    };
+    struct FaceEdgeRef { uint64_t key=0; uint32_t triangle=0; };
 
     std::vector<Vec3> positions;
     std::vector<Vec3> normals;
@@ -68,6 +78,16 @@ public:
     std::vector<uint32_t> triangleOrder;
     std::vector<uint32_t> triangleLeaf;
     std::vector<uint32_t> triangleChunk;
+    std::vector<uint32_t> faceSetIds;
+    std::vector<uint32_t> triangleAdjacencyOffsets,triangleAdjacency;
+    std::vector<MultiresLevel> multiresLevels;
+    int activeMultiresLevel=0;
+    uint32_t activeFaceSet=1;
+    bool showFaceSets=true;
+    bool dynamicTopologyPending=false;
+    Vec3 dynamicTopologyMin{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()};
+    Vec3 dynamicTopologyMax{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()};
+    float dynamicTopologyTargetEdge=0.0f;
 
     // Reused worker-side scratch buffers. Sculpt strokes can generate hundreds
     // of dabs; retaining these avoids repeatedly allocating mesh-sized arrays.
@@ -151,6 +171,7 @@ public:
         out.normals.resize(out.positions.size());
         for(size_t i=0;i<out.positions.size();++i)out.normals[i]=normalize(out.positions[i]);
         out.mask.assign(out.positions.size(),0.0f);
+        out.faceSetIds.assign(out.indices.size()/3,1u);
         out.buildAdjacency(); out.buildChunks(); out.buildBVH();
         return out;
     }
@@ -184,6 +205,104 @@ public:
         vertexTriangles.resize(incident.size());
         std::vector<uint32_t> faceCursor=faceOffsets;
         for(const auto& e:incident) vertexTriangles[faceCursor[e.first]++]=e.second;
+        buildFaceAdjacency();
+        if(faceSetIds.size()!=indices.size()/3)faceSetIds.assign(indices.size()/3,1u);
+    }
+
+    static uint64_t edgeKey(uint32_t a,uint32_t b){
+        const uint32_t lo=std::min(a,b),hi=std::max(a,b);
+        return (static_cast<uint64_t>(lo)<<32)|hi;
+    }
+
+    void buildFaceAdjacency(){
+        const size_t triangleCount=indices.size()/3;
+        std::vector<FaceEdgeRef> edges;edges.reserve(triangleCount*3);
+        for(uint32_t t=0;t<triangleCount;++t){
+            const uint32_t a=indices[t*3],b=indices[t*3+1],c=indices[t*3+2];
+            if(a>=positions.size()||b>=positions.size()||c>=positions.size())continue;
+            edges.push_back({edgeKey(a,b),t});edges.push_back({edgeKey(b,c),t});edges.push_back({edgeKey(c,a),t});
+        }
+        std::sort(edges.begin(),edges.end(),[](const FaceEdgeRef& a,const FaceEdgeRef& b){
+            return a.key==b.key?a.triangle<b.triangle:a.key<b.key;
+        });
+        std::vector<std::pair<uint32_t,uint32_t>> links;links.reserve(edges.size());
+        for(size_t first=0;first<edges.size();){
+            size_t last=first+1;while(last<edges.size()&&edges[last].key==edges[first].key)++last;
+            if(last-first==2){
+                const uint32_t a=edges[first].triangle,b=edges[first+1].triangle;
+                if(a!=b){links.emplace_back(a,b);links.emplace_back(b,a);}
+            }
+            first=last;
+        }
+        std::sort(links.begin(),links.end());
+        triangleAdjacencyOffsets.assign(triangleCount+1,0);
+        for(const auto& e:links)++triangleAdjacencyOffsets[e.first+1];
+        for(size_t i=1;i<triangleAdjacencyOffsets.size();++i)triangleAdjacencyOffsets[i]+=triangleAdjacencyOffsets[i-1];
+        triangleAdjacency.resize(links.size());
+        std::vector<uint32_t> cursor=triangleAdjacencyOffsets;
+        for(const auto& e:links)triangleAdjacency[cursor[e.first]++]=e.second;
+    }
+
+    static Vec3 faceSetPalette(uint32_t id){
+        static const Vec3 palette[8]={
+            Vec3(0.94f,0.30f,0.24f),Vec3(0.22f,0.62f,0.94f),
+            Vec3(0.26f,0.78f,0.48f),Vec3(0.96f,0.68f,0.20f),
+            Vec3(0.68f,0.42f,0.90f),Vec3(0.12f,0.78f,0.76f),
+            Vec3(0.94f,0.40f,0.68f),Vec3(0.70f,0.76f,0.28f)
+        };
+        return id==0?Vec3(0.72f,0.76f,0.82f):palette[(id-1u)%8u];
+    }
+
+    uint32_t createFaceSet(){
+        uint32_t maximum=0;for(uint32_t id:faceSetIds)maximum=std::max(maximum,id);
+        activeFaceSet=maximum+1u;if(activeFaceSet==0)activeFaceSet=1;return activeFaceSet;
+    }
+
+    size_t faceSetCount()const{
+        std::vector<uint32_t> ids=faceSetIds;
+        std::sort(ids.begin(),ids.end());ids.erase(std::unique(ids.begin(),ids.end()),ids.end());
+        ids.erase(std::remove(ids.begin(),ids.end(),0u),ids.end());return ids.size();
+    }
+
+    bool paintFaceSet(uint32_t seed,const Vec3& center,float radius,uint32_t setId){
+        const size_t count=indices.size()/3;
+        if(count==0||seed>=count||!std::isfinite(radius)||radius<=0.0f)return false;
+        if(faceSetIds.size()!=count)faceSetIds.assign(count,1u);
+        if(triangleAdjacencyOffsets.size()!=count+1)buildFaceAdjacency();
+        radius=std::clamp(radius,0.01f,8.0f);if(setId==0)setId=1;
+        std::vector<uint8_t> visited(count,0);
+        std::vector<uint32_t> queue;queue.reserve(std::min<size_t>(count,4096));
+        queue.push_back(seed);visited[seed]=1;size_t head=0;bool changed=false;
+        while(head<queue.size()&&head<60000){
+            const uint32_t t=queue[head++];
+            const uint32_t a=indices[t*3],b=indices[t*3+1],c=indices[t*3+2];
+            if(a>=positions.size()||b>=positions.size()||c>=positions.size())continue;
+            const Vec3 centroid=(positions[a]+positions[b]+positions[c])/3.0f;
+            const float extent=std::max(length(positions[a]-centroid),
+                std::max(length(positions[b]-centroid),length(positions[c]-centroid)));
+            if(t!=seed&&length(centroid-center)>radius+extent)continue;
+            if(faceSetIds[t]!=setId){faceSetIds[t]=setId;changed=true;}
+            if(t+1>=triangleAdjacencyOffsets.size())continue;
+            for(uint32_t q=triangleAdjacencyOffsets[t];q<triangleAdjacencyOffsets[t+1];++q){
+                const uint32_t next=triangleAdjacency[q];
+                if(next>=count||visited[next])continue;
+                const uint32_t na=indices[next*3],nb=indices[next*3+1],nc=indices[next*3+2];
+                if(na>=positions.size()||nb>=positions.size()||nc>=positions.size())continue;
+                const Vec3 nc0=(positions[na]+positions[nb]+positions[nc])/3.0f;
+                const float ne=std::max(length(positions[na]-nc0),
+                    std::max(length(positions[nb]-nc0),length(positions[nc]-nc0)));
+                if(length(nc0-center)<=radius+ne){visited[next]=1;queue.push_back(next);}
+            }
+        }
+        if(changed)for(uint32_t t:queue)if(t<triangleChunk.size()){
+            const uint32_t chunk=triangleChunk[t];if(chunk<chunks.size())chunks[chunk].dirty=true;
+        }
+        return changed;
+    }
+
+    void setFaceSetOverlay(bool enabled){
+        if(showFaceSets==enabled)return;showFaceSets=enabled;
+        for(auto& chunk:chunks)chunk.dirty=true;
     }
 
     void buildChunks(){
