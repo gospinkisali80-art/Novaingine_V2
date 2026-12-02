@@ -423,6 +423,8 @@ public:
         int symmetryAxis=0;
         int radialCount=1;
         bool subtract=false;
+        bool dynamicTopology=false;
+        float dynamicTopologyDetail=0.20f;
     };
 
     std::vector<WeightedVertex> grabVertices;
@@ -1097,6 +1099,9 @@ public:
         for (size_t i = 0; i < std::min(mask.size(), nextMask.size()); ++i) nextMask[i] = mask[i];
         nextPositions.reserve(positions.size() + indices.size() / 2);
         nextMask.reserve(nextPositions.capacity());
+        if(faceSetIds.size()!=oldTriangleCount)faceSetIds.assign(oldTriangleCount,1u);
+        std::vector<uint32_t> nextFaceSets;
+        nextFaceSets.reserve(oldTriangleCount*4);
         std::vector<uint32_t> nextIndices;
         nextIndices.reserve(indices.size() * 4);
 
@@ -1123,16 +1128,131 @@ public:
             nextIndices.insert(nextIndices.end(), {
                 a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca
             });
+            const uint32_t setId=faceSetIds[i/3];
+            nextFaceSets.insert(nextFaceSets.end(),{setId,setId,setId,setId});
         }
 
         if (nextPositions.size() > 180000 || nextIndices.size() / 3 > maxTriangles) return false;
         positions.swap(nextPositions);
         mask.swap(nextMask);
         indices.swap(nextIndices);
+        faceSetIds.swap(nextFaceSets);
+        multiresLevels.clear();activeMultiresLevel=0;
         recalculateNormals();
         buildAdjacency();
         buildChunks();
         buildBVH();
+        return true;
+    }
+
+    // Topology-preserving multiresolution levels. Child vertices remember
+    // their parent interpolation and a displacement, so edits made at a coarse
+    // level propagate without discarding the fine sculpt detail.
+    bool addMultiresLevel(size_t maxTriangles=220000){
+        if(multiresLevels.empty()){
+            MultiresLevel base;
+            base.positions=positions;base.indices=indices;base.mask=mask;base.faceSets=faceSetIds;
+            multiresLevels.push_back(std::move(base));activeMultiresLevel=0;
+        }else{
+            if(activeMultiresLevel<0||static_cast<size_t>(activeMultiresLevel)>=multiresLevels.size())return false;
+            MultiresLevel& active=multiresLevels[static_cast<size_t>(activeMultiresLevel)];
+            active.positions=positions;active.indices=indices;active.mask=mask;active.faceSets=faceSetIds;
+            multiresLevels.resize(static_cast<size_t>(activeMultiresLevel)+1);
+        }
+        if(multiresLevels.size()>=5||positions.empty()||indices.empty()||
+           indices.size()/3>maxTriangles/4||positions.size()>60000)return false;
+        const size_t triangleCount=indices.size()/3;
+        if(faceSetIds.size()!=triangleCount)faceSetIds.assign(triangleCount,1u);
+        MultiresLevel child;
+        child.positions=positions;
+        child.mask=mask.size()==positions.size()?mask:std::vector<float>(positions.size(),0.0f);
+        child.parentA.resize(positions.size());child.parentB.resize(positions.size());
+        std::iota(child.parentA.begin(),child.parentA.end(),0u);
+        child.parentB=child.parentA;
+        child.positions.reserve(positions.size()+indices.size()/2);
+        child.mask.reserve(child.positions.capacity());
+        child.parentA.reserve(child.positions.capacity());child.parentB.reserve(child.positions.capacity());
+        std::unordered_map<uint64_t,uint32_t> edgeVertices;edgeVertices.reserve(indices.size());
+        auto midpoint=[&](uint32_t a,uint32_t b)->uint32_t{
+            const uint64_t key=edgeKey(a,b);
+            auto found=edgeVertices.find(key);if(found!=edgeVertices.end())return found->second;
+            const uint32_t id=static_cast<uint32_t>(child.positions.size());
+            child.positions.push_back((positions[a]+positions[b])*0.5f);
+            child.mask.push_back((child.mask[a]+child.mask[b])*0.5f);
+            child.parentA.push_back(a);child.parentB.push_back(b);
+            edgeVertices.emplace(key,id);return id;
+        };
+        child.indices.reserve(indices.size()*4);child.faceSets.reserve(triangleCount*4);
+        for(size_t i=0;i+2<indices.size();i+=3){
+            const uint32_t a=indices[i],b=indices[i+1],c=indices[i+2];
+            if(a>=positions.size()||b>=positions.size()||c>=positions.size())return false;
+            const uint32_t ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
+            child.indices.insert(child.indices.end(),{a,ab,ca,ab,b,bc,ca,bc,c,ab,bc,ca});
+            const uint32_t setId=faceSetIds[i/3];
+            child.faceSets.insert(child.faceSets.end(),{setId,setId,setId,setId});
+        }
+        if(child.positions.size()>180000||child.indices.size()/3>maxTriangles)return false;
+        child.detail.assign(child.positions.size(),Vec3());
+        child.maskDetail.assign(child.positions.size(),0.0f);
+        multiresLevels.push_back(std::move(child));
+        activeMultiresLevel=static_cast<int>(multiresLevels.size())-1;
+        const MultiresLevel& level=multiresLevels.back();
+        positions=level.positions;indices=level.indices;mask=level.mask;faceSetIds=level.faceSets;
+        recalculateNormals();buildAdjacency();buildChunks();buildBVH();
+        return true;
+    }
+
+    bool setMultiresLevel(int target){
+        if(multiresLevels.empty()||target<0||target>=static_cast<int>(multiresLevels.size()))return false;
+        if(target==activeMultiresLevel)return true;
+        MultiresLevel& active=multiresLevels[static_cast<size_t>(activeMultiresLevel)];
+        active.positions=positions;active.indices=indices;active.mask=mask;active.faceSets=faceSetIds;
+        while(activeMultiresLevel>target){
+            MultiresLevel& child=multiresLevels[static_cast<size_t>(activeMultiresLevel)];
+            MultiresLevel& parent=multiresLevels[static_cast<size_t>(activeMultiresLevel-1)];
+            if(child.parentA.size()!=child.positions.size()||child.parentB.size()!=child.positions.size()||
+               parent.positions.empty())return false;
+            const size_t parentCount=parent.positions.size();
+            for(size_t i=0;i<parentCount&&i<child.positions.size();++i){
+                parent.positions[i]=child.positions[i];
+                if(i<parent.mask.size()&&i<child.mask.size())parent.mask[i]=child.mask[i];
+            }
+            for(size_t i=0;i<child.positions.size();++i){
+                const uint32_t a=child.parentA[i],b=child.parentB[i];
+                if(a>=parent.positions.size()||b>=parent.positions.size())return false;
+                const Vec3 expected=(parent.positions[a]+parent.positions[b])*0.5f;
+                const float ma=a<parent.mask.size()?parent.mask[a]:0.0f;
+                const float mb=b<parent.mask.size()?parent.mask[b]:0.0f;
+                child.detail[i]=child.positions[i]-expected;
+                child.maskDetail[i]=(i<child.mask.size()?child.mask[i]:0.0f)-(ma+mb)*0.5f;
+            }
+            if(parent.faceSets.size()!=parent.indices.size()/3)
+                parent.faceSets.assign(parent.indices.size()/3,1u);
+            for(size_t tri=0;tri<parent.faceSets.size();++tri){
+                const size_t first=tri*4;
+                if(first<child.faceSets.size())parent.faceSets[tri]=child.faceSets[first];
+            }
+            --activeMultiresLevel;
+        }
+        while(activeMultiresLevel<target){
+            MultiresLevel& parent=multiresLevels[static_cast<size_t>(activeMultiresLevel)];
+            MultiresLevel& child=multiresLevels[static_cast<size_t>(activeMultiresLevel+1)];
+            if(child.parentA.size()!=child.positions.size()||child.parentB.size()!=child.positions.size()||
+               child.detail.size()!=child.positions.size())return false;
+            for(size_t i=0;i<child.positions.size();++i){
+                const uint32_t a=child.parentA[i],b=child.parentB[i];
+                if(a>=parent.positions.size()||b>=parent.positions.size())return false;
+                child.positions[i]=(parent.positions[a]+parent.positions[b])*0.5f+child.detail[i];
+                const float ma=a<parent.mask.size()?parent.mask[a]:0.0f;
+                const float mb=b<parent.mask.size()?parent.mask[b]:0.0f;
+                if(i<child.mask.size())child.mask[i]=std::clamp((ma+mb)*0.5f+
+                    (i<child.maskDetail.size()?child.maskDetail[i]:0.0f),0.0f,1.0f);
+            }
+            ++activeMultiresLevel;
+        }
+        const MultiresLevel& level=multiresLevels[static_cast<size_t>(activeMultiresLevel)];
+        positions=level.positions;indices=level.indices;mask=level.mask;faceSetIds=level.faceSets;
+        recalculateNormals();buildAdjacency();buildChunks();buildBVH();
         return true;
     }
 
