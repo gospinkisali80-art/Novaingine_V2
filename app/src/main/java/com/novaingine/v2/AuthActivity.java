@@ -87,43 +87,61 @@ public final class AuthActivity extends Activity {
         root.setClipChildren(false);
         root.setClipToPadding(false);
 
+        // Keep the emblem and all branding in one centered stack. The previous
+        // independent top/bottom offsets separated the logo from its title.
+        LinearLayout centerStage = new LinearLayout(this);
+        centerStage.setOrientation(LinearLayout.VERTICAL);
+        centerStage.setGravity(Gravity.CENTER_HORIZONTAL);
+        centerStage.setPadding(dp(14), dp(8), dp(14), dp(8));
+
+        FrameLayout emblemStage = new FrameLayout(this);
+        LinearLayout.LayoutParams emblemStageParams =
+                new LinearLayout.LayoutParams(dp(154), dp(154));
+        emblemStageParams.bottomMargin = dp(20);
+        centerStage.addView(emblemStage, emblemStageParams);
+
         View outerGlow = new View(this);
         GradientDrawable glow = new GradientDrawable();
         glow.setShape(GradientDrawable.OVAL);
         glow.setColor(0x2235CFFF);
         glow.setStroke(dp(2), 0x5535CFFF);
         outerGlow.setBackground(glow);
-        FrameLayout.LayoutParams glowP = new FrameLayout.LayoutParams(dp(190), dp(190), Gravity.CENTER);
-        glowP.bottomMargin = dp(105);
-        root.addView(outerGlow, glowP);
+        emblemStage.addView(outerGlow, new FrameLayout.LayoutParams(
+                dp(150), dp(150), Gravity.CENTER));
 
-        TextView emblem = text("N", 64, Color.WHITE, true);
+        TextView emblem = text("N", 82, Color.WHITE, true);
         emblem.setGravity(Gravity.CENTER);
-        emblem.setBackground(rounded(0xFF142A49, 30, cyan, 2));
+        emblem.setBackground(rounded(0xFF142A49, 32, cyan, 2));
         emblem.setElevation(dp(16));
-        FrameLayout.LayoutParams emblemP = new FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER);
-        emblemP.bottomMargin = dp(105);
-        root.addView(emblem, emblemP);
+        emblemStage.addView(emblem, new FrameLayout.LayoutParams(
+                dp(116), dp(116), Gravity.CENTER));
 
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setGravity(Gravity.CENTER);
-        TextView brand = text("NOVA ENGINE", 25, Color.WHITE, true);
-        brand.setLetterSpacing(0.16f);
-        TextView line = text("CONNECT YOU AND GAMES", 12, cyan, true);
+        TextView brand = text("NOVA ENGINE", 35, Color.WHITE, true);
+        brand.setGravity(Gravity.CENTER);
+        brand.setLetterSpacing(0.18f);
+        centerStage.addView(brand, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView line = text("CONNECT YOU AND GAMES", 13, cyan, true);
+        line.setGravity(Gravity.CENTER);
         line.setLetterSpacing(0.18f);
+        LinearLayout.LayoutParams lineParams =
+                new LinearLayout.LayoutParams(-2, -2);
+        lineParams.topMargin = dp(9);
+        centerStage.addView(line, lineParams);
+
         TextView creator = text("CREATED BY  M E S H", 11, 0xFF9AAAC5, true);
+        creator.setGravity(Gravity.CENTER);
         creator.setLetterSpacing(0.18f);
-        words.addView(brand);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.topMargin = dp(10);
-        words.addView(line, lp);
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
-        cp.topMargin = dp(38);
-        words.addView(creator, cp);
-        FrameLayout.LayoutParams wordsP = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
-        wordsP.topMargin = dp(160);
-        root.addView(words, wordsP);
+        LinearLayout.LayoutParams creatorParams =
+                new LinearLayout.LayoutParams(-2, -2);
+        creatorParams.topMargin = dp(25);
+        centerStage.addView(creator, creatorParams);
+
+        FrameLayout.LayoutParams centerParams =
+                new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        centerParams.leftMargin = dp(10);
+        centerParams.rightMargin = dp(10);
+        root.addView(centerStage, centerParams);
 
         TextView loading = text("INITIALIZING EXPERIENCE", 9, 0xFF7185A5, true);
         loading.setLetterSpacing(0.2f);
@@ -134,23 +152,29 @@ public final class AuthActivity extends Activity {
 
         View track = new View(this);
         track.setBackground(rounded(0xFF202B42, 8, 0, 0));
-        FrameLayout.LayoutParams trackP = new FrameLayout.LayoutParams(dp(180), dp(3), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams trackP = new FrameLayout.LayoutParams(
+                dp(180), dp(3), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         trackP.bottomMargin = dp(28);
         root.addView(track, trackP);
+
         View progress = new View(this);
         progress.setBackground(rounded(cyan, 8, 0, 0));
-        FrameLayout.LayoutParams progressP = new FrameLayout.LayoutParams(dp(24), dp(3), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams progressP = new FrameLayout.LayoutParams(
+                dp(24), dp(3), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         progressP.bottomMargin = dp(28);
         root.addView(progress, progressP);
 
         setContentView(root);
 
         AnimatorSet pulse = new AnimatorSet();
-        ObjectAnimator sx = ObjectAnimator.ofFloat(emblem, View.SCALE_X, 0.88f, 1.08f, 1f);
-        ObjectAnimator sy = ObjectAnimator.ofFloat(emblem, View.SCALE_Y, 0.88f, 1.08f, 1f);
+        ObjectAnimator sx = ObjectAnimator.ofFloat(emblem, View.SCALE_X, 0.90f, 1.08f, 1f);
+        ObjectAnimator sy = ObjectAnimator.ofFloat(emblem, View.SCALE_Y, 0.90f, 1.08f, 1f);
         ObjectAnimator rotate = ObjectAnimator.ofFloat(outerGlow, View.ROTATION, 0f, 180f);
         ObjectAnimator glowScale = ObjectAnimator.ofFloat(outerGlow, View.SCALE_X, 0.88f, 1.12f, 0.88f);
-        sx.setDuration(1500); sy.setDuration(1500); rotate.setDuration(2600); glowScale.setDuration(1900);
+        sx.setDuration(1500);
+        sy.setDuration(1500);
+        rotate.setDuration(2600);
+        glowScale.setDuration(1900);
         rotate.setRepeatCount(ObjectAnimator.INFINITE);
         glowScale.setRepeatCount(ObjectAnimator.INFINITE);
         pulse.playTogether(sx, sy, rotate, glowScale);
