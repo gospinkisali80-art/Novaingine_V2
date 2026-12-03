@@ -884,7 +884,7 @@ public final class MainActivity extends Activity
 
             new AlertDialog.Builder(this)
                     .setTitle(assetName + " MORPH TARGETS")
-                    .setItems(labels, (dialog, which) -> showMeshyMorphWeightEditor(targets.get(which)))
+                    .setItems(labels, (dialog, which) -> showMeshyMorphWeightEditor(assetIndex, targets.get(which)))
                     .setPositiveButton("DONE", null)
                     .show();
         });
@@ -904,7 +904,7 @@ public final class MainActivity extends Activity
         });
     }
 
-    private void showMeshyMorphWeightEditor(String targetRow) {
+    private void showMeshyMorphWeightEditor(int assetIndex, String targetRow) {
         String[] fields = targetRow.split("\\|", 5);
         int binding = glbInt(fields, 0, -1);
         int target = glbInt(fields, 1, -1);
