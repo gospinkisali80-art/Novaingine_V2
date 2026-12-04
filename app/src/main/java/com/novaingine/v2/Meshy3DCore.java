@@ -1387,7 +1387,7 @@ public final class Meshy3DCore {
             }
             for(Edge edge:edges){
                 int count=0,selectedFace=-1;
-                for(int fi:edge.faces)if(selectedIds.contains(fi)){count++;selectedFace=fi;}
+                for(int fi:edge.faces)if(selectedFaceIds.contains(fi)){count++;selectedFace=fi;}
                 if(count==1){
                     int[] direction=edgeDirectionOnFace(selectedFace,edge);
                     int a=direction[0],b=direction[1];
