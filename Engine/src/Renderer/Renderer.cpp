@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <unordered_set>
 
@@ -136,6 +137,7 @@ precision highp float;
 layout(location=0) in vec3 aPosition;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec2 aUV;
+layout(location=3) in vec2 aUV1;
 
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
@@ -144,6 +146,7 @@ uniform mat4 uLightViewProjection;
 out vec3 vWorldPosition;
 out vec3 vNormal;
 out vec2 vUV;
+out vec2 vUV1;
 out vec4 vShadowPosition;
 
 void main() {
@@ -151,6 +154,7 @@ void main() {
     vWorldPosition = world.xyz;
     vNormal = normalize(mat3(uModel) * aNormal);
     vUV = aUV;
+    vUV1 = aUV1;
     vShadowPosition = uLightViewProjection * world;
     gl_Position = uViewProjection * world;
 }
@@ -163,6 +167,7 @@ precision highp float;
 in vec3 vWorldPosition;
 in vec3 vNormal;
 in vec2 vUV;
+in vec2 vUV1;
 in vec4 vShadowPosition;
 
 uniform vec4 uColor;
@@ -189,10 +194,34 @@ uniform int uHasMetallicRoughnessMap;
 uniform int uHasEmissiveMap;
 uniform vec3 uEmissiveFactor;
 uniform float uNormalScale;
+uniform int uBaseColorTexCoord;
+uniform int uNormalTexCoord;
+uniform int uMetallicRoughnessTexCoord;
+uniform int uEmissiveTexCoord;
+uniform vec4 uBaseColorUvTransform;
+uniform vec4 uNormalUvTransform;
+uniform vec4 uMetallicRoughnessUvTransform;
+uniform vec4 uEmissiveUvTransform;
+uniform float uBaseColorUvRotation;
+uniform float uNormalUvRotation;
+uniform float uMetallicRoughnessUvRotation;
+uniform float uEmissiveUvRotation;
+uniform int uAlphaMode;
+uniform float uAlphaCutoff;
+uniform int uDoubleSided;
 
 out vec4 fragColor;
 
 const float PI = 3.14159265358979323846;
+
+vec2 materialUv(vec2 uv0, vec2 uv1, int setIndex, vec4 transform, float angle) {
+    vec2 uv = setIndex == 1 ? uv1 : uv0;
+    vec2 scaled = uv * transform.zw;
+    float c = cos(angle), s = sin(angle);
+    vec2 rotated = mat2(c, -s, s, c) * scaled;
+    return rotated + transform.xy;
+}
+
 
 float shadowAmount(vec4 position) {
     if (position.w <= 0.0) return 0.0;
@@ -265,18 +294,29 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
 }
 
 void main() {
+    vec2 baseUv = materialUv(vUV, vUV1, uBaseColorTexCoord,
+                             uBaseColorUvTransform, uBaseColorUvRotation);
+    vec2 normalUv = materialUv(vUV, vUV1, uNormalTexCoord,
+                               uNormalUvTransform, uNormalUvRotation);
+    vec2 mrUv = materialUv(vUV, vUV1, uMetallicRoughnessTexCoord,
+                           uMetallicRoughnessUvTransform, uMetallicRoughnessUvRotation);
+    vec2 emissiveUv = materialUv(vUV, vUV1, uEmissiveTexCoord,
+                                 uEmissiveUvTransform, uEmissiveUvRotation);
     vec4 baseSample = uHasBaseColorMap == 1
-            ? texture(uBaseColorMap, vUV) : vec4(1.0);
+            ? texture(uBaseColorMap, baseUv) : vec4(1.0);
+    float materialAlpha = uColor.a * baseSample.a;
+    if (uAlphaMode == 1 && materialAlpha < uAlphaCutoff) discard;
     vec4 mrSample = uHasMetallicRoughnessMap == 1
-            ? texture(uMetallicRoughnessMap, vUV) : vec4(1.0);
+            ? texture(uMetallicRoughnessMap, mrUv) : vec4(1.0);
     vec3 N = normalize(vNormal);
+    if (uDoubleSided == 1 && !gl_FrontFacing) N = -N;
     if (uHasNormalMap == 1) {
-        vec3 sampledNormal = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
+        vec3 sampledNormal = texture(uNormalMap, normalUv).xyz * 2.0 - 1.0;
         sampledNormal.xy *= uNormalScale;
         vec3 dp1 = dFdx(vWorldPosition);
         vec3 dp2 = dFdy(vWorldPosition);
-        vec2 duv1 = dFdx(vUV);
-        vec2 duv2 = dFdy(vUV);
+        vec2 duv1 = dFdx(normalUv);
+        vec2 duv2 = dFdy(normalUv);
         vec3 tangent = normalize(dp1 * duv2.y - dp2 * duv1.y);
         vec3 bitangent = normalize(-dp1 * duv2.x + dp2 * duv1.x);
         N = normalize(mat3(tangent, bitangent, N) * sampledNormal);
@@ -389,7 +429,7 @@ void main() {
 
     vec3 result = ambient + direct;
     vec3 emissiveSample = uHasEmissiveMap == 1
-            ? texture(uEmissiveMap, vUV).rgb : vec3(1.0);
+            ? texture(uEmissiveMap, emissiveUv).rgb : vec3(1.0);
     vec3 emissive = uEmissiveFactor *
             pow(clamp(emissiveSample, vec3(0.0), vec3(1.0)), vec3(2.2));
     result += emissive;
@@ -408,7 +448,7 @@ void main() {
     result = clamp(result, 0.0, 1.0);
     result = pow(result, vec3(1.0 / 2.2));
 
-    fragColor = vec4(result, uColor.a * baseSample.a);
+    fragColor = vec4(result, materialAlpha);
 }
 )";
 
@@ -1191,6 +1231,9 @@ void Renderer::bindObjectUniforms(
     );
     setFloatUniform(program, "uRoughness", object.material.roughness);
     setFloatUniform(program, "uMetallic", object.material.metallic);
+    setIntUniform(program, "uAlphaMode", static_cast<int>(object.material.alphaMode));
+    setFloatUniform(program, "uAlphaCutoff", object.material.alphaCutoff);
+    setIntUniform(program, "uDoubleSided", object.material.doubleSided ? 1 : 0);
 
     const auto textureSet = materialTextures_.find(object.id);
     const GPUMaterialTextures* maps = textureSet == materialTextures_.end()
@@ -1213,6 +1256,34 @@ void Renderer::bindObjectUniforms(
         glBindTexture(GL_TEXTURE_2D, textureIds[i]);
         setIntUniform(program, samplerNames[i], 2 + i);
         setIntUniform(program, enabledNames[i], textureIds[i] != 0 ? 1 : 0);
+    }
+    const TextureCoordinateSettings defaults;
+    const TextureCoordinateSettings* coords[4] = maps
+            ? maps->coordinates
+            : nullptr;
+    const TextureCoordinateSettings* mapCoords[4] = {
+        coords ? &coords[0] : &defaults, coords ? &coords[1] : &defaults,
+        coords ? &coords[2] : &defaults, coords ? &coords[3] : &defaults
+    };
+    const char* uvSetNames[4] = {
+        "uBaseColorTexCoord", "uNormalTexCoord",
+        "uMetallicRoughnessTexCoord", "uEmissiveTexCoord"
+    };
+    const char* uvTransformNames[4] = {
+        "uBaseColorUvTransform", "uNormalUvTransform",
+        "uMetallicRoughnessUvTransform", "uEmissiveUvTransform"
+    };
+    const char* uvRotationNames[4] = {
+        "uBaseColorUvRotation", "uNormalUvRotation",
+        "uMetallicRoughnessUvRotation", "uEmissiveUvRotation"
+    };
+    for (int i = 0; i < 4; ++i) {
+        const TextureCoordinateSettings& uv = *mapCoords[i];
+        setIntUniform(program, uvSetNames[i], std::clamp(uv.texCoord, 0, 1));
+        const GLint transformLocation = glGetUniformLocation(program.id(), uvTransformNames[i]);
+        if (transformLocation >= 0)
+            glUniform4f(transformLocation, uv.offsetX, uv.offsetY, uv.scaleX, uv.scaleY);
+        setFloatUniform(program, uvRotationNames[i], uv.rotation);
     }
     if (maps) {
         setVec3Uniform(program, "uEmissiveFactor",
@@ -1355,6 +1426,11 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
         2, 2, GL_FLOAT, GL_FALSE, sizeof(nova::Vertex),
         reinterpret_cast<void*>(offsetof(nova::Vertex, u))
     );
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(
+        3, 2, GL_FLOAT, GL_FALSE, sizeof(nova::Vertex),
+        reinterpret_cast<void*>(offsetof(nova::Vertex, u1))
+    );
 
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer.indexBuffer);
     glBufferData(
@@ -1416,23 +1492,76 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
     GPUMaterialTextures gpu;
     gpu.emissiveFactor = textures.emissiveFactor;
     gpu.normalScale = std::clamp(textures.normalScale, 0.0f, 2.0f);
+    gpu.samplers[0] = textures.baseColorSampler;
+    gpu.samplers[1] = textures.normalSampler;
+    gpu.samplers[2] = textures.metallicRoughnessSampler;
+    gpu.samplers[3] = textures.emissiveSampler;
+    gpu.coordinates[0] = textures.baseColorCoordinates;
+    gpu.coordinates[1] = textures.normalCoordinates;
+    gpu.coordinates[2] = textures.metallicRoughnessCoordinates;
+    gpu.coordinates[3] = textures.emissiveCoordinates;
 
-    auto upload = [](const TexturePixels& image, GLuint& texture) -> bool {
+    auto hasExtension = [](const char* extension) {
+        const char* all = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+        if (!all || !extension) return false;
+        const size_t n = std::strlen(extension);
+        const char* found = all;
+        while ((found = std::strstr(found, extension)) != nullptr) {
+            const bool left = found == all || found[-1] == ' ';
+            const bool right = found[n] == '\0' || found[n] == ' ';
+            if (left && right) return true;
+            found += n;
+        }
+        return false;
+    };
+
+    auto upload = [&](const TexturePixels& image,
+                      const TextureSamplerSettings& sampler,
+                      GLuint& texture) -> bool {
         if (!image.valid()) return true;
+        if (image.compressedInternalFormat == 0x93B0u ||
+            image.compressedInternalFormat == 0x93D0u) {
+            if (!hasExtension("GL_KHR_texture_compression_astc_ldr") &&
+                !hasExtension("GL_OES_texture_compression_astc")) return false;
+        }
         glGenTextures(1, &texture);
         if (texture == 0) return false;
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width, image.height,
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
-        glGenerateMipmap(GL_TEXTURE_2D);
+        GLint minFilter = sampler.minFilter;
+        const bool hasMipChain = image.compressedInternalFormat != 0
+                ? image.compressedLevels.size() > 1 : true;
+        if (!hasMipChain && (minFilter == 9984 || minFilter == 9985 ||
+                            minFilter == 9986 || minFilter == 9987))
+            minFilter = (minFilter == 9984 || minFilter == 9986) ? GL_NEAREST : GL_LINEAR;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+                sampler.magFilter == 9728 ? GL_NEAREST : GL_LINEAR);
+        auto validWrap = [](int value) {
+            return value == 33071 || value == 33648 || value == 10497;
+        };
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S,
+                validWrap(sampler.wrapS) ? sampler.wrapS : GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T,
+                validWrap(sampler.wrapT) ? sampler.wrapT : GL_REPEAT);
+        if (image.compressedInternalFormat != 0) {
+            for (size_t level = 0; level < image.compressedLevels.size(); ++level) {
+                const TextureMipLevel& mip = image.compressedLevels[level];
+                glCompressedTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(level),
+                        image.compressedInternalFormat, mip.width, mip.height, 0,
+                        static_cast<GLsizei>(mip.bytes.size()), mip.bytes.data());
+            }
+        } else {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width, image.height,
+                         0, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
+            if (minFilter == GL_NEAREST_MIPMAP_NEAREST ||
+                minFilter == GL_LINEAR_MIPMAP_NEAREST ||
+                minFilter == GL_NEAREST_MIPMAP_LINEAR ||
+                minFilter == GL_LINEAR_MIPMAP_LINEAR) glGenerateMipmap(GL_TEXTURE_2D);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        }
         const GLenum error = glGetError();
         glBindTexture(GL_TEXTURE_2D, 0);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         if (error != GL_NO_ERROR) {
             glDeleteTextures(1, &texture);
             texture = 0;
@@ -1441,19 +1570,21 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
         return true;
     };
 
-    if (!upload(textures.baseColor, gpu.baseColor) ||
-        !upload(textures.normal, gpu.normal) ||
-        !upload(textures.metallicRoughness, gpu.metallicRoughness) ||
-        !upload(textures.emissive, gpu.emissive)) {
-        if (gpu.baseColor) glDeleteTextures(1, &gpu.baseColor);
-        if (gpu.normal) glDeleteTextures(1, &gpu.normal);
-        if (gpu.metallicRoughness) glDeleteTextures(1, &gpu.metallicRoughness);
-        if (gpu.emissive) glDeleteTextures(1, &gpu.emissive);
+    if (!upload(textures.baseColor, gpu.samplers[0], gpu.baseColor) ||
+        !upload(textures.normal, gpu.samplers[1], gpu.normal) ||
+        !upload(textures.metallicRoughness, gpu.samplers[2], gpu.metallicRoughness) ||
+        !upload(textures.emissive, gpu.samplers[3], gpu.emissive)) {
+        GLuint cleanup[] = {gpu.baseColor, gpu.normal, gpu.metallicRoughness, gpu.emissive};
+        for (GLuint id : cleanup) if (id) glDeleteTextures(1, &id);
         return false;
     }
     releaseMaterialTextures(objectId);
-    gpu.memoryBytes = textures.baseColor.rgba.size() + textures.normal.rgba.size() +
-            textures.metallicRoughness.rgba.size() + textures.emissive.rgba.size();
+    gpu.memoryBytes = textures.baseColor.byteSize() + textures.normal.byteSize() +
+            textures.metallicRoughness.byteSize() + textures.emissive.byteSize();
+    statistics_.gpuMemoryBytes += gpu.memoryBytes;
+    materialTextures_[objectId] = gpu;
+    return true;
+}
     statistics_.gpuMemoryBytes += gpu.memoryBytes;
     materialTextures_[objectId] = gpu;
     return true;
@@ -1678,6 +1809,19 @@ void Renderer::renderObject(
     if (!object.visible) return;
     if (!ensureObjectGPU(object)) return;
 
+    const bool transparent = !selectionPass && !shadowPass &&
+            object.material.alphaMode == MaterialAlphaMode::Blend;
+    if (transparent) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+    } else {
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+    }
+    if (object.material.doubleSided) glDisable(GL_CULL_FACE);
+    else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+
     GPUBuffer& buffer = gpuBuffers_[object.id];
 
     if (shadowPass) {
@@ -1773,6 +1917,10 @@ void Renderer::renderObject(
     }
 
     glBindVertexArray(0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
 }
 
 void Renderer::renderAllObjects(
@@ -1787,10 +1935,27 @@ void Renderer::renderAllObjects(
             camera.viewMatrix());
     const rendering::Frustum frustum =
             rendering::Frustum::fromViewProjection(viewProjection);
-    for (const SceneObject& object : scene.getObjects()) {
+    std::vector<const SceneObject*> renderOrder;
+    renderOrder.reserve(scene.getObjects().size());
+    for (const SceneObject& object : scene.getObjects()) renderOrder.push_back(&object);
+    if (!selectionPass && !shadowPass) {
+        std::stable_sort(renderOrder.begin(), renderOrder.end(),
+                [&](const SceneObject* a, const SceneObject* b) {
+            const bool aBlend = a->material.alphaMode == MaterialAlphaMode::Blend;
+            const bool bBlend = b->material.alphaMode == MaterialAlphaMode::Blend;
+            if (aBlend != bBlend) return !aBlend;
+            if (!aBlend) return false;
+            const float da = length(a->transform.position - camera.position);
+            const float db = length(b->transform.position - camera.position);
+            return da > db;
+        });
+    }
+    for (const SceneObject* objectPointer : renderOrder) {
+        const SceneObject& object = *objectPointer;
         if (!object.visible) continue;
         if (selectionPass && object.id != scene.selectedId()) continue;
-        if (shadowPass && !object.castsShadow) continue;
+        if (shadowPass && (!object.castsShadow || object.material.alphaMode == MaterialAlphaMode::Blend)) continue;
+        if (selectionPass && object.material.alphaMode == MaterialAlphaMode::Blend) continue;
         selectMeshLOD(object, camera);
         if (!ensureObjectGPU(object)) continue;
 
