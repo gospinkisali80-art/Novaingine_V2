@@ -1010,14 +1010,11 @@ public final class ManualSculptWorkspace extends FrameLayout {
                     meshyViewport.setObjectTransformTool("Move".equals(item)?0:"Rotate".equals(item)?1:2);
                     status.setText("Modeling | "+item+" gizmo active — drag the X, Y or Z handle");
                 } else if ("Vertex".equalsIgnoreCase(item) || "Vertex Select".equalsIgnoreCase(item)) {
-                    meshyViewport.setMeshEditMode(true);meshyViewport.setSelectionMode("Vertex");
-                    status.setText("Modeling | Vertex selection | Tap vertices to select");
+                    setModelingSelectionMode("Vertex");
                 } else if ("Edge".equalsIgnoreCase(item) || "Edge Select".equalsIgnoreCase(item)) {
-                    meshyViewport.setMeshEditMode(true);meshyViewport.setSelectionMode("Edge");
-                    status.setText("Modeling | Edge selection | Tap edges to select");
+                    setModelingSelectionMode("Edge");
                 } else if ("Face".equalsIgnoreCase(item) || "Face Select".equalsIgnoreCase(item)) {
-                    meshyViewport.setMeshEditMode(true);meshyViewport.setSelectionMode("Face");
-                    status.setText("Modeling | Face selection | Tap faces to select");
+                    setModelingSelectionMode("Face");
                 } else if ("Select All".equals(item)) {
                     checkpointMeshEdit();meshyViewport.selectAllElements();
                     status.setText("Modeling | All " + meshyViewport.getSelectionMode().toLowerCase()
@@ -1185,8 +1182,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 else if ("Selection Mode".equals(item)) {
                     new android.app.AlertDialog.Builder(activity).setTitle("Selection Mode")
                             .setItems(new String[]{"Vertex","Edge","Face"},(d,w)->{
-                                String mode=new String[]{"Vertex","Edge","Face"}[w];meshyViewport.setSelectionMode(mode);
-                                status.setText("Modeling | "+mode+" selection mode");
+                                String mode=new String[]{"Vertex","Edge","Face"}[w];
+                                setModelingSelectionMode(mode);
                             }).show();
                 } else if ("Transform Orientation".equals(item)) showTransformOrientationDialog();
                 else if ("Pivot Point".equals(item)) showPivotPointDialog();
