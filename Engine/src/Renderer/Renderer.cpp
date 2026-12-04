@@ -1307,9 +1307,18 @@ bool Renderer::setMeshLODs(uint32_t objectId,
                 return a.switchDistance < b.switchDistance;
             });
     copy.front().switchDistance = 0.0f;
+    const size_t baseVertexCount = copy.front().mesh.vertexCount();
     for (const MeshLodLevel& level : copy) {
-        if (!std::isfinite(level.switchDistance) || level.switchDistance < 0.0f ||
-            !level.mesh.isValid()) return false;
+        if (!std::isfinite(level.switchDistance) || level.switchDistance < 0.0f)
+            return false;
+        if (level.triangleIndices.empty()) {
+            if (!level.mesh.isValid()) return false;
+        } else {
+            if (level.triangleIndices.size() < 3 || level.triangleIndices.size() % 3 != 0)
+                return false;
+            for (uint32_t index : level.triangleIndices)
+                if (index >= baseVertexCount) return false;
+        }
     }
     meshLods_[objectId] = std::move(copy);
     activeMeshLOD_[objectId] = 0;
@@ -1319,6 +1328,54 @@ bool Renderer::setMeshLODs(uint32_t objectId,
         return false;
     }
     return true;
+}
+
+bool Renderer::updateMeshLODs(uint32_t objectId,
+                              const std::vector<MeshLodLevel>& levels) {
+    if (objectId == 0 || levels.empty() || !levels.front().mesh.isValid())
+        return false;
+    std::vector<MeshLodLevel> copy = levels;
+    std::sort(copy.begin(), copy.end(),
+            [](const MeshLodLevel& a, const MeshLodLevel& b) {
+                return a.switchDistance < b.switchDistance;
+            });
+    copy.front().switchDistance = 0.0f;
+    const size_t baseVertexCount = copy.front().mesh.vertexCount();
+    for (const MeshLodLevel& level : copy) {
+        if (!std::isfinite(level.switchDistance) || level.switchDistance < 0.0f)
+            return false;
+        if (level.triangleIndices.empty()) {
+            if (!level.mesh.isValid() || level.mesh.vertexCount() != baseVertexCount)
+                return false;
+        } else {
+            if (level.triangleIndices.size() < 3 || level.triangleIndices.size() % 3 != 0)
+                return false;
+            for (uint32_t index : level.triangleIndices)
+                if (index >= baseVertexCount) return false;
+        }
+    }
+    size_t active = 0;
+    const auto previous = activeMeshLOD_.find(objectId);
+    if (previous != activeMeshLOD_.end())
+        active = std::min(previous->second, copy.size() - 1);
+    meshLods_[objectId] = std::move(copy);
+    activeMeshLOD_[objectId] = active;
+    const MeshLodLevel& level = meshLods_[objectId][active];
+    Mesh indexOnlyMesh;
+    const Mesh* selected = &level.mesh;
+    if (!level.triangleIndices.empty()) {
+        const auto& baseMesh = meshLods_[objectId].front().mesh;
+        indexOnlyMesh.setData(baseMesh.getVertices(), level.triangleIndices);
+        selected = &indexOnlyMesh;
+    }
+    if (!selected->isValid()) return false;
+    const auto gpu = gpuBuffers_.find(objectId);
+    if (gpu != gpuBuffers_.end() && gpu->second.valid &&
+        gpu->second.vertexCount == static_cast<GLsizei>(selected->vertexCount()) &&
+        gpu->second.indexCount == static_cast<GLsizei>(selected->indexCount())) {
+        return updateMeshVertices(objectId, *selected);
+    }
+    return uploadMesh(objectId, *selected);
 }
 
 void Renderer::selectMeshLOD(const SceneObject& object, const Camera& camera) {
@@ -1333,7 +1390,15 @@ void Renderer::selectMeshLOD(const SceneObject& object, const Camera& camera) {
     }
     const auto active = activeMeshLOD_.find(object.id);
     if (active != activeMeshLOD_.end() && active->second == desired) return;
-    if (uploadMesh(object.id, found->second[desired].mesh)) {
+    const MeshLodLevel& level = found->second[desired];
+    Mesh indexOnlyMesh;
+    const Mesh* selected = &level.mesh;
+    if (!level.triangleIndices.empty()) {
+        indexOnlyMesh.setData(found->second.front().mesh.getVertices(),
+                              level.triangleIndices);
+        selected = &indexOnlyMesh;
+    }
+    if (selected->isValid() && uploadMesh(object.id, *selected)) {
         activeMeshLOD_[object.id] = desired;
         ++statistics_.lodTransitions;
     }
@@ -1485,6 +1550,11 @@ bool Renderer::updateMeshVertices(uint32_t objectId,const Mesh& mesh) {
             static_cast<GLsizeiptr>(vertices.size()*sizeof(nova::Vertex)),
             vertices.data());
     glBindBuffer(GL_ARRAY_BUFFER,0);
+    if (mesh.getBounds().valid) {
+        buffer.localBoundsMinimum = mesh.getBounds().minimum;
+        buffer.localBoundsMaximum = mesh.getBounds().maximum;
+        buffer.hasBounds = true;
+    }
     return glGetError()==GL_NO_ERROR;
 }
 
