@@ -1579,10 +1579,93 @@ public final class Meshy3DCore {
         }else if(!sameTopology){faceUvs=null;islands.clear();}
         rebuildEdges();if(faceUvs!=null)rebuildIslands();revision++;
     }
+    /**
+     * Deep-copy this mesh without going through Android JSON serialization.
+     * Modifier evaluation, linked-data duplication and undo snapshots run on
+     * worker/unit-test paths where Android's stub org.json methods may not exist.
+     */
     public Meshy3DCore copy(){
         Meshy3DCore duplicate=new Meshy3DCore();
-        if(!duplicate.importState(exportState()))throw new IllegalStateException("Could not copy mesh datablock");
+        duplicate.vertices.clear();
+        for(float[] vertex:vertices)duplicate.vertices.add(vertex.clone());
+
+        duplicate.faces.clear();
+        for(Face face:faces){
+            Face copied=new Face(face.vertices.clone());
+            copied.selected=face.selected;
+            duplicate.faces.add(copied);
+        }
+
+        duplicate.sculptMask=sculptMask.clone();
+        duplicate.texturePixels=texturePixels==null?null:texturePixels.clone();
+        duplicate.textureWidth=textureWidth;
+        duplicate.textureHeight=textureHeight;
+        duplicate.textureColor=textureColor;
+        duplicate.brushRadius=brushRadius;
+        duplicate.brushOpacity=brushOpacity;
+        duplicate.baseColor=baseColor;
+        duplicate.metallic=metallic;
+        duplicate.roughness=roughness;
+        duplicate.selectMode=selectMode;
+        duplicate.seams.addAll(seams);
+        duplicate.pins.addAll(pins);
+        duplicate.faceUvs=copyFaceUvs();
+
+        duplicate.geometryNodes.clear();
+        copyNodes(geometryNodes,duplicate.geometryNodes);
+        duplicate.shaderNodes.clear();
+        copyNodes(shaderNodes,duplicate.shaderNodes);
+        duplicate.compositorNodes.clear();
+        copyNodes(compositorNodes,duplicate.compositorNodes);
+        duplicate.geometryLinks.clear();
+        copyLinks(geometryLinks,duplicate.geometryLinks);
+        duplicate.shaderLinks.clear();
+        copyLinks(shaderLinks,duplicate.shaderLinks);
+        duplicate.compositorLinks.clear();
+        copyLinks(compositorLinks,duplicate.compositorLinks);
+
+        duplicate.animation.clear();
+        for(AnimationChannel channel:animation.values()){
+            AnimationChannel copied=new AnimationChannel(channel.property);
+            for(Key key:channel.keys)copied.put(key.frame,key.value);
+            duplicate.animation.put(copied.property,copied);
+        }
+
+        duplicate.selectedVertices.clear();
+        duplicate.selectedVertices.or(selectedVertices);
+        duplicate.selectedFaces.clear();
+        duplicate.selectedFaces.or(selectedFaces);
+        duplicate.selectedEdges.clear();
+        duplicate.selectedEdges.or(selectedEdges);
+
+        duplicate.rebuildEdges();
+        // rebuildEdges recreates edge adjacency; restore exact component selection
+        // afterwards because it may derive edge selection from selected vertices.
+        duplicate.selectedVertices.clear();
+        duplicate.selectedVertices.or(selectedVertices);
+        duplicate.selectedFaces.clear();
+        duplicate.selectedFaces.or(selectedFaces);
+        duplicate.selectedEdges.clear();
+        duplicate.selectedEdges.or(selectedEdges);
+        for(int i=0;i<duplicate.faces.size();i++)
+            duplicate.faces.get(i).selected=duplicate.selectedFaces.get(i);
+
+        duplicate.rebuildIslands();
+        duplicate.selectedUvIsland=selectedUvIsland;
+        duplicate.revision=revision;
         return duplicate;
+    }
+
+    private static void copyNodes(ArrayList<Node> source,ArrayList<Node> destination){
+        for(Node node:source){
+            Node copy=new Node(node.type);
+            copy.x=node.x;copy.y=node.y;copy.z=node.z;copy.value=node.value;
+            destination.add(copy);
+        }
+    }
+
+    private static void copyLinks(ArrayList<int[]> source,ArrayList<int[]> destination){
+        for(int[] link:source)destination.add(link.clone());
     }
     public void selectNearestVertex(float x,float y,float cx,float cy,float unit,float yaw,float pitch,boolean additive){
         int best=-1;float bestD=Float.MAX_VALUE;
