@@ -16,6 +16,9 @@ inline void registerNovaEngineTypes(ReflectionRegistry&r){
  if(!r.find<SceneObjectLinkComponent>())r.registerType<SceneObjectLinkComponent>("SceneObjectLink").property("legacyId",&SceneObjectLinkComponent::legacyId).property("name",&SceneObjectLinkComponent::name).property("primitive",&SceneObjectLinkComponent::primitive).property("visible",&SceneObjectLinkComponent::visible).property("castsShadow",&SceneObjectLinkComponent::castsShadow).property("isStatic",&SceneObjectLinkComponent::isStatic).property("selected",&SceneObjectLinkComponent::selected);
  if(!r.find<TransformComponent>())r.registerType<TransformComponent>("TransformComponent").property("value",&TransformComponent::value);
  if(!r.find<MaterialComponent>())r.registerType<MaterialComponent>("MaterialComponent").property("color",&MaterialComponent::color).property("material",&MaterialComponent::material);
- if(!r.find<MeshComponent>())r.registerType<MeshComponent>("MeshComponent").property("sourceObjectId",&MeshComponent::sourceObjectId).property("customGeometry",&MeshComponent::customGeometry).readOnlyProperty<std::size_t>("vertexCount",[](const MeshComponent&m){return m.vertexCount;}).readOnlyProperty<std::size_t>("indexCount",[](const MeshComponent&m){return m.indexCount;});
+ if(!r.find<MeshResourceHandle>())r.registerType<MeshResourceHandle>("MeshResourceHandle").property("assetId",&MeshResourceHandle::assetId);
+ if(!r.find<MeshComponent>())r.registerType<MeshComponent>("MeshComponent").property("resource",&MeshComponent::resource).property("customGeometry",&MeshComponent::customGeometry).readOnlyProperty<std::size_t>("vertexCount",[](const MeshComponent&m){return m.vertexCount;}).readOnlyProperty<std::size_t>("indexCount",[](const MeshComponent&m){return m.indexCount;});
+ if(!r.find<CameraComponent>())r.registerType<CameraComponent>("CameraComponent").property("value",&CameraComponent::value).property("active",&CameraComponent::active);
+ if(!r.find<HierarchyComponent>())r.registerType<HierarchyComponent>("HierarchyComponent").property("parent",&HierarchyComponent::parent).property("children",&HierarchyComponent::children);
 }
 } // namespace nova::core
