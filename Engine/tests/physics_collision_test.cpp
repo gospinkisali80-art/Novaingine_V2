@@ -16,7 +16,7 @@ int main() {
             Sphere{Vec3(1.5f, 0, 0), 1.0f});
     assert(sphereHit.hit);
     assert(near(sphereHit.penetration, 0.5f));
-    assert(sphereHit.normal.x > 0.99f);
+    assert(sphereHit.normal.x < -0.99f);
 
     const Contact sphereMiss = sphereSphere(
             Sphere{Vec3(0, 0, 0), 0.5f},
