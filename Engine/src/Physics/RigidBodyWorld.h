@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../Scene/Scene.h"
+#include "../Geometry/Mesh.h"
 #include "PhysicsCollision.h"
 
 namespace nova {
@@ -17,6 +18,7 @@ namespace nova {
 // independent of rendering and can be tested on desktop CI without GLES.
 class RigidBodyWorld {
 public:
+    using MeshMap = std::unordered_map<uint32_t, Mesh>;
     static constexpr float FIXED_STEP = 1.0f / 60.0f;
     static constexpr float GRAVITY = 9.81f;
     static constexpr int MAX_SUBSTEPS = 8;
@@ -33,6 +35,23 @@ public:
     struct Aabb {
         Vec3 minimum;
         Vec3 maximum;
+    };
+
+    struct Collider {
+        physics::ColliderType type = physics::ColliderType::Box;
+        float radius = 0.5f;
+        float halfHeight = 0.5f;
+    };
+
+    struct DistanceConstraint {
+        uint32_t bodyA = 0;
+        uint32_t bodyB = 0;
+        Vec3 localAnchorA;
+        Vec3 localAnchorB;
+        float restLength = 1.0f;
+        float stiffness = 0.85f;
+        float damping = 0.08f;
+        bool enabled = true;
     };
 
     void reset() {
@@ -353,12 +372,12 @@ private:
                               y ? localMeshBounds.maximum.y : localMeshBounds.minimum.y,
                               z ? localMeshBounds.maximum.z : localMeshBounds.minimum.z);
             const Vec3 world = meshWorldPoint(meshObject, corner);
-            meshBounds.min.x = std::min(meshBounds.min.x, world.x);
-            meshBounds.min.y = std::min(meshBounds.min.y, world.y);
-            meshBounds.min.z = std::min(meshBounds.min.z, world.z);
-            meshBounds.max.x = std::max(meshBounds.max.x, world.x);
-            meshBounds.max.y = std::max(meshBounds.max.y, world.y);
-            meshBounds.max.z = std::max(meshBounds.max.z, world.z);
+            meshBounds.minimum.x = std::min(meshBounds.minimum.x, world.x);
+            meshBounds.minimum.y = std::min(meshBounds.minimum.y, world.y);
+            meshBounds.minimum.z = std::min(meshBounds.minimum.z, world.z);
+            meshBounds.maximum.x = std::max(meshBounds.maximum.x, world.x);
+            meshBounds.maximum.y = std::max(meshBounds.maximum.y, world.y);
+            meshBounds.maximum.z = std::max(meshBounds.maximum.z, world.z);
         }
         Vec3 bodyMinimum, bodyMaximum;
         if (collider.type == physics::ColliderType::Capsule) {
