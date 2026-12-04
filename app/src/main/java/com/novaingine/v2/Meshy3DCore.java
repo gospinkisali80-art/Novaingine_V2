@@ -803,6 +803,125 @@ public final class Meshy3DCore {
             for(int i=0;i<4;i++)result.add(new Face(v[i],m[i],center,m[(i+3)%4]));
         }faces.clear();faces.addAll(result);rebuildEdges();revision++;
     }
+    /**
+     * Splits visible polygon faces where a projected knife segment crosses them.
+     * projectedVertices contains one screen-space XY pair per mesh vertex. The
+     * face visibility mask prevents the same screen-space stroke from cutting
+     * hidden back-side polygons. Shared edge intersections are welded by edge ID.
+     *
+     * @return number of polygon faces actually split.
+     */
+    public int knifeCutProjectedSegment(float[][] projectedVertices, boolean[] visibleFaces,
+                                        float x1,float y1,float x2,float y2) {
+        if(projectedVertices==null||projectedVertices.length!=vertices.size()
+                ||visibleFaces==null||visibleFaces.length!=faces.size()
+                ||!Float.isFinite(x1)||!Float.isFinite(y1)
+                ||!Float.isFinite(x2)||!Float.isFinite(y2)
+                ||Math.hypot(x2-x1,y2-y1)<1.0e-4f)return 0;
+
+        HashMap<Long,Integer> cutVertexByEdge=new HashMap<>();
+        HashMap<Long,Float> cutParameterByEdge=new HashMap<>();
+        ArrayList<Face> rebuilt=new ArrayList<>(faces.size()+4);
+        int splitCount=0;
+        for(int faceIndex=0;faceIndex<faces.size();faceIndex++){
+            Face face=faces.get(faceIndex);
+            int[] polygon=face.vertices;
+            if(!visibleFaces[faceIndex]||polygon.length<3){
+                rebuilt.add(face);
+                continue;
+            }
+            ArrayList<Integer> hitEdges=new ArrayList<>(2);
+            ArrayList<Float> hitParameters=new ArrayList<>(2);
+            for(int edgeIndex=0;edgeIndex<polygon.length;edgeIndex++){
+                int a=polygon[edgeIndex],b=polygon[(edgeIndex+1)%polygon.length];
+                float[] pa=projectedVertices[a],pb=projectedVertices[b];
+                float sx=x2-x1,sy=y2-y1,ex=pb[0]-pa[0],ey=pb[1]-pa[1];
+                float denominator=sx*ey-sy*ex;
+                if(Math.abs(denominator)<1.0e-6f)continue;
+                float qx=pa[0]-x1,qy=pa[1]-y1;
+                float strokeT=(qx*ey-qy*ex)/denominator;
+                float edgeT=(qx*sy-qy*sx)/denominator;
+                if(strokeT<=1.0e-4f||strokeT>=0.9999f
+                        ||edgeT< -1.0e-4f||edgeT>1.0001f)continue;
+                float clamped=Math.max(0f,Math.min(1f,edgeT));
+                int existing=-1;
+                if(clamped<=1.0e-4f)existing=a;
+                else if(clamped>=0.9999f)existing=b;
+                if(existing<0){
+                    long key=edgeKey(a,b);
+                    Integer cached=cutVertexByEdge.get(key);
+                    if(cached==null){
+                        float[] va=vertices.get(a),vb=vertices.get(b);
+                        cached=vertices.size();
+                        vertices.add(new float[]{
+                                va[0]+(vb[0]-va[0])*clamped,
+                                va[1]+(vb[1]-va[1])*clamped,
+                                va[2]+(vb[2]-va[2])*clamped});
+                        cutVertexByEdge.put(key,cached);
+                        cutParameterByEdge.put(key,clamped);
+                    }
+                    existing=cached;
+                }
+                if(!hitEdges.contains(edgeIndex)){
+                    hitEdges.add(edgeIndex);
+                    hitParameters.add((float)existing);
+                }
+            }
+            if(hitEdges.size()!=2){
+                rebuilt.add(face);
+                continue;
+            }
+            // Insert each cut vertex between its crossed edge's endpoints.
+            int[] hitVertex={Math.round(hitParameters.get(0)),Math.round(hitParameters.get(1))};
+            ArrayList<Integer> expanded=new ArrayList<>(polygon.length+2);
+            int hitPositionA=-1,hitPositionB=-1;
+            for(int edgeIndex=0;edgeIndex<polygon.length;edgeIndex++){
+                expanded.add(polygon[edgeIndex]);
+                for(int h=0;h<2;h++)if(hitEdges.get(h)==edgeIndex){
+                    int cutId=hitVertex[h];
+                    if(cutId!=polygon[edgeIndex]&&cutId!=polygon[(edgeIndex+1)%polygon.length])
+                        expanded.add(cutId);
+                    int position=expanded.size()-1;
+                    if(h==0)hitPositionA=position;else hitPositionB=position;
+                }
+            }
+            if(hitPositionA<0||hitPositionB<0||hitPositionA==hitPositionB){
+                rebuilt.add(face);
+                continue;
+            }
+            ArrayList<Integer> first=new ArrayList<>(),second=new ArrayList<>();
+            for(int i=hitPositionA;;i=(i+1)%expanded.size()){
+                first.add(expanded.get(i));
+                if(i==hitPositionB)break;
+                if(first.size()>expanded.size()+1)break;
+            }
+            for(int i=hitPositionB;;i=(i+1)%expanded.size()){
+                second.add(expanded.get(i));
+                if(i==hitPositionA)break;
+                if(second.size()>expanded.size()+1)break;
+            }
+            if(first.size()<3||second.size()<3){
+                rebuilt.add(face);
+                continue;
+            }
+            int[] firstIds=first.stream().mapToInt(Integer::intValue).toArray();
+            int[] secondIds=second.stream().mapToInt(Integer::intValue).toArray();
+            rebuilt.add(new Face(firstIds));
+            rebuilt.add(new Face(secondIds));
+            splitCount++;
+        }
+        if(splitCount>0){
+            faces.clear();faces.addAll(rebuilt);
+            faceUvs=null;islands.clear();selectedUvIsland=-1;
+            clearSelection();rebuildEdges();revision++;
+        }else{
+            // Remove unused knife vertices created while checking faces that did
+            // not produce a valid split. They are the tail appended in this pass.
+            while(vertices.size()>projectedVertices.length)vertices.remove(vertices.size()-1);
+        }
+        return splitCount;
+    }
+
     public void insetSelected(float amount){
         if(selectedFaces.isEmpty())return;
         amount=Math.max(0.001f,Math.min(0.95f,amount));
