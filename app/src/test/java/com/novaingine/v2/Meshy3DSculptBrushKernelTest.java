@@ -11,7 +11,7 @@ public class Meshy3DSculptBrushKernelTest {
     private static boolean apply(int brush,float[] position,float[] mask,boolean boundary) {
         float[] normal={0f,0f,1f};
         float[] average={0.12f,0.07f,0.18f};
-        float[] planePoint={0f,0f,0f};
+        float[] planePoint=brush==21?new float[]{0f,0f,1f}:new float[]{0f,0f,0f};
         float[] planeNormal={0f,0f,1f};
         float[] drag={0.16f,0.09f,0.02f};
         float[] toward={-0.08f,0.10f,0f};
