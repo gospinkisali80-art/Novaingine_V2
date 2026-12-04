@@ -1,0 +1,50 @@
+package com.novaingine.v2;
+
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public class Meshy3DCoreExtrudeTest {
+    private static boolean anyVertexMoved(float[][] before, float[][] after) {
+        if (before.length != after.length) return true;
+        for (int i = 0; i < before.length; i++) {
+            for (int axis = 0; axis < 3; axis++) {
+                if (Math.abs(before[i][axis] - after[i][axis]) > 1.0e-5f) return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void extrudesSingleSelectedFaceAndBuildsSideWalls() {
+        Meshy3DCore core = new Meshy3DCore();
+        int beforeVertices = core.getVertexCount();
+        int beforeFaces = core.getFaceCount();
+        float[][] before = core.copyVertices();
+
+        core.selectFace(0, false);
+        core.extrudeSelected(0.25f);
+
+        assertTrue("Face extrusion should duplicate the selected face vertices",
+                core.getVertexCount() > beforeVertices);
+        assertTrue("Face extrusion should create a cap and side walls",
+                core.getFaceCount() > beforeFaces);
+        assertTrue("Extrusion should move mesh vertices",
+                anyVertexMoved(before, core.copyVertices()));
+    }
+
+    @Test
+    public void fullMeshExtrusionDoesNotReturnWhenClosedFaceNormalsCancel() {
+        Meshy3DCore core = new Meshy3DCore();
+        float[][] before = core.copyVertices();
+
+        // This mirrors Meshy3D's Edit Mode default: all faces selected.
+        core.selectAll();
+        core.extrudeSelected(0.20f);
+
+        assertTrue("Full-mesh extrusion should offset the selected shell",
+                anyVertexMoved(before, core.copyVertices()));
+        assertEquals("Shell offset should preserve the original topology",
+                before.length, core.getVertexCount());
+    }
+}
