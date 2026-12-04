@@ -1174,6 +1174,11 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 } else if ("Subdivide".equals(item)) {
                     checkpointMeshEdit();meshyViewport.subdivideSelected();
                     status.setText("Modeling | Mesh subdivided");
+                } else if ("Connect".equals(item) || "Connect Selected Vertices".equals(item)) {
+                    checkpointMeshEdit();
+                    int connected=meshyViewport.connectSelectedVertices();
+                    if(connected>0)status.setText("Modeling | Connected selected vertices across "+connected+" face(s)");
+                    else Toast.makeText(activity,"Connect needs two non-adjacent selected vertices on the same face.",Toast.LENGTH_LONG).show();
                 } else if ("Dissolve Edges".equals(item) || "Dissolve Edge".equals(item)) {
                     checkpointMeshEdit();meshyViewport.dissolveSelectedEdges();
                     status.setText("Modeling | Selected shared edge dissolved");
@@ -3811,7 +3816,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 tools = new String[]{"Select", "Select Box", "Move", "Rotate", "Scale", "Add Cube", "Duplicate",
                         "Duplicate Linked", "Delete Object", "Rename Object", "Apply Rotation & Scale",
                         "Vertex", "Edge", "Face", "Extrude", "Inset", "Bevel", "Knife", "Loop Cut", "Plane Cut",
-                        "Bisect", "Bridge", "Fill", "Subdivide", "Merge", "Dissolve", "Separate"};
+                        "Bisect", "Bridge", "Fill", "Connect", "Subdivide", "Merge", "Dissolve", "Separate"};
                 leftTitle = "Modeling Tools";
                 leftItems = new String[]{
                         "OBJECT MODE", "Select", "Select Box", "Add Menu", "Add → Mesh", "Add Camera", "Add Light", "Add Empty", "Add Cube",
@@ -3831,7 +3836,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         "Extrude Along Normals", "Extrude Individual Faces", "Inset Faces", "Inset Individual Faces",
                         "Bevel Edges", "Bevel Vertices", "Knife", "Loop Cut", "Plane Cut", "Bisect", "Poly Build", "Bridge Edge Loops", "Spin",
                         "Screw", "Fill", "Grid Fill", "Bridge", "TOPOLOGY", "Subdivide", "Un-Subdivide",
-                        "Merge by Distance", "Dissolve Edges", "Dissolve Faces", "Limited Dissolve",
+                        "Merge by Distance", "Connect Selected Vertices", "Dissolve Edges", "Dissolve Faces", "Limited Dissolve",
                         "Delete Vertices", "Delete Edges", "Delete Faces", "Separate Selection", "Split",
                         "Rip", "Decimate", "MESH CLEANUP", "Recalculate Normals", "Flip Normals",
                         "Degenerate Dissolve", "Make Planar", "Smooth Vertices", "Randomize",
