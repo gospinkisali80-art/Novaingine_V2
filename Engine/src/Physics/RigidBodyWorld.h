@@ -694,7 +694,7 @@ private:
             if (collider.type == physics::ColliderType::Capsule)
                 radius += collider.halfHeight * scale.y;
             else if (collider.type == physics::ColliderType::Box)
-                radius = length(Vec3(scale.x * 0.5f, scale.y * 0.5f, scale.z * 0.5f));
+                radius = 0.5f * std::min(scale.x, std::min(scale.y, scale.z));
             radius = std::max(radius, 0.01f);
             const Vec3 end = dynamicObject->transform.position;
             physics::SweptHit earliest;
@@ -774,7 +774,7 @@ private:
             if (colliderA.type == physics::ColliderType::Capsule)
                 radiusA += colliderA.halfHeight * scaleA.y;
             else if (colliderA.type == physics::ColliderType::Box)
-                radiusA = length(Vec3(scaleA.x*0.5f, scaleA.y*0.5f, scaleA.z*0.5f));
+                radiusA = 0.5f * std::min(scaleA.x, std::min(scaleA.y, scaleA.z));
             radiusA = std::max(radiusA, 0.01f);
             for (size_t j = i + 1; j < dynamicObjects.size(); ++j) {
                 SceneObject& b = *dynamicObjects[j];
@@ -788,7 +788,7 @@ private:
                 if (colliderB.type == physics::ColliderType::Capsule)
                     radiusB += colliderB.halfHeight * scaleB.y;
                 else if (colliderB.type == physics::ColliderType::Box)
-                    radiusB = length(Vec3(scaleB.x*0.5f, scaleB.y*0.5f, scaleB.z*0.5f));
+                    radiusB = 0.5f * std::min(scaleB.x, std::min(scaleB.y, scaleB.z));
                 radiusB = std::max(radiusB, 0.01f);
                 const auto hit = physics::sweptSphereSphere(
                         physics::Sphere{previousA->second, radiusA}, a.transform.position,
