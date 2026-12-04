@@ -852,7 +852,35 @@ public final class Meshy3DCore {
                 for(int axis=0;axis<3;axis++)direction[axis]+=fn[axis];
             }
             float length=(float)Math.sqrt(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]);
-            if(length<1e-6f)return;
+            if(length<1e-6f){
+                // Entering Edit Mode selects the full mesh by default. On a closed
+                // mesh the sum of all face normals cancels to zero, which used to
+                // make Extrude silently return without changing anything.
+                // Treat full-mesh extrusion as a normal-directed shell offset.
+                if(selectedFaceIds.size()==faces.size()){
+                    float[][] vertexNormals=calculateNormals();
+                    float[] center={0f,0f,0f};
+                    for(int id:verts)for(int axis=0;axis<3;axis++)
+                        center[axis]+=vertices.get(id)[axis]/Math.max(1,verts.size());
+                    for(int id:verts){
+                        float[] n=vertexNormals[id];
+                        float nLength=(float)Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+                        if(nLength<1e-6f){
+                            float[] p=vertices.get(id);
+                            n=new float[]{p[0]-center[0],p[1]-center[1],p[2]-center[2]};
+                            nLength=(float)Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+                        }
+                        if(nLength<1e-6f)continue;
+                        float[] p=vertices.get(id);
+                        p[0]+=n[0]/nLength*distance;
+                        p[1]+=n[1]/nLength*distance;
+                        p[2]+=n[2]/nLength*distance;
+                    }
+                    revision++;
+                    return;
+                }
+                return;
+            }
             for(int axis=0;axis<3;axis++)direction[axis]/=length;
             for(int id:verts){
                 float[] p=vertices.get(id);int next=vertices.size();
