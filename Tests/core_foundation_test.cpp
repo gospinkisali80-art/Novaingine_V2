@@ -1,6 +1,7 @@
 #include "Core/Engine.h"
 #include "Core/NativeTypeRegistration.h"
 #include "Scene/SceneCompatibilitySubsystem.h"
+
 #include <any>
 #include <cassert>
 #include <cmath>
@@ -8,39 +9,179 @@
 #include <memory>
 #include <string_view>
 #include <unordered_map>
-struct TestEvent{int value=0;};
-class TestSubsystem final:public nova::core::ISubsystem{
- int&updates_;int&shutdowns_;
-public:TestSubsystem(int&u,int&s):updates_(u),shutdowns_(s){}
- std::string_view name()const noexcept override{return "TestSubsystem";}
- bool initialize(nova::core::SubsystemContext&c)override{auto e=c.world.create();c.world.emplace<nova::core::TransformComponent>(e);return c.reflection.find<nova::Camera>()!=nullptr;}
- void update(float dt)override{assert(dt>=0&&dt<=0.25f);++updates_;}
- void shutdown()noexcept override{++shutdowns_;}
+
+struct TestEvent { int value = 0; };
+
+class TestSubsystem final : public nova::core::ISubsystem {
+    int& updates_;
+    int& shutdowns_;
+public:
+    TestSubsystem(int& updates, int& shutdowns) : updates_(updates), shutdowns_(shutdowns) {}
+    std::string_view name() const noexcept override { return "TestSubsystem"; }
+    bool initialize(nova::core::SubsystemContext& context) override {
+        auto entity = context.world.create();
+        context.world.emplace<nova::core::TransformComponent>(entity);
+        return context.reflection.find<nova::Camera>() != nullptr;
+    }
+    void update(float dt) override {
+        assert(dt >= 0.0f && dt <= 0.25f);
+        ++updates_;
+    }
+    void shutdown() noexcept override { ++shutdowns_; }
 };
-static void testReflection(){
- nova::core::ReflectionRegistry r;nova::core::registerNovaEngineTypes(r);
- assert(r.find<nova::Transform>()&&r.find<nova::Mesh>()&&r.find<nova::Material>()&&r.find<nova::Camera>());
- nova::Transform t;auto*p=r.find<nova::Transform>()->findProperty("position");assert(p&&p->set(&t,std::any(nova::Vec3(1,2,3)))&&t.position.x==1.0f);
- nova::Mesh m;auto*c=r.find<nova::Mesh>()->findProperty("vertexCount");assert(c&&c->isReadOnly()&&std::any_cast<std::size_t>(c->get(&m))==0U);
+
+static nova::Mesh makeTriangleMesh() {
+    nova::Mesh mesh;
+    mesh.addVertex(nova::Vertex(nova::Vec3(0,0,0), nova::Vec3(0,1,0), 0,0));
+    mesh.addVertex(nova::Vertex(nova::Vec3(1,0,0), nova::Vec3(0,1,0), 1,0));
+    mesh.addVertex(nova::Vertex(nova::Vec3(0,1,0), nova::Vec3(0,1,0), 0,1));
+    mesh.addTriangle(0,1,2);
+    return mesh;
 }
-static void testSceneAdapter(){
- nova::Scene s;nova::Transform t;auto id=s.addObject("Adapter Cube",nova::PrimitiveType::Cube,t,nova::Color(.2f,.4f,.6f,1));
- std::unordered_map<std::uint32_t,nova::Mesh>meshes;nova::Mesh m;
- m.addVertex(nova::Vertex(nova::Vec3(0,0,0),nova::Vec3(0,1,0),0,0));m.addVertex(nova::Vertex(nova::Vec3(1,0,0),nova::Vec3(0,1,0),1,0));m.addVertex(nova::Vertex(nova::Vec3(0,1,0),nova::Vec3(0,1,0),0,1));m.addTriangle(0,1,2);meshes.emplace(id,m);
- nova::core::World w;nova::core::SceneCompatibilityAdapter a;auto first=a.synchronize(s,meshes,w);assert(first.created==1&&first.updated==1);
- auto e=a.entityForLegacyId(id);assert(w.valid(e)&&w.get<nova::core::TransformComponent>(e)&&w.get<nova::core::MeshComponent>(e)->customGeometry&&w.get<nova::core::MeshComponent>(e)->vertexCount==3);
- auto same=a.synchronize(s,meshes,w);assert(same.unchanged==1&&same.updated==0);
- nova::Transform moved=t;moved.position.x=5;assert(s.setTransform(id,moved));auto changed=a.synchronize(s,meshes,w);assert(changed.updated==1&&w.get<nova::core::TransformComponent>(e)->value.position.x==5);
- assert(s.removeObject(id));auto removed=a.synchronize(s,meshes,w);assert(removed.removed==1&&!w.valid(e));
+
+static void testReflection() {
+    nova::core::ReflectionRegistry registry;
+    nova::core::registerNovaEngineTypes(registry);
+    assert(registry.find<nova::Transform>());
+    assert(registry.find<nova::Mesh>());
+    assert(registry.find<nova::Material>());
+    assert(registry.find<nova::Camera>());
+    assert(registry.find<nova::core::CameraComponent>());
+    assert(registry.find<nova::core::HierarchyComponent>());
+
+    nova::Transform transform;
+    const auto* position = registry.find<nova::Transform>()->findProperty("position");
+    assert(position && position->set(&transform, std::any(nova::Vec3(1,2,3))));
+    assert(transform.position.x == 1.0f);
+
+    nova::Mesh mesh;
+    const auto* count = registry.find<nova::Mesh>()->findProperty("vertexCount");
+    assert(count && count->isReadOnly());
+    assert(std::any_cast<std::size_t>(count->get(&mesh)) == 0U);
 }
-static void testEventsAndJobs(){
- nova::core::EventBus events;int received=0;auto token=events.subscribe<TestEvent>([&](const TestEvent&e){received+=e.value;});events.publish(TestEvent{5});assert(received==5&&events.unsubscribe<TestEvent>(token));events.publish(TestEvent{10});assert(received==5);
- nova::core::JobSystem jobs;assert(jobs.start(2));auto result=jobs.submit([]{return 42;});assert(result.get()==42);jobs.stop();assert(!jobs.running());
+
+static void testSceneEcsBridge() {
+    nova::Scene scene;
+    nova::Transform transform;
+    const std::uint32_t parentId = scene.addObject(
+        "Parent", nova::PrimitiveType::Cube, transform, nova::Color(0.2f,0.4f,0.6f,1.0f));
+    const std::uint32_t childId = scene.addObject(
+        "Child", nova::PrimitiveType::Cube, transform, nova::Color(0.8f,0.3f,0.1f,1.0f));
+
+    std::unordered_map<std::uint32_t, nova::Mesh> meshes;
+    meshes.emplace(childId, makeTriangleMesh());
+    nova::Camera camera;
+    nova::core::World world;
+    nova::core::SceneCompatibilityAdapter adapter;
+
+    const auto initial = adapter.synchronize(scene, meshes, camera, world);
+    assert(initial.created == 2 && initial.updated == 2);
+    const auto parent = adapter.entityForLegacyId(parentId);
+    const auto child = adapter.entityForLegacyId(childId);
+    assert(world.valid(parent) && world.valid(child));
+    assert(world.get<nova::core::TransformComponent>(parent));
+    assert(world.get<nova::core::MaterialComponent>(parent));
+    assert(world.get<nova::core::MeshComponent>(child)->customGeometry);
+    assert(adapter.resolveMesh(child, world, meshes) == &meshes.at(childId));
+
+    const auto noChanges = adapter.synchronize(scene, meshes, camera, world);
+    assert(noChanges.unchanged == 2);
+
+    // Editor-style ECS Transform mutation must flow back into the legacy scene.
+    auto* childTransform = world.get<nova::core::TransformComponent>(child);
+    assert(childTransform);
+    childTransform->value.position = nova::Vec3(5,6,7);
+    adapter.synchronize(scene, meshes, camera, world);
+    assert(scene.find(childId)->transform.position.x == 5.0f);
+    assert(scene.find(childId)->transform.position.y == 6.0f);
+
+    // Material component edits must update the material data used by the renderer.
+    auto* childMaterial = world.get<nova::core::MaterialComponent>(child);
+    assert(childMaterial);
+    childMaterial->color.r = 0.15f;
+    childMaterial->material.roughness = 0.22f;
+    childMaterial->material.metallic = 0.75f;
+    adapter.synchronize(scene, meshes, camera, world);
+    assert(std::fabs(scene.find(childId)->color.r - 0.15f) < 0.0001f);
+    assert(std::fabs(scene.find(childId)->material.roughness - 0.22f) < 0.0001f);
+    assert(std::fabs(scene.find(childId)->material.metallic - 0.75f) < 0.0001f);
+
+    // Legacy editor operations still mirror into ECS.
+    nova::Transform legacyMoved = transform;
+    legacyMoved.position.x = -4.0f;
+    assert(scene.setTransform(parentId, legacyMoved));
+    adapter.synchronize(scene, meshes, camera, world);
+    assert(world.get<nova::core::TransformComponent>(parent)->value.position.x == -4.0f);
+
+    // Hierarchy links are generational, reciprocal and reject cycles.
+    assert(adapter.setParent(world, child, parent));
+    assert(world.get<nova::core::HierarchyComponent>(child)->parent == parent);
+    const auto* parentHierarchy = world.get<nova::core::HierarchyComponent>(parent);
+    assert(parentHierarchy && parentHierarchy->children.size() == 1);
+    assert(!adapter.setParent(world, parent, child));
+
+    // The renderer snapshot is generated from ECS component data, preserving legacy IDs and order.
+    nova::Scene renderScene;
+    assert(adapter.buildRenderScene(world, renderScene));
+    assert(renderScene.objectCount() == 2);
+    assert(renderScene.find(childId)->transform.position.x == 5.0f);
+    assert(renderScene.find(childId)->material.roughness == 0.22f);
+    assert(renderScene.selectedId() == scene.selectedId());
+
+    // Camera edits made through the CameraComponent are propagated to the active camera.
+    auto* cameraComponent = world.get<nova::core::CameraComponent>(adapter.cameraEntity());
+    assert(cameraComponent && cameraComponent->active);
+    cameraComponent->value.yaw = 37.0f;
+    adapter.synchronize(scene, meshes, camera, world);
+    assert(std::fabs(camera.yaw - 37.0f) < 0.0001f);
+
+    // Removing an object invalidates its entity and releases hierarchy links.
+    assert(scene.removeObject(parentId));
+    const auto removed = adapter.synchronize(scene, meshes, camera, world);
+    assert(removed.removed == 1 && !world.valid(parent));
+    assert(world.get<nova::core::HierarchyComponent>(child)->parent == nova::core::Entity{});
+    assert(adapter.resolveMesh(child, world, meshes) == &meshes.at(childId));
 }
-static void testEngine(){
- nova::core::Engine e;nova::core::registerNovaEngineTypes(e.reflection());int updates=0,stops=0;
- assert(e.registerSubsystem(std::make_unique<TestSubsystem>(updates,stops)));assert(!e.registerSubsystem(std::make_unique<TestSubsystem>(updates,stops)));
- assert(e.initialize(2)&&e.world().entityCount()==1);assert(e.update(.016f)&&updates==1);assert(!e.update(std::nanf("")));
- e.shutdown();assert(e.state()==nova::core::EngineState::Stopped&&e.world().entityCount()==0&&stops==1);
+
+static void testEventsAndJobs() {
+    nova::core::EventBus events;
+    int received = 0;
+    const auto token = events.subscribe<TestEvent>(
+        [&](const TestEvent& event) { received += event.value; });
+    events.publish(TestEvent{5});
+    assert(received == 5 && events.unsubscribe<TestEvent>(token));
+    events.publish(TestEvent{10});
+    assert(received == 5);
+
+    nova::core::JobSystem jobs;
+    assert(jobs.start(2));
+    auto future = jobs.submit([] { return 42; });
+    assert(future.get() == 42);
+    jobs.stop();
+    assert(!jobs.running());
 }
-int main(){testReflection();testSceneAdapter();testEventsAndJobs();testEngine();std::cout<<"Novaingine core architecture integration tests passed\n";return 0;}
+
+static void testEngineLifecycle() {
+    nova::core::Engine engine;
+    nova::core::registerNovaEngineTypes(engine.reflection());
+    int updates = 0;
+    int shutdowns = 0;
+    assert(engine.registerSubsystem(std::make_unique<TestSubsystem>(updates, shutdowns)));
+    assert(!engine.registerSubsystem(std::make_unique<TestSubsystem>(updates, shutdowns)));
+    assert(engine.initialize(2));
+    assert(engine.world().entityCount() == 1);
+    assert(engine.update(0.016f) && updates == 1);
+    assert(!engine.update(std::nanf("")));
+    engine.shutdown();
+    assert(engine.state() == nova::core::EngineState::Stopped);
+    assert(engine.world().entityCount() == 0 && shutdowns == 1);
+}
+
+int main() {
+    testReflection();
+    testSceneEcsBridge();
+    testEventsAndJobs();
+    testEngineLifecycle();
+    std::cout << "Novaingine ECS integration tests passed\n";
+    return 0;
+}
