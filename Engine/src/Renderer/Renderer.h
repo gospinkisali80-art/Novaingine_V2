@@ -50,8 +50,14 @@ struct RendererStatistics {
     uint32_t visibleObjects = 0;
     uint32_t shadowDrawCalls = 0;
     uint32_t culledObjects = 0;
+    uint32_t lodTransitions = 0;
 
     uint64_t gpuMemoryBytes = 0;
+};
+
+struct MeshLodLevel {
+    float switchDistance = 0.0f;
+    Mesh mesh;
 };
 
 struct GPUBuffer {
@@ -125,6 +131,7 @@ public:
     void endFrame();
 
     bool uploadMesh(uint32_t objectId, const Mesh& mesh);
+    bool setMeshLODs(uint32_t objectId, const std::vector<MeshLodLevel>& levels);
     bool updateMeshVertices(uint32_t objectId, const Mesh& mesh);
     bool uploadMaterialTextures(uint32_t objectId, const MaterialTextureSet& textures);
     void releaseMaterialTextures(uint32_t objectId);
@@ -233,6 +240,8 @@ private:
         const SceneObject& object
     );
 
+    void selectMeshLOD(const SceneObject& object, const Camera& camera);
+
     void releaseGPUBuffer(
         GPUBuffer& buffer
     );
@@ -294,6 +303,8 @@ private:
     };
 
     std::unordered_map<uint32_t, GPUBuffer> gpuBuffers_;
+    std::unordered_map<uint32_t, std::vector<MeshLodLevel>> meshLods_;
+    std::unordered_map<uint32_t, size_t> activeMeshLOD_;
     std::unordered_map<uint32_t, GPUMaterialTextures> materialTextures_;
 
     ShaderProgram sceneProgram_;
