@@ -3374,6 +3374,30 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptTerrain(
     return changed ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jfloatArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetRendererMetrics(
+    JNIEnv* env, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    const RendererStatistics& stats = gRenderer.statistics();
+    const jfloat values[11] = {
+        stats.fps,
+        stats.frameTimeMs,
+        stats.cpuRenderTimeMs,
+        stats.shadowPassTimeMs,
+        stats.scenePassTimeMs,
+        static_cast<jfloat>(stats.visibleObjects),
+        static_cast<jfloat>(stats.culledObjects),
+        static_cast<jfloat>(stats.lodTransitions),
+        static_cast<jfloat>(stats.drawCalls),
+        static_cast<jfloat>(stats.triangles),
+        static_cast<jfloat>(stats.gpuMemoryBytes) / (1024.0f * 1024.0f)
+    };
+    jfloatArray result = env->NewFloatArray(11);
+    if (result) env->SetFloatArrayRegion(result, 0, 11, values);
+    return result;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeGetFps(
     JNIEnv*,
