@@ -284,13 +284,22 @@ public:
         const float dz = wish.z * speed * dt;
         float foot = camera.position.y - PLAYER_HEIGHT;
 
-        const float nextX = camera.position.x + dx;
-        if (!hasWallCollision(scene, customMeshes, nextX, foot, camera.position.z))
-            camera.position.x = nextX;
+        // Sweep the player in short horizontal increments so thin imported
+        // walls cannot be skipped in one low-frame-rate movement update.
+        const float maxStep = PLAYER_RADIUS * 0.5f;
+        const int movementSteps = std::max(1, static_cast<int>(std::ceil(
+                std::max(std::fabs(dx), std::fabs(dz)) / maxStep)));
+        const float stepX = dx / static_cast<float>(movementSteps);
+        const float stepZ = dz / static_cast<float>(movementSteps);
+        for (int step = 0; step < movementSteps; ++step) {
+            const float nextX = camera.position.x + stepX;
+            if (!hasWallCollision(scene, customMeshes, nextX, foot, camera.position.z))
+                camera.position.x = nextX;
 
-        const float nextZ = camera.position.z + dz;
-        if (!hasWallCollision(scene, customMeshes, camera.position.x, foot, nextZ))
-            camera.position.z = nextZ;
+            const float nextZ = camera.position.z + stepZ;
+            if (!hasWallCollision(scene, customMeshes, camera.position.x, foot, nextZ))
+                camera.position.z = nextZ;
+        }
 
         const float oldFoot = foot;
         verticalVelocity -= GRAVITY * dt;
