@@ -1281,6 +1281,7 @@ public final class Meshy3DViewport extends View {
     public void extrudeSelected(float amount){document.extrudeSelected(amount);syncViewportFromCore();}
     public void extrudeSelectedAlongNormals(float amount,boolean individual){document.extrudeSelectedAlongNormals(amount,individual);syncViewportFromCore();}
     public void mergeSelected(float distance){document.mergeSelectedByDistance(distance);syncViewportFromCore();}
+    public int connectSelectedVertices(){int count=document.connectSelectedVertices();if(count>0)syncViewportFromCore();return count;}
     public void dissolveSelectedEdges(){document.dissolveSelectedEdges();syncViewportFromCore();}
     public void triangulateSelectedFaces(){document.triangulateSelectedFaces();syncViewportFromCore();}
     public void recalculateNormals(){document.recalculateNormals();syncViewportFromCore();}
