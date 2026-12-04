@@ -860,6 +860,42 @@ public final class Meshy3DCore {
         }faces.clear();faces.addAll(result);rebuildEdges();revision++;
     }
     /**
+     * Linear sculpt tessellation: splits every polygon into quads without
+     * smoothing or shrinking the source shape. This gives thumb brushes enough
+     * vertices to deform even a basic 8-vertex cube or a low-poly imported GLB.
+     */
+    public void subdivideForSculpt() {
+        if(faces.isEmpty()||vertices.isEmpty())return;
+        HashMap<Long,Integer> midpoint=new HashMap<>();
+        ArrayList<Face> result=new ArrayList<>();
+        for(Face face:faces){
+            int[] polygon=face.vertices;
+            if(polygon==null||polygon.length<3)continue;
+            int count=polygon.length;
+            int[] mids=new int[count];
+            for(int i=0;i<count;i++){
+                int a=polygon[i],b=polygon[(i+1)%count];
+                long key=edgeKey(a,b);
+                Integer id=midpoint.get(key);
+                if(id==null){
+                    float[] p=vertices.get(a),q=vertices.get(b);
+                    id=vertices.size();
+                    vertices.add(new float[]{(p[0]+q[0])*.5f,(p[1]+q[1])*.5f,(p[2]+q[2])*.5f});
+                    midpoint.put(key,id);
+                }
+                mids[i]=id;
+            }
+            float[] center=new float[3];
+            for(int id:polygon)for(int axis=0;axis<3;axis++)center[axis]+=vertices.get(id)[axis]/count;
+            int centerId=vertices.size();vertices.add(center);
+            for(int i=0;i<count;i++)
+                result.add(new Face(polygon[i],mids[i],centerId,mids[(i+count-1)%count]));
+        }
+        faces.clear();faces.addAll(result);
+        clearSelection();rebuildEdges();revision++;
+    }
+
+    /**
      * Splits visible polygon faces where a projected knife segment crosses them.
      * projectedVertices contains one screen-space XY pair per mesh vertex. The
      * face visibility mask prevents the same screen-space stroke from cutting
