@@ -61,6 +61,9 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -pedantic Engine/tests/gltf_node_transform_test.cpp -o "$RUNNER_TEMP/gltf_node_transform_test"
           "$RUNNER_TEMP/gltf_node_transform_test"
 
+          g++ -std=c++17 -Wall -Wextra -pedantic Engine/tests/gltf_deformation_test.cpp -o "$RUNNER_TEMP/gltf_deformation_test"
+          "$RUNNER_TEMP/gltf_deformation_test"
+
       - name: Run regression tests and build debug APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug
 
