@@ -470,6 +470,7 @@ public final class MainActivity extends Activity
         });
         addDrawerItem("Selected Object Physics", "Set the selected actor to STATIC or DYNAMIC for Play Mode", this::showSelectedObjectPhysicsDialog);
         addDrawerItem("Selected Object Collider", "Choose box, sphere, capsule or imported triangle mesh collision", this::showSelectedObjectColliderDialog);
+        addDrawerItem("GLB Animation Diagnostics", "Validate loaded skeletons, morph targets and animation clips", this::showGlbAnimationDiagnostics);
         addDrawerItem("Reset Scene", "Restore the default arena", () -> {
             engineSurface.resetScene();
             closeToolsDrawer();
@@ -590,6 +591,19 @@ public final class MainActivity extends Activity
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void showGlbAnimationDiagnostics() {
+        engineSurface.getGlbAnimationDiagnostics(report -> {
+            String text = report == null || report.length == 0
+                    ? "No diagnostics returned." : android.text.TextUtils.join("\n\n", report);
+            new AlertDialog.Builder(this)
+                    .setTitle("GLB Animation Validation")
+                    .setMessage(text)
+                    .setPositiveButton("OK", null)
+                    .show();
+        });
+        closeToolsDrawer();
     }
 
     private void showSelectedObjectColliderDialog() {
