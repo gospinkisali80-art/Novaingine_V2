@@ -75,6 +75,32 @@ int main() {
     assert(length(separation) < 2.2f);
     constrained.clearConstraints();
 
+    // A dynamic sphere must collide with the actual triangles of a static
+    // imported-mesh collider, not only with its bounding box.
+    Scene meshScene;
+    Transform meshTransform;
+    const uint32_t meshId = meshScene.addObject(
+            "Imported Collision Mesh", PrimitiveType::Cube, meshTransform, Color());
+    std::vector<Vertex> floorVertices{
+        Vertex(Vec3(-5.0f, 0.0f, -5.0f), Vec3(0, 1, 0), 0, 0),
+        Vertex(Vec3(5.0f, 0.0f, -5.0f), Vec3(0, 1, 0), 1, 0),
+        Vertex(Vec3(0.0f, 0.0f, 5.0f), Vec3(0, 1, 0), 0.5f, 1)
+    };
+    Mesh triangleFloor(std::move(floorVertices), {0, 1, 2});
+    RigidBodyWorld::MeshMap collisionMeshes;
+    collisionMeshes.emplace(meshId, triangleFloor);
+    Transform sphereTransform;
+    sphereTransform.position = Vec3(0.0f, 2.0f, 0.0f);
+    const uint32_t sphereId = meshScene.addObject(
+            "Mesh Test Sphere", PrimitiveType::Sphere, sphereTransform, Color());
+    meshScene.find(sphereId)->isStatic = false;
+    RigidBodyWorld meshPhysics;
+    assert(meshPhysics.setCollider(meshId, nova::physics::ColliderType::TriangleMesh));
+    assert(meshPhysics.setCollider(sphereId, nova::physics::ColliderType::Sphere, 0.5f));
+    for (int frame = 0; frame < 150; ++frame)
+        meshPhysics.step(meshScene, collisionMeshes, 1.0f / 60.0f);
+    assert(near(meshScene.find(sphereId)->transform.position.y, 0.5f, 0.08f));
+
     const auto bounds = RigidBodyWorld::worldBounds(*box);
     assert(bounds.maximum.y > bounds.minimum.y);
     assert(!physics.setBodyProperties(boxId, -1.0f, 0.2f, 0.4f));
