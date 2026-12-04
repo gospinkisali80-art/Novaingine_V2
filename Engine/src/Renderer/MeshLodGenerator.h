@@ -59,7 +59,7 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
     clusters.reserve(vertices.size());
     accumulated.reserve(vertices.size());
 
-    const float uvCell = 0.0025f;
+    const float uvCell = std::max(cellSize, 0.001f);
     for (size_t i = 0; i < vertices.size(); ++i) {
         const Vertex& vertex = vertices[i];
         const QuantizedVertexKey key{
@@ -120,7 +120,6 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
 
     Mesh result;
     result.setData(std::move(outputVertices), std::move(outputIndices));
-    if (result.isValid()) result.recalculateNormals();
     return result;
 }
 
