@@ -367,6 +367,67 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+
+    public void voxelRemeshSculptMesh(int resolution, java.util.function.IntConsumer callback) {
+        int safeResolution = Math.max(24, Math.min(96, resolution));
+        queueEvent(() -> {
+            int result = NativeBridge.nativeVoxelRemeshSculptMesh(safeResolution);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void setDynamicTopologyOptions(boolean enabled, float detail) {
+        float safeDetail = Math.max(0.06f, Math.min(0.75f, detail));
+        queueEvent(() -> NativeBridge.nativeSetDynamicTopologyOptions(enabled, safeDetail));
+    }
+
+    public void addMultiresLevel(java.util.function.IntConsumer callback) {
+        queueEvent(() -> {
+            int result = NativeBridge.nativeAddMultiresLevel();
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void setMultiresLevel(int level, java.util.function.IntConsumer callback) {
+        int safeLevel = Math.max(0, Math.min(4, level));
+        queueEvent(() -> {
+            int result = NativeBridge.nativeSetMultiresLevel(safeLevel);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void getMultiresLevel(java.util.function.IntConsumer callback) {
+        queueEvent(() -> {
+            int result = NativeBridge.nativeGetMultiresLevel();
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void createFaceSet(java.util.function.IntConsumer callback) {
+        queueEvent(() -> {
+            int result = NativeBridge.nativeCreateFaceSet();
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
+    public void setFaceSetPaintMode(boolean enabled) {
+        queueEvent(() -> NativeBridge.nativeSetFaceSetPaintMode(enabled));
+    }
+
+    public void setFaceSetOverlay(boolean enabled) {
+        queueEvent(() -> NativeBridge.nativeSetFaceSetOverlay(enabled));
+    }
+
+    public void applySculptMaskOperation(int operation, float strength,
+                                         java.util.function.IntConsumer callback) {
+        int safeOperation = Math.max(0, Math.min(5, operation));
+        float safeStrength = Math.max(0.0f, Math.min(1.0f, strength));
+        queueEvent(() -> {
+            int result = NativeBridge.nativeApplySculptMaskOperation(safeOperation, safeStrength);
+            if (callback != null) post(() -> callback.accept(result));
+        });
+    }
+
     public void sculptSelectedMesh(float x, float y, float z, float radius, float strength, int mode, boolean symmetry, java.util.function.IntConsumer callback) {
         queueEvent(() -> {
             int result = NativeBridge.nativeSculptSelectedMesh(x, y, z, radius, strength, mode, symmetry);
