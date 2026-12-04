@@ -2598,6 +2598,10 @@ public final class Meshy3DViewport extends View {
 
     /** Rebuilds the active object's mesh as a closed voxel surface, preserving its object transform and material. */
     public int voxelRemeshActiveMesh(int resolution) {
+        // Sculpt strokes live in the viewport arrays until they are synchronized.
+        // Commit them before reading the active object's mesh, or dynamic remesh
+        // would silently rebuild the pre-stroke GLB and discard the sculpt result.
+        syncCoreFromViewport();
         Meshy3DObjectScene.Object3D active=objectScene.getActiveObject();
         if(active==null||active.mesh==null)throw new IllegalStateException("Select a mesh object before voxel remeshing.");
         Meshy3DSculptRemesher.Result result=Meshy3DSculptRemesher.remesh(
