@@ -2844,6 +2844,30 @@ public final class Meshy3DViewport extends View {
         return result;
     }
 
+    private boolean[] buildSculptBoundaryVertices() {
+        boolean[] boundary=new boolean[vertices.length];
+        java.util.HashMap<Long,Integer> edgeUse=new java.util.HashMap<>();
+        for(int[] face:faces){
+            if(face==null||face.length<3)continue;
+            for(int j=0;j<face.length;j++){
+                int a=face[j],b=face[(j+1)%face.length];
+                if(a<0||b<0||a>=vertices.length||b>=vertices.length||a==b)continue;
+                int lo=Math.min(a,b),hi=Math.max(a,b);
+                long key=(((long)lo)<<32)|(hi&0xffffffffL);
+                Integer count=edgeUse.get(key);
+                edgeUse.put(key,count==null?1:count+1);
+            }
+        }
+        for(java.util.Map.Entry<Long,Integer> entry:edgeUse.entrySet()){
+            if(entry.getValue()!=1)continue;
+            long key=entry.getKey();
+            int a=(int)(key>>>32),b=(int)key;
+            if(a>=0&&a<boundary.length)boundary[a]=true;
+            if(b>=0&&b<boundary.length)boundary[b]=true;
+        }
+        return boundary;
+    }
+
     private Meshy3DObjectScene.Object3D activeSculptObject() {
         Meshy3DObjectScene.Object3D active = objectScene.getObject(objectSceneActiveId);
         if (active == null) active = objectScene.getActiveObject();
@@ -2961,19 +2985,25 @@ public final class Meshy3DViewport extends View {
         if(strokeAdjacency==null||strokeAdjacency.length!=vertices.length)
             strokeAdjacency=buildSculptAdjacency();
         float[] dragWorld=cameraVectorToWorld(dragX/unit,-dragY/unit,0);
+        float[] towardCenterWorld=cameraVectorToWorld(-0f-dx/unit,dy/unit,0);
+        float[] radialWorld=cameraVectorToWorld(dx/unit,-dy/unit,0);
         float sign=sculptSubtract?-1f:1f;
-        boolean needsNeighborAverage=sculptBrush==1||sculptBrush==16||sculptBrush==19||sculptBrush==24;
+        boolean needsNeighborAverage=sculptBrush==1||sculptBrush==16
+                ||sculptBrush==19||sculptBrush==24;
         float[][] neighborAverage=needsNeighborAverage?new float[vertices.length][3]:null;
         if(needsNeighborAverage){
-            // Compute the entire one-ring field before moving any vertices. This
-            // avoids vertex-order bias and gives Smooth/Relax a stable Jacobi step.
+            // Jacobi snapshot: all averages are computed before any vertex moves.
             for(int i=0;i<vertices.length;i++){
                 int[] ring=strokeAdjacency[i];float sx=0,sy=0,sz=0;
                 for(int id:ring){float[] p=worldVertices[id];sx+=p[0];sy+=p[1];sz+=p[2];}
-                if(ring.length>0){neighborAverage[i][0]=sx/ring.length;neighborAverage[i][1]=sy/ring.length;neighborAverage[i][2]=sz/ring.length;}
-                else System.arraycopy(vertices[i],0,neighborAverage[i],0,3);
+                if(ring.length>0){
+                    neighborAverage[i][0]=sx/ring.length;
+                    neighborAverage[i][1]=sy/ring.length;
+                    neighborAverage[i][2]=sz/ring.length;
+                } else System.arraycopy(worldVertices[i],0,neighborAverage[i],0,3);
             }
         }
+        boolean[] boundaryVertices=sculptBrush==18?buildSculptBoundaryVertices():null;
         for(int i=0;i<vertices.length;i++){
             float[] v=worldVertices[i],normal=normals[i];
             float[] screen=project(v[0],v[1],v[2],cx,cy,unit);
@@ -3002,100 +3032,18 @@ public final class Meshy3DViewport extends View {
             float mask=i<vertexMask.length?Math.max(0,Math.min(1,vertexMask[i])):0;
             float weight=falloff*(sculptBrush==11?mask:1-mask);
             if(weight<=0.0001f)continue;
-            float strength=amount*weight*effectiveStrength;
-            float nx=normal[0],ny=normal[1],nz=normal[2];
+            float effectiveInfluence=weight*effectiveStrength;
+            float amount=worldRadius*.32f*effectiveInfluence;
             float planeDistance=(v[0]-strokePlanePoint[0])*strokePlaneNormal[0]
                     +(v[1]-strokePlanePoint[1])*strokePlaneNormal[1]
                     +(v[2]-strokePlanePoint[2])*strokePlaneNormal[2];
-            int[] adjacent=strokeAdjacency[i];
-            float ax=needsNeighborAverage?neighborAverage[i][0]:v[0];
-            float ay=needsNeighborAverage?neighborAverage[i][1]:v[1];
-            float az=needsNeighborAverage?neighborAverage[i][2]:v[2];
-            switch(sculptBrush){
-                case 0: // Draw: displacement along the averaged surface normal.
-                    v[0]+=nx*strength*sign;v[1]+=ny*strength*sign;v[2]+=nz*strength*sign;break;
-                case 1: // Smooth: local one-ring Laplacian relaxation.
-                case 19: // Slide Relax: relax while preserving most normal displacement.
-                case 24: // Simplify: stronger local relaxation.
-                    if(adjacent.length>0){
-                        float blend=(sculptBrush==24?.42f:sculptBrush==19?.18f:.30f)*weight*effectiveStrength;
-                        float ox=ax-v[0],oy=ay-v[1],oz=az-v[2];
-                        if(sculptBrush==19){float dot=ox*nx+oy*ny+oz*nz;ox-=nx*dot;oy-=ny*dot;oz-=nz*dot;}
-                        v[0]+=ox*blend;v[1]+=oy*blend;v[2]+=oz*blend;
-                    }break;
-                case 2: // Grab: drag the patch in the view plane.
-                case 14: // Elastic Deform: softer, spring-like grab.
-                case 15: // Snake Hook: drag plus normal extension.
-                case 16: // Thumb: directional push and smear.
-                case 17: // Pose: rotate the local patch around the stroke center.
-                case 23: // Nudge: stroke-direction translation.
-                    float factor=sculptBrush==14?.55f:sculptBrush==16?.65f:sculptBrush==23?.8f:1f;
-                    if(sculptBrush==17){
-                        float angle=(dragX-dragY)*.003f*effectiveStrength*weight;
-                        float ox=v[0]-strokePlanePoint[0],oy=v[1]-strokePlanePoint[1],oz=v[2]-strokePlanePoint[2];
-                        float axr=strokePlaneNormal[0],ayr=strokePlaneNormal[1],azr=strokePlaneNormal[2];
-                        float co=(float)Math.cos(angle),si=(float)Math.sin(angle);
-                        float dot=axr*ox+ayr*oy+azr*oz;
-                        float crossX=ayr*oz-azr*oy,crossY=azr*ox-axr*oz,crossZ=axr*oy-ayr*ox;
-                        v[0]=strokePlanePoint[0]+ox*co+crossX*si+axr*dot*(1-co);
-                        v[1]=strokePlanePoint[1]+oy*co+crossY*si+ayr*dot*(1-co);
-                        v[2]=strokePlanePoint[2]+oz*co+crossZ*si+azr*dot*(1-co);
-                    }else{
-                        v[0]+=dragWorld[0]*factor*weight*effectiveStrength;
-                        v[1]+=dragWorld[1]*factor*weight*effectiveStrength;
-                        v[2]+=dragWorld[2]*factor*weight*effectiveStrength;
-                        if(sculptBrush==14){v[0]+=nx*strength*.22f;v[1]+=ny*strength*.22f;v[2]+=nz*strength*.22f;}
-                        if(sculptBrush==15){v[0]+=nx*strength*.9f;v[1]+=ny*strength*.9f;v[2]+=nz*strength*.9f;}
-                        if(sculptBrush==16&&adjacent.length>0){v[0]+=(ax-v[0])*.08f*weight*effectiveStrength;v[1]+=(ay-v[1])*.08f*weight*effectiveStrength;v[2]+=(az-v[2])*.08f*weight*effectiveStrength;}
-                    }break;
-                case 3: // Inflate: normal displacement with a slightly expanded response.
-                    v[0]+=nx*strength*1.25f*sign;v[1]+=ny*strength*1.25f*sign;v[2]+=nz*strength*1.25f*sign;break;
-                case 4: // Pinch: move toward the projected stroke center.
-                    float[] toward=cameraVectorToWorld(-dx/unit,dy/unit,0);
-                    v[0]+=toward[0]*strength*1.8f*sign;v[1]+=toward[1]*strength*1.8f*sign;v[2]+=toward[2]*strength*1.8f*sign;break;
-                case 5: // Flatten: converge to the stroke-start plane from either side.
-                case 9: // Scrape: only remove material above the plane.
-                case 20: // Multiplane scrape: stronger plane projection.
-                    if(sculptBrush==5||planeDistance>0){
-                        float f=(sculptBrush==20?.85f:.55f)*weight*effectiveStrength*sign;
-                        v[0]-=strokePlaneNormal[0]*planeDistance*f;
-                        v[1]-=strokePlaneNormal[1]*planeDistance*f;
-                        v[2]-=strokePlaneNormal[2]*planeDistance*f;
-                    }break;
-                case 6: // Crease: narrow negative groove plus pinching.
-                case 22: // Deepen: stronger groove.
-                    float crease=(sculptBrush==22?1.7f:1f)*strength*sign;
-                    v[0]-=nx*crease;v[1]-=ny*crease;v[2]-=nz*crease;
-                    float pinch=(float)Math.hypot(dx,dy)/brushPx;
-                    float pin=(1f-pinch)*strength*.35f;
-                    v[0]+=(strokePlanePoint[0]-v[0])*pin;v[1]+=(strokePlanePoint[1]-v[1])*pin;v[2]+=(strokePlanePoint[2]-v[2])*pin;break;
-                case 7: // Mask.
-                    vertexMask[i]=Math.min(1f,mask+weight*effectiveStrength*.75f);break;
-                case 8: // Clay: build volume while gently flattening toward plane.
-                    v[0]+=nx*strength*.78f*sign-strokePlaneNormal[0]*planeDistance*weight*effectiveStrength*.10f;
-                    v[1]+=ny*strength*.78f*sign-strokePlaneNormal[1]*planeDistance*weight*effectiveStrength*.10f;
-                    v[2]+=nz*strength*.78f*sign-strokePlaneNormal[2]*planeDistance*weight*effectiveStrength*.10f;break;
-                case 10: // Layer: fixed plane-height accumulation.
-                    float layer=Math.max(-worldRadius*.45f,Math.min(worldRadius*.45f,planeDistance));
-                    float layerMove=(worldRadius*.18f-layer)*weight*effectiveStrength*sign;
-                    v[0]+=nx*layerMove;v[1]+=ny*layerMove;v[2]+=nz*layerMove;break;
-                case 11: // Unmask.
-                    vertexMask[i]=Math.max(0,mask-weight*effectiveStrength*.85f);break;
-                case 12: // Blob: rounded radial volume.
-                    float blob=(float)Math.sqrt(Math.max(0,1-(distance/brushPx)*(distance/brushPx)));
-                    v[0]+=nx*strength*blob*1.65f*sign;v[1]+=ny*strength*blob*1.65f*sign;v[2]+=nz*strength*blob*1.65f*sign;break;
-                case 13: // Clay Strips: square footprint with broad buildup.
-                    float square=Math.max(Math.abs(dx),Math.abs(dy))/brushPx;
-                    float stripWeight=(float)Math.pow(Math.max(0,1-square),1.2f)*(1-mask);
-                    float stripAmount=amount*stripWeight*weight*effectiveStrength*1.15f;
-                    v[0]+=nx*stripAmount*sign;v[1]+=ny*stripAmount*sign;v[2]+=nz*stripAmount*sign;break;
-                case 18: // Boundary: emphasize the visible silhouette/edge region.
-                    float silhouette=1f-Math.min(1f,Math.abs(cameraNormal[2]));
-                    v[0]+=nx*strength*silhouette*.7f*sign;v[1]+=ny*strength*silhouette*.7f*sign;v[2]+=nz*strength*silhouette*.7f*sign;break;
-                case 21: // Fill: push only vertices below the stroke plane toward it.
-                    if(planeDistance<0){float f=Math.min(-planeDistance,strength)*weight*sign;v[0]+=strokePlaneNormal[0]*f;v[1]+=strokePlaneNormal[1]*f;v[2]+=strokePlaneNormal[2]*f;}break;
-                default: break;
-            }
+            float[] average=needsNeighborAverage?neighborAverage[i]:null;
+            int neighborCount=strokeAdjacency[i].length;
+            boolean boundary=boundaryVertices!=null&&boundaryVertices[i];
+            Meshy3DSculptBrushKernel.apply(sculptBrush,v,normal,average,neighborCount,
+                    strokePlanePoint,strokePlaneNormal,dragWorld,towardCenterWorld,radialWorld,
+                    dx,dy,distance,brushPx,worldRadius,dragX,dragY,amount,
+                    effectiveInfluence,sign,boundary,vertexMask,i);
         }
         // Transform the evaluated world-space deformation back into the active
         // mesh's local coordinates. This keeps GLB objects with rotation, scale,
