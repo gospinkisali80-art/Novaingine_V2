@@ -50,6 +50,10 @@ std::unique_ptr<nova::SculptMesh> gSculptMesh;
 uint32_t gSculptMeshId = 0;
 bool gSculptMode = false;
 bool gManualSculptWorkspaceActive = false;
+bool gDynamicTopologyEnabled = false;
+float gDynamicTopologyDetail = 0.20f;
+bool gFaceSetPaintMode = false;
+uint32_t gActiveFaceSet = 1;
 bool gSculptWorkspacePreviousShowGrid = false;
 bool gSculptWorkspacePreviousShowBounds = false;
 bool gSculptWorkspacePreviousShowSky = true;
@@ -541,10 +545,20 @@ void startSculptWorker() {
             std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
             if(!gSculptMesh) { gSculptJobsPending.fetch_sub(1, std::memory_order_release); continue; }
             if(job.begin){gSculptMesh->beginStroke();gSculptJobsPending.fetch_sub(1,std::memory_order_release);continue;}
-            if(job.end){gSculptMesh->endStroke();gSculptJobsPending.fetch_sub(1,std::memory_order_release);continue;}
+            if(job.end){
+                gSculptMesh->endStroke();
+                if(gSculptMesh->runQueuedDynamicTopology()){
+                    gSculptMeshDirty.store(true,std::memory_order_release);
+                    gSculptMaskDirty.store(true,std::memory_order_release);
+                }
+                gSculptJobsPending.fetch_sub(1,std::memory_order_release);
+                continue;
+            }
             if(gSculptMesh->applyDab(job.center,job.normal,job.delta,job.brush)) {
-                if(job.brush.type==7||job.brush.type==11)gSculptMaskDirty.store(true,std::memory_order_release);
-                else gSculptMeshDirty.store(true,std::memory_order_release);
+                if(job.brush.type==7||job.brush.type==11) {
+                    gSculptMaskDirty.store(true,std::memory_order_release);
+                    gSculptMeshDirty.store(true,std::memory_order_release);
+                } else gSculptMeshDirty.store(true,std::memory_order_release);
             }
             gSculptJobsPending.fetch_sub(1, std::memory_order_release);
         }
@@ -2889,6 +2903,22 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
     brush.type=std::clamp((int)brushValue,0,24);
     brush.symmetryAxis=std::clamp((int)symmetryAxisValue,-1,2);
     brush.subtract=subtractValue==JNI_TRUE;
+    brush.dynamicTopology=gDynamicTopologyEnabled;
+    brush.dynamicTopologyDetail=gDynamicTopologyDetail;
+    if(gFaceSetPaintMode){
+        bool painted=false;
+        {
+            std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+            if(gSculptMesh) painted=gSculptMesh->paintFaceSet(hit.triangle,hit.point,brush.radius,gActiveFaceSet);
+        }
+        if(painted) gSculptMeshDirty.store(true,std::memory_order_release);
+        gPreviousSculptHit=hit.point;
+        gPreviousSculptNormal=hit.normal;
+        gHasPreviousSculptHit=true;
+        gRenderer.setSculptCursor(true,sculptLocalToWorldPoint(hit.point,object->transform),
+            sculptLocalToWorldNormal(hit.normal,object->transform),(float)radiusValue);
+        return painted?1:0;
+    }
 
     if(!gHasPreviousSculptHit) {
         enqueueSculptJob(SculptDabJob{hit.point,hit.normal,nova::Vec3(),brush,false,false});
