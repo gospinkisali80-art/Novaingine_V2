@@ -2020,7 +2020,17 @@ public final class Meshy3DCore {
         cache.put(key,id);return id;
     }
     public void bevelSelectedEdges(float width){
+        bevelSelectedEdges(width,1);
+    }
+
+    /**
+     * Chamfers selected edges using a rounded cross-section approximation.
+     * Face selection bevels the selected region boundary; vertex selection
+     * bevels edges whose two endpoints are selected.
+     */
+    public void bevelSelectedEdges(float width,int segments){
         width=Math.max(.001f,Math.min(.49f,width));
+        segments=Math.max(1,Math.min(8,segments));
         HashSet<Long> selected=new HashSet<>();
         if(!selectedEdges.isEmpty()){
             for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
@@ -2038,30 +2048,88 @@ public final class Meshy3DCore {
                     selected.add(edgeKey(edge.a,edge.b));
         }
         if(selected.isEmpty())return;
-        HashMap<Long,HashMap<Integer,int[]>> bevelCorners=new HashMap<>();ArrayList<Face> out=new ArrayList<>();
+
+        HashMap<Long,HashMap<Integer,int[]>> bevelCorners=new HashMap<>();
+        ArrayList<Face> out=new ArrayList<>();
         for(int fi=0;fi<faces.size();fi++){
-            int[] old=faces.get(fi).vertices;ArrayList<Integer> ring=new ArrayList<>();
+            int[] old=faces.get(fi).vertices;
+            ArrayList<Integer> ring=new ArrayList<>();
             for(int j=0;j<old.length;j++){
                 int a=old[j],b=old[(j+1)%old.length];long key=edgeKey(a,b);
                 if(selected.contains(key)){
-                    float[] pa=vertices.get(a),pb=vertices.get(b),prev=vertices.get(old[(j+old.length-1)%old.length]),next=vertices.get(old[(j+2)%old.length]);
-                    int ia=vertices.size();vertices.add(new float[]{pa[0]+(prev[0]-pa[0])*width,pa[1]+(prev[1]-pa[1])*width,pa[2]+(prev[2]-pa[2])*width});
-                    int ib=vertices.size();vertices.add(new float[]{pb[0]+(next[0]-pb[0])*width,pb[1]+(next[1]-pb[1])*width,pb[2]+(next[2]-pb[2])*width});
+                    float[] pa=vertices.get(a),pb=vertices.get(b);
+                    float[] prev=vertices.get(old[(j+old.length-1)%old.length]);
+                    float[] next=vertices.get(old[(j+2)%old.length]);
+                    int ia=vertices.size();
+                    vertices.add(new float[]{pa[0]+(prev[0]-pa[0])*width,
+                            pa[1]+(prev[1]-pa[1])*width,pa[2]+(prev[2]-pa[2])*width});
+                    int ib=vertices.size();
+                    vertices.add(new float[]{pb[0]+(next[0]-pb[0])*width,
+                            pb[1]+(next[1]-pb[1])*width,pb[2]+(next[2]-pb[2])*width});
                     ring.add(ia);ring.add(ib);
-                    HashMap<Integer,int[]> byFace=bevelCorners.get(key);if(byFace==null){byFace=new HashMap<>();bevelCorners.put(key,byFace);}
+                    HashMap<Integer,int[]> byFace=bevelCorners.get(key);
+                    if(byFace==null){byFace=new HashMap<>();bevelCorners.put(key,byFace);}
                     byFace.put(fi,a==Math.min(a,b)?new int[]{ia,ib}:new int[]{ib,ia});
                 }else ring.add(a);
             }
-            int[] result=new int[ring.size()];for(int i=0;i<result.length;i++)result[i]=ring.get(i);if(result.length>=3)out.add(new Face(result));
+            int[] result=new int[ring.size()];
+            for(int i=0;i<result.length;i++)result[i]=ring.get(i);
+            if(result.length>=3)out.add(new Face(result));
         }
+
         for(Map.Entry<Long,HashMap<Integer,int[]>> entry:bevelCorners.entrySet()){
-            HashMap<Integer,int[]> byFace=entry.getValue();if(byFace.size()!=2)continue;
-            Iterator<int[]> it=byFace.values().iterator();int[] a=it.next(),b=it.next();
-            out.add(new Face(a[0],a[1],b[1],b[0]));
+            HashMap<Integer,int[]> byFace=entry.getValue();
+            if(byFace.size()!=2)continue;
+            Iterator<int[]> it=byFace.values().iterator();
+            int[] sideA=it.next(),sideB=it.next();
+            long key=entry.getKey();
+            int vertexA=(int)(key>>32),vertexB=(int)key;
+            int previousA=sideA[0],previousB=sideA[1];
+            for(int segment=1;segment<=segments;segment++){
+                float t=segment/(float)segments;
+                int nextA,nextB;
+                if(segment==segments){
+                    nextA=sideB[0];nextB=sideB[1];
+                }else{
+                    nextA=vertices.size();
+                    vertices.add(bevelArcPoint(vertexA,sideA[0],sideB[0],t));
+                    nextB=vertices.size();
+                    vertices.add(bevelArcPoint(vertexB,sideA[1],sideB[1],t));
+                }
+                out.add(new Face(previousA,previousB,nextB,nextA));
+                previousA=nextA;previousB=nextB;
+            }
         }
         faces.clear();faces.addAll(out);
         faceUvs=null;islands.clear();selectedUvIsland=-1;
         clearSelection();rebuildEdges();revision++;
+    }
+
+    private float[] bevelArcPoint(int originId,int fromId,int toId,float t){
+        float[] origin=vertices.get(originId),from=vertices.get(fromId),to=vertices.get(toId);
+        float[] a={from[0]-origin[0],from[1]-origin[1],from[2]-origin[2]};
+        float[] b={to[0]-origin[0],to[1]-origin[1],to[2]-origin[2]};
+        float lengthA=(float)Math.sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]);
+        float lengthB=(float)Math.sqrt(b[0]*b[0]+b[1]*b[1]+b[2]*b[2]);
+        if(lengthA<1.0e-8f||lengthB<1.0e-8f)
+            return new float[]{origin[0]+(from[0]-origin[0])*(1f-t)+(to[0]-origin[0])*t,
+                    origin[1]+(from[1]-origin[1])*(1f-t)+(to[1]-origin[1])*t,
+                    origin[2]+(from[2]-origin[2])*(1f-t)+(to[2]-origin[2])*t};
+        for(int axis=0;axis<3;axis++){a[axis]/=lengthA;b[axis]/=lengthB;}
+        float dot=Math.max(-1f,Math.min(1f,a[0]*b[0]+a[1]*b[1]+a[2]*b[2]));
+        float angle=(float)Math.acos(dot);
+        float wa=1f-t,wb=t;
+        if(angle>1.0e-4f){
+            float sin=(float)Math.sin(angle);
+            wa=(float)Math.sin((1f-t)*angle)/sin;
+            wb=(float)Math.sin(t*angle)/sin;
+        }
+        float dx=a[0]*wa+b[0]*wb,dy=a[1]*wa+b[1]*wb,dz=a[2]*wa+b[2]*wb;
+        float length=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
+        if(length<1.0e-8f)length=1f;
+        float radius=lengthA+(lengthB-lengthA)*t;
+        return new float[]{origin[0]+dx/length*radius,
+                origin[1]+dy/length*radius,origin[2]+dz/length*radius};
     }
     public void setTexturePixels(int[] pixels,int width,int height){
         if(pixels==null||width<1||height<1||pixels.length!=width*height)return;
