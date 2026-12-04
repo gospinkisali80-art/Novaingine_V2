@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../Scene/Scene.h"
+#include "PhysicsCollision.h"
 
 namespace nova {
 
@@ -36,11 +37,15 @@ public:
 
     void reset() {
         bodies_.clear();
+        colliders_.clear();
+        constraints_.clear();
         accumulator_ = 0.0f;
     }
 
     void removeBody(uint32_t objectId) {
         bodies_.erase(objectId);
+        colliders_.erase(objectId);
+        constraints_.erase(std::remove_if(constraints_.begin(), constraints_.end(), [objectId](const DistanceConstraint& c) { return c.bodyA == objectId || c.bodyB == objectId; }), constraints_.end());
     }
 
     bool setBodyProperties(uint32_t objectId, float mass,
@@ -55,6 +60,34 @@ public:
         body.friction = std::clamp(friction, 0.0f, 2.0f);
         return true;
     }
+
+
+    bool setCollider(uint32_t objectId, physics::ColliderType type,
+                     float radius = 0.5f, float halfHeight = 0.5f) {
+        if (objectId == 0 || !physics::validRadius(radius) ||
+            !std::isfinite(halfHeight) || halfHeight < 0.0f) return false;
+        colliders_[objectId] = Collider{type, radius, halfHeight};
+        return true;
+    }
+
+    bool setAngularVelocity(uint32_t objectId, const Vec3& velocity) {
+        if (objectId == 0 || !finite(velocity)) return false;
+        bodies_[objectId].angularVelocity = velocity;
+        return true;
+    }
+
+    bool addDistanceConstraint(const DistanceConstraint& c) {
+        if (c.bodyA == 0 || c.bodyB == 0 || c.bodyA == c.bodyB ||
+            !std::isfinite(c.restLength) || c.restLength < 0.0f ||
+            !std::isfinite(c.stiffness) || !std::isfinite(c.damping)) return false;
+        DistanceConstraint copy = c;
+        copy.stiffness = std::clamp(copy.stiffness, 0.0f, 1.0f);
+        copy.damping = std::clamp(copy.damping, 0.0f, 1.0f);
+        constraints_.push_back(copy);
+        return true;
+    }
+
+    void clearConstraints() { constraints_.clear(); }
 
     bool setVelocity(uint32_t objectId, const Vec3& velocity) {
         if (objectId == 0 || !finite(velocity)) return false;
@@ -125,6 +158,8 @@ public:
 
 private:
     std::unordered_map<uint32_t, BodyState> bodies_;
+    std::unordered_map<uint32_t, Collider> colliders_;
+    std::vector<DistanceConstraint> constraints_;
     float accumulator_ = 0.0f;
 
     static bool finite(const Vec3& value) {
