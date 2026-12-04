@@ -8,10 +8,17 @@ final class Meshy3DSculptRemesher {
     static final class Result {
         final float[][] vertices;
         final int[][] faces;
-        Result(float[][] vertices,int[][] faces){this.vertices=vertices;this.faces=faces;}
+        final float[] mask;
+        Result(float[][] vertices,int[][] faces,float[] mask){
+            this.vertices=vertices;this.faces=faces;this.mask=mask;
+        }
     }
 
     static Result remesh(float[][] source,int[][] polygons,int resolution) {
+        return remesh(source,polygons,null,resolution);
+    }
+
+    static Result remesh(float[][] source,int[][] polygons,float[] sourceMask,int resolution) {
         if(source==null||polygons==null||source.length<3||polygons.length<1)
             throw new IllegalArgumentException("The active mesh needs at least one valid surface face.");
         int res=Math.max(16,Math.min(80,resolution));
@@ -33,6 +40,12 @@ final class Meshy3DSculptRemesher {
         long total=(long)nx*ny*nz;
         if(total>600000L)throw new IllegalArgumentException("Choose a lower voxel resolution for this mesh.");
         boolean[] solid=new boolean[(int)total];
+        // Store mask weights in the same sampled surface voxels as geometry.
+        // This lets remeshing transfer painted protection without a costly
+        // all-pairs nearest-vertex search after topology has changed.
+        float[] sampledMaskSum=sourceMask!=null&&sourceMask.length==source.length
+                ?new float[(int)total]:null;
+        int[] sampledMaskCount=sampledMaskSum!=null?new int[(int)total]:null;
         int sampled=0;
         for(int[] face:polygons){
             if(face==null||face.length<3)continue;
@@ -49,7 +62,15 @@ final class Meshy3DSculptRemesher {
                     int x=clamp(Math.round((a[0]*wa+b[0]*fu+c[0]*fv-minX)/step),0,nx-1);
                     int y=clamp(Math.round((a[1]*wa+b[1]*fu+c[1]*fv-minY)/step),0,ny-1);
                     int z=clamp(Math.round((a[2]*wa+b[2]*fu+c[2]*fv-minZ)/step),0,nz-1);
-                    solid[index(x,y,z,nx,ny)]=true;
+                    int cell=index(x,y,z,nx,ny);
+                    solid[cell]=true;
+                    if(sampledMaskSum!=null){
+                        float ma=clamp(sourceMask[ia],0f,1f);
+                        float mb=clamp(sourceMask[ib],0f,1f);
+                        float mc=clamp(sourceMask[ic],0f,1f);
+                        sampledMaskSum[cell]+=ma*wa+mb*fu+mc*fv;
+                        sampledMaskCount[cell]++;
+                    }
                     if(++sampled>2200000)throw new IllegalArgumentException("Mesh is too dense for this voxel resolution.");
                 }
             }
@@ -61,6 +82,7 @@ final class Meshy3DSculptRemesher {
 
         ArrayList<float[]> outV=new ArrayList<>();
         ArrayList<int[]> outF=new ArrayList<>();
+        ArrayList<Float> outMask=new ArrayList<>();
         HashMap<Long,Integer> vertexMap=new HashMap<>();
         int[][] dirs={{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
         int[][] corners={{0,0,0},{1,0,0},{1,1,0},{0,1,0},
@@ -80,6 +102,23 @@ final class Meshy3DSculptRemesher {
                     if(found==null){
                         found=outV.size();vertexMap.put(key,found);
                         outV.add(new float[]{minX+vx*step,minY+vy*step,minZ+vz*step});
+                        float maskValue=0f,maskWeight=0f;
+                        if(sampledMaskSum!=null){
+                            // A remesh vertex is shared by up to eight surface
+                            // voxels. Average only sampled neighbours so nearby
+                            // painted regions remain localized at the new detail.
+                            for(int oz=-1;oz<=0;oz++)for(int oy=-1;oy<=0;oy++)for(int ox=-1;ox<=0;ox++){
+                                int sx=vx+ox,sy=vy+oy,sz=vz+oz;
+                                if(sx<0||sy<0||sz<0||sx>=nx||sy>=ny||sz>=nz)continue;
+                                int sampleIndex=index(sx,sy,sz,nx,ny);
+                                int count=sampledMaskCount[sampleIndex];
+                                if(count>0){
+                                    maskValue+=sampledMaskSum[sampleIndex];
+                                    maskWeight+=count;
+                                }
+                            }
+                        }
+                        outMask.add(maskWeight>0f?clamp(maskValue/maskWeight,0f,1f):0f);
                     }
                     quad[q]=found;
                 }
@@ -88,12 +127,15 @@ final class Meshy3DSculptRemesher {
         }
         if(outV.size()<4||outF.size()<4)throw new IllegalArgumentException("Voxel remesh could not form a surface. Check the mesh faces and resolution.");
         if(outV.size()>180000)throw new IllegalArgumentException("Remesh result is too dense; choose a lower resolution.");
-        return new Result(outV.toArray(new float[0][]),outF.toArray(new int[0][]));
-    }
-    private static int visit(int id,boolean[] solid,boolean[] outside,int[] queue,int tail){
-        if(!solid[id]&&!outside[id]){outside[id]=true;queue[tail++]=id;}return tail;
+        float[] remeshedMask=new float[outMask.size()];
+        for(int i=0;i<remeshedMask.length;i++)remeshedMask[i]=outMask.get(i);
+        return new Result(outV.toArray(new float[0][]),outF.toArray(new int[0][]),remeshedMask);
     }
     private static int index(int x,int y,int z,int nx,int ny){return (z*ny+y)*nx+x;}
     private static int clamp(int v,int lo,int hi){return Math.max(lo,Math.min(hi,v));}
+    private static float clamp(float v,float lo,float hi){
+        if(!Float.isFinite(v))return lo;
+        return Math.max(lo,Math.min(hi,v));
+    }
     private static float dist(float[] a,float[] b){return (float)Math.sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])+(a[2]-b[2])*(a[2]-b[2]));}
 }
