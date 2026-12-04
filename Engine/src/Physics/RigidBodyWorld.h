@@ -339,6 +339,43 @@ private:
         }
         const auto& vertices = mesh.getVertices();
         const auto& indices = mesh.getIndices();
+        const Bounds& localMeshBounds = mesh.getBounds();
+        if (!localMeshBounds.valid) return;
+        Aabb meshBounds;
+        meshBounds.min = Vec3(std::numeric_limits<float>::max(),
+                              std::numeric_limits<float>::max(),
+                              std::numeric_limits<float>::max());
+        meshBounds.max = Vec3(-std::numeric_limits<float>::max(),
+                              -std::numeric_limits<float>::max(),
+                              -std::numeric_limits<float>::max());
+        for (int x = 0; x < 2; ++x) for (int y = 0; y < 2; ++y) for (int z = 0; z < 2; ++z) {
+            const Vec3 corner(x ? localMeshBounds.maximum.x : localMeshBounds.minimum.x,
+                              y ? localMeshBounds.maximum.y : localMeshBounds.minimum.y,
+                              z ? localMeshBounds.maximum.z : localMeshBounds.minimum.z);
+            const Vec3 world = meshWorldPoint(meshObject, corner);
+            meshBounds.min.x = std::min(meshBounds.min.x, world.x);
+            meshBounds.min.y = std::min(meshBounds.min.y, world.y);
+            meshBounds.min.z = std::min(meshBounds.min.z, world.z);
+            meshBounds.max.x = std::max(meshBounds.max.x, world.x);
+            meshBounds.max.y = std::max(meshBounds.max.y, world.y);
+            meshBounds.max.z = std::max(meshBounds.max.z, world.z);
+        }
+        Vec3 bodyMinimum, bodyMaximum;
+        if (collider.type == physics::ColliderType::Capsule) {
+            bodyMinimum = Vec3(std::min(capsule.a.x, capsule.b.x) - capsule.radius,
+                               std::min(capsule.a.y, capsule.b.y) - capsule.radius,
+                               std::min(capsule.a.z, capsule.b.z) - capsule.radius);
+            bodyMaximum = Vec3(std::max(capsule.a.x, capsule.b.x) + capsule.radius,
+                               std::max(capsule.a.y, capsule.b.y) + capsule.radius,
+                               std::max(capsule.a.z, capsule.b.z) + capsule.radius);
+        } else {
+            bodyMinimum = sphere.center - Vec3(sphere.radius, sphere.radius, sphere.radius);
+            bodyMaximum = sphere.center + Vec3(sphere.radius, sphere.radius, sphere.radius);
+        }
+        if (bodyMaximum.x < meshBounds.min.x || bodyMinimum.x > meshBounds.max.x ||
+            bodyMaximum.y < meshBounds.min.y || bodyMinimum.y > meshBounds.max.y ||
+            bodyMaximum.z < meshBounds.min.z || bodyMinimum.z > meshBounds.max.z) return;
+
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
             const uint32_t ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
             if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
