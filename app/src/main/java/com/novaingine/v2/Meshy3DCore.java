@@ -868,7 +868,12 @@ public final class Meshy3DCore {
         if(faces.isEmpty()||vertices.isEmpty())return;
         HashMap<Long,Integer> midpoint=new HashMap<>();
         ArrayList<Face> result=new ArrayList<>();
-        for(Face face:faces){
+        boolean preserveUvs=faceUvs!=null&&faceUvs.length==faces.size();
+        if(preserveUvs)for(int fi=0;fi<faces.size();fi++)
+            if(faceUvs[fi]==null||faceUvs[fi].length!=faces.get(fi).vertices.length){preserveUvs=false;break;}
+        ArrayList<float[][]> resultUvs=preserveUvs?new ArrayList<>():null;
+        for(int faceIndex=0;faceIndex<faces.size();faceIndex++){
+            Face face=faces.get(faceIndex);
             int[] polygon=face.vertices;
             if(polygon==null||polygon.length<3)continue;
             int count=polygon.length;
@@ -888,10 +893,34 @@ public final class Meshy3DCore {
             float[] center=new float[3];
             for(int id:polygon)for(int axis=0;axis<3;axis++)center[axis]+=vertices.get(id)[axis]/count;
             int centerId=vertices.size();vertices.add(center);
-            for(int i=0;i<count;i++)
+            float[][] sourceUv=preserveUvs?faceUvs[faceIndex]:null;
+            float[][] midpointUv=preserveUvs?new float[count][2]:null;
+            float[] centerUv=preserveUvs?new float[2]:null;
+            if(preserveUvs){
+                for(int i=0;i<count;i++){
+                    int next=(i+1)%count;
+                    midpointUv[i][0]=(sourceUv[i][0]+sourceUv[next][0])*.5f;
+                    midpointUv[i][1]=(sourceUv[i][1]+sourceUv[next][1])*.5f;
+                    centerUv[0]+=sourceUv[i][0]/count;
+                    centerUv[1]+=sourceUv[i][1]/count;
+                }
+            }
+            for(int i=0;i<count;i++){
                 result.add(new Face(polygon[i],mids[i],centerId,mids[(i+count-1)%count]));
+                if(preserveUvs){
+                    int previous=(i+count-1)%count;
+                    resultUvs.add(new float[][]{
+                        sourceUv[i].clone(),midpointUv[i].clone(),
+                        centerUv.clone(),midpointUv[previous].clone()
+                    });
+                }
+            }
         }
         faces.clear();faces.addAll(result);
+        if(preserveUvs){
+            faceUvs=resultUvs.toArray(new float[resultUvs.size()][][]);
+            islands.clear();
+        }
         clearSelection();rebuildEdges();revision++;
     }
 
