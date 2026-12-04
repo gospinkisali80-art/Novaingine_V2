@@ -471,6 +471,7 @@ public final class MainActivity extends Activity
         addDrawerItem("Selected Object Physics", "Set the selected actor to STATIC or DYNAMIC for Play Mode", this::showSelectedObjectPhysicsDialog);
         addDrawerItem("Selected Object Collider", "Choose box, sphere, capsule or imported triangle mesh collision", this::showSelectedObjectColliderDialog);
         addDrawerItem("GLB Animation Diagnostics", "Validate loaded skeletons, morph targets and animation clips", this::showGlbAnimationDiagnostics);
+        addDrawerItem("Run Animation Self-Test", "Test native skeleton deformation, keyframe playback and morph targets", this::showSkeletalAnimationSelfTest);
         addDrawerItem("Renderer Profiler", "Inspect frame timings, culling, LOD switches and GPU memory", this::showRendererProfiler);
         addDrawerItem("Reset Scene", "Restore the default arena", () -> {
             engineSurface.resetScene();
@@ -613,6 +614,16 @@ public final class MainActivity extends Activity
                     .setMessage(report).setPositiveButton("OK", null).show();
         });
         closeToolsDrawer();
+    }
+
+    private void showSkeletalAnimationSelfTest() {
+        closeToolsDrawer();
+        engineSurface.runSkeletalAnimationSelfTest(report ->
+                new AlertDialog.Builder(this)
+                        .setTitle("Skeletal Animation Self-Test")
+                        .setMessage(report == null ? "No test result returned." : report)
+                        .setPositiveButton("OK", null)
+                        .show());
     }
 
     private void showGlbAnimationDiagnostics() {
