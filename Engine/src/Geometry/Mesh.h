@@ -15,6 +15,7 @@ struct Vertex {
 
     Vec3 position;
     Vec3 normal;
+    Vec3 color;
 
     float u;
     float v;
@@ -22,6 +23,7 @@ struct Vertex {
     Vertex()
         : position(),
           normal(0.0f, 1.0f, 0.0f),
+          color(1.0f, 1.0f, 1.0f),
           u(0.0f),
           v(0.0f) {}
 
@@ -32,6 +34,7 @@ struct Vertex {
         float textureV)
         : position(positionValue),
           normal(normalValue),
+          color(1.0f, 1.0f, 1.0f),
           u(textureU),
           v(textureV) {}
 };
