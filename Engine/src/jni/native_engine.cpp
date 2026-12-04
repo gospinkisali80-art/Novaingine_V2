@@ -13,6 +13,7 @@
 #include <thread>
 #include <atomic>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <utility>
 #include <cstdio>
@@ -288,35 +289,25 @@ void applyShowFlags(int flags) {
 
 
 bool decodeBase64ImagePayload(const std::string& encoded, std::vector<uint8_t>& output) {
-    static const int8_t lookup[256] = {
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,62,-1,-1,-1,63,
-        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
-        -1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,
-        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
-        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
-        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+    auto decode = [](unsigned char value) -> int {
+        if (value >= 'A' && value <= 'Z') return static_cast<int>(value - 'A');
+        if (value >= 'a' && value <= 'z') return static_cast<int>(value - 'a') + 26;
+        if (value >= '0' && value <= '9') return static_cast<int>(value - '0') + 52;
+        if (value == '+') return 62;
+        if (value == '/') return 63;
+        return -1;
     };
     output.clear();
     uint32_t accumulator = 0;
     int bits = 0;
     for (unsigned char ch : encoded) {
         if (ch == '=') break;
-        const int value = lookup[ch];
+        const int value = decode(ch);
         if (value < 0) {
             if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t') continue;
             return false;
         }
-        accumulator = (accumulator << 6) | static_cast<uint32_t>(value);
+        accumulator = (accumulator << 6u) | static_cast<uint32_t>(value);
         bits += 6;
         if (bits >= 8) {
             bits -= 8;
