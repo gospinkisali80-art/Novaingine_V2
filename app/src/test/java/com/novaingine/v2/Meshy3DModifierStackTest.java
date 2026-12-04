@@ -42,6 +42,25 @@ public class Meshy3DModifierStackTest {
     }
 
     @Test
+    public void bevelModifierUsesEditableSegmentParameter() {
+        Meshy3DObjectScene scene = new Meshy3DObjectScene();
+        Meshy3DObjectScene.Object3D object =
+                scene.createMeshObject("Cube", new Meshy3DCore());
+        Meshy3DObjectScene.Modifier3D bevel =
+                scene.addModifier(object.id, "BEVEL");
+        int sourceFaces = object.mesh.getFaceCount();
+
+        scene.setModifierParameters(object.id, bevel.id, 0, 2, 3,
+                0.1f, 0, 0, 0);
+        Meshy3DCore evaluated = Meshy3DModifierEvaluator.evaluate(object);
+
+        assertEquals("Modifier evaluation must leave the editable source untouched",
+                sourceFaces, object.mesh.getFaceCount());
+        assertTrue("A three-segment bevel modifier should add bevel rings",
+                evaluated.getFaceCount() > sourceFaces);
+    }
+
+    @Test
     public void modifierParametersRejectUnsafeValues() {
         Meshy3DObjectScene scene = new Meshy3DObjectScene();
         Meshy3DObjectScene.Object3D object =
