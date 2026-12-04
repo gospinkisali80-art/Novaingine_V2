@@ -69,8 +69,11 @@ int main(){
     asset.playing=true;
     applyAnimation(asset,0.5f,true);
     assert(near(asset.nodes[0].translation.x,1.0f));
+    // Delta time accumulates: 0.5 s + 0.25 s = 0.75 s, halfway
+    // between the 0 s and 1 s keys only on the first sample.
     applyAnimation(asset,0.25f,true);
-    assert(near(asset.nodes[0].translation.x,0.5f));
+    assert(near(asset.animationTime,0.75f));
+    assert(near(asset.nodes[0].translation.x,1.5f));
 
     AnimationSampler step;
     step.times={0.0f,1.0f};step.values={1.0f,5.0f};
