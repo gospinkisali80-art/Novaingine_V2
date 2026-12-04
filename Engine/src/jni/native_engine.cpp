@@ -1716,8 +1716,94 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         std::numeric_limits<float>::lowest()
     };
     recordUndo(true);
-    for (cgltf_size mi = 0; mi < data->meshes_count && imported < 200; ++mi) {
-        const cgltf_mesh& src = data->meshes[mi];
+    struct GlbMeshInstance {
+        const cgltf_mesh* mesh = nullptr;
+        const cgltf_node* node = nullptr;
+        cgltf_float world[16]{};
+    };
+    std::vector<GlbMeshInstance> instances;
+    instances.reserve(std::min<cgltf_size>(data->nodes_count,200));
+
+    // Import mesh instances from the active glTF scene, not merely the mesh
+    // definitions. A single mesh may appear in multiple nodes with different
+    // transforms, and every parent transform contributes to its world matrix.
+    std::vector<const cgltf_node*> nodeStack;
+    if(data->scene){
+        for(cgltf_size i=data->scene->nodes_count;i>0;--i)
+            nodeStack.push_back(data->scene->nodes[i-1]);
+    }else{
+        for(cgltf_size i=data->nodes_count;i>0;--i)
+            if(data->nodes[i-1].parent==nullptr)nodeStack.push_back(&data->nodes[i-1]);
+    }
+    while(!nodeStack.empty()&&instances.size()<200){
+        const cgltf_node* node=nodeStack.back();
+        nodeStack.pop_back();
+        if(!node)continue;
+        if(node->mesh){
+            GlbMeshInstance instance{};
+            instance.mesh=node;
+            instance.node=node;
+            cgltf_node_transform_world(node,instance.world);
+            instances.push_back(instance);
+        }
+        for(cgltf_size i=node->children_count;i>0;--i)
+            nodeStack.push_back(node->children[i-1]);
+    }
+
+    // Some mesh-only GLBs omit a scene/node graph. Keep those assets importable
+    // with an identity transform rather than silently dropping their geometry.
+    if(instances.empty()){
+        const cgltf_float identity[16]={
+            1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
+        };
+        for(cgltf_size mi=0;mi<data->meshes_count&&instances.size()<200;++mi){
+            GlbMeshInstance instance{};
+            instance.mesh=&data->meshes[mi];
+            std::copy(identity,identity+16,instance.world);
+            instances.push_back(instance);
+        }
+    }
+
+    auto transformPosition=[](const cgltf_float* m,const cgltf_float* p,float* out){
+        const float x=p[0],y=p[1],z=p[2];
+        const float w=m[3]*x+m[7]*y+m[11]*z+m[15];
+        const float invW=std::fabs(w)>1.0e-8f?1.0f/w:1.0f;
+        out[0]=(m[0]*x+m[4]*y+m[8]*z+m[12])*invW;
+        out[1]=(m[1]*x+m[5]*y+m[9]*z+m[13])*invW;
+        out[2]=(m[2]*x+m[6]*y+m[10]*z+m[14])*invW;
+    };
+    auto transformNormal=[](const cgltf_float* m,const cgltf_float* n){
+        // glTF matrices are column-major. Normals use the inverse-transpose
+        // 3x3 matrix so non-uniform node scaling does not skew lighting.
+        const float a=m[0],b=m[4],cc=m[8];
+        const float d=m[1],e=m[5],f=m[9];
+        const float g=m[2],h=m[6],i=m[10];
+        const float c00=e*i-f*h,c01=f*g-d*i,c02=d*h-e*g;
+        const float c10=cc*h-b*i,c11=a*i-cc*g,c12=b*g-a*h;
+        const float c20=b*f-cc*e,c21=cc*d-a*f,c22=a*e-b*d;
+        const float det=a*c00+b*c01+cc*c02;
+        nova::Vec3 result;
+        if(std::fabs(det)>1.0e-8f){
+            const float invDet=1.0f/det;
+            result=nova::Vec3(
+                (c00*n[0]+c01*n[1]+c02*n[2])*invDet,
+                (c10*n[0]+c11*n[1]+c12*n[2])*invDet,
+                (c20*n[0]+c21*n[1]+c22*n[2])*invDet
+            );
+        }else{
+            result=nova::Vec3(
+                a*n[0]+b*n[1]+cc*n[2],
+                d*n[0]+e*n[1]+f*n[2],
+                g*n[0]+h*n[1]+i*n[2]
+            );
+        }
+        return nova::normalize(result);
+    };
+
+    for (size_t mi = 0; mi < instances.size() && imported < 200; ++mi) {
+        const GlbMeshInstance& instance=instances[mi];
+        if(!instance.mesh)continue;
+        const cgltf_mesh& src = *instance.mesh;
         for (cgltf_size pi = 0; pi < src.primitives_count && imported < 200; ++pi) {
             const cgltf_primitive& prim = src.primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
@@ -1731,9 +1817,8 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if (!pos || pos->count < 3 || pos->count > 250000 ||
                 totalVertices + pos->count > 750000) continue;
             const size_t count = static_cast<size_t>(pos->count);
-            // GLB export stores world-space positions. Re-centre each mesh around
-            // its own bounds and move the SceneObject origin to that centre. This
-            // preserves its world position while making the object gizmo usable.
+            // Bake the node hierarchy into vertices. Each primitive remains a
+            // movable SceneObject, but no local node transform is lost at import.
             float minP[3]={
                 std::numeric_limits<float>::max(),
                 std::numeric_limits<float>::max(),
@@ -1747,10 +1832,12 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             bool valid = true;
             for (size_t i=0;i<count;i++) {
                 cgltf_float sample[3]={0,0,0};
+                float world[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos,i,sample,3)) { valid=false; break; }
+                transformPosition(instance.world,sample,world);
                 for(int axis=0;axis<3;axis++) {
-                    minP[axis]=std::min(minP[axis],sample[axis]);
-                    maxP[axis]=std::max(maxP[axis],sample[axis]);
+                    minP[axis]=std::min(minP[axis],world[axis]);
+                    maxP[axis]=std::max(maxP[axis],world[axis]);
                 }
             }
             if(!valid)continue;
@@ -1762,12 +1849,15 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             valid = true;
             for (size_t i = 0; i < count; ++i) {
                 cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0};
+                float world[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
+                transformPosition(instance.world,p,world);
                 if (norm) cgltf_accessor_read_float(norm, i, n, 3);
                 if (uv) cgltf_accessor_read_float(uv, i, t, 2);
+                nova::Vec3 worldNormal=norm?transformNormal(instance.world,n):nova::Vec3(0,1,0);
                 mesh.addVertex(nova::Vertex(nova::Vec3(
-                    p[0]-centerX,p[1]-centerY,p[2]-centerZ
-                ),nova::normalize(nova::Vec3(n[0],n[1],n[2])),t[0],t[1]));
+                    world[0]-centerX,world[1]-centerY,world[2]-centerZ
+                ),worldNormal,t[0],t[1]));
             }
             if (!valid) continue;
             if (prim.indices) {
@@ -1795,7 +1885,8 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 roughness=std::clamp(m.roughness_factor,0.04f,1.0f);
                 metallic=std::clamp(m.metallic_factor,0.0f,1.0f);
             }
-            std::string name=src.name ? src.name : "Blender Mesh";
+            std::string name=instance.node&&instance.node->name
+                    ?instance.node->name:(src.name?src.name:"Blender Mesh");
             if (src.primitives_count>1) name += " "+std::to_string(pi+1);
             nova::Transform transform;
             transform.position=nova::Vec3(centerX,centerY,centerZ);
