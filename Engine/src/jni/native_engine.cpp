@@ -1741,7 +1741,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         if(!node)continue;
         if(node->mesh){
             GlbMeshInstance instance{};
-            instance.mesh=node;
+            instance.mesh=node->mesh;
             instance.node=node;
             cgltf_node_transform_world(node,instance.world);
             instances.push_back(instance);
