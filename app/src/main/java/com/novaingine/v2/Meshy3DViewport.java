@@ -2776,7 +2776,7 @@ public final class Meshy3DViewport extends View {
                         v[1]+=dragWorld[1]*factor*weight*effectiveStrength;
                         v[2]+=dragWorld[2]*factor*weight*effectiveStrength;
                         if(sculptBrush==15){v[0]+=nx*strength*.9f;v[1]+=ny*strength*.9f;v[2]+=nz*strength*.9f;}
-                        if(sculptBrush==16&& !adjacent.isEmpty()){v[0]+=(ax-v[0])*.08f*weight;v[1]+=(ay-v[1])*.08f*weight;v[2]+=(az-v[2])*.08f*weight;}
+                        if(sculptBrush==16&& adjacent.length>0){v[0]+=(ax-v[0])*.08f*weight;v[1]+=(ay-v[1])*.08f*weight;v[2]+=(az-v[2])*.08f*weight;}
                     }break;
                 case 3: // Inflate: normal displacement with a slightly expanded response.
                     v[0]+=nx*strength*1.25f*sign;v[1]+=ny*strength*1.25f*sign;v[2]+=nz*strength*1.25f*sign;break;
