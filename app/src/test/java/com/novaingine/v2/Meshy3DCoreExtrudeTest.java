@@ -34,6 +34,24 @@ public class Meshy3DCoreExtrudeTest {
     }
 
     @Test
+    public void extrudesOppositeDisconnectedFacesIndependently() {
+        Meshy3DCore core = new Meshy3DCore();
+        int beforeVertices = core.getVertexCount();
+        int beforeFaces = core.getFaceCount();
+
+        // On the starter cube, faces 0 and 1 point in opposite directions.
+        // Their combined normal is zero, but each selected face must still extrude.
+        core.selectFace(0, false);
+        core.selectFace(1, true);
+        core.extrudeSelected(0.25f);
+
+        assertTrue("Opposite faces should each get a duplicated cap",
+                core.getVertexCount() > beforeVertices);
+        assertTrue("Opposite faces should each receive boundary side walls",
+                core.getFaceCount() > beforeFaces);
+    }
+
+    @Test
     public void fullMeshExtrusionDoesNotReturnWhenClosedFaceNormalsCancel() {
         Meshy3DCore core = new Meshy3DCore();
         float[][] before = core.copyVertices();
