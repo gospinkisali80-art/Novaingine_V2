@@ -400,6 +400,10 @@ public final class EngineSurface extends GLSurfaceView
         queueEvent(() -> NativeBridge.nativeSetPhysicsEnabled(enabled));
     }
 
+    public void setPlayMode(boolean playing) {
+        queueEvent(() -> NativeBridge.nativeSetPlayMode(playing));
+    }
+
     public void setCameraSpeed(float speed) {
 
         queueEvent(() ->
