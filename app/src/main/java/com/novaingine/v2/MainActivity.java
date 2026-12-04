@@ -469,6 +469,7 @@ public final class MainActivity extends Activity
             closeToolsDrawer();
         });
         addDrawerItem("Selected Object Physics", "Set the selected actor to STATIC or DYNAMIC for Play Mode", this::showSelectedObjectPhysicsDialog);
+        addDrawerItem("Selected Object Collider", "Choose box, sphere, capsule or imported triangle mesh collision", this::showSelectedObjectColliderDialog);
         addDrawerItem("Reset Scene", "Restore the default arena", () -> {
             engineSurface.resetScene();
             closeToolsDrawer();
@@ -583,6 +584,23 @@ public final class MainActivity extends Activity
                             ? (makeStatic ? "Selected object is now static."
                                           : "Selected object is now dynamic. Press PLAY to simulate it.")
                             : "Select an object in the viewport first.";
+                    android.widget.Toast.makeText(this, message,
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    closeToolsDrawer();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showSelectedObjectColliderDialog() {
+        final String[] choices = {"Box", "Sphere", "Capsule", "Triangle Mesh (imported GLB)"};
+        new AlertDialog.Builder(this)
+                .setTitle("Selected Object Collider")
+                .setItems(choices, (dialog, which) -> {
+                    boolean changed = engineSurface.setSelectedCollider(which, 0.5f, 0.5f);
+                    String message = changed
+                            ? choices[which] + " collider assigned."
+                            : "Could not assign collider. Select an imported mesh for Triangle Mesh.";
                     android.widget.Toast.makeText(this, message,
                             android.widget.Toast.LENGTH_SHORT).show();
                     closeToolsDrawer();
