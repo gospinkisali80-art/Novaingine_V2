@@ -113,6 +113,7 @@ public:
     void endFrame();
 
     bool uploadMesh(uint32_t objectId, const Mesh& mesh);
+    bool updateMeshVertices(uint32_t objectId, const Mesh& mesh);
     void releaseMesh(uint32_t objectId);
     void releaseAllMeshes();
 
