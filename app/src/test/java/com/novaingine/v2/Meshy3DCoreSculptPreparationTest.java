@@ -46,7 +46,7 @@ public class Meshy3DCoreSculptPreparationTest {
         Meshy3DCore core = new Meshy3DCore();
         float[][] v={{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
         int[][] f={{0,1,2},{0,2,3}};
-        assertTrue(core.importState(Meshy3DCore.stateFromGeometry(v,f)));
+        core.replaceGeometry(v,f);
         core.subdivideForSculpt();
         assertEquals(6,core.getFaceCount());
         assertTrue(core.getVertexCount()>4);
