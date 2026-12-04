@@ -471,6 +471,7 @@ public final class MainActivity extends Activity
         addDrawerItem("Selected Object Physics", "Set the selected actor to STATIC or DYNAMIC for Play Mode", this::showSelectedObjectPhysicsDialog);
         addDrawerItem("Selected Object Collider", "Choose box, sphere, capsule or imported triangle mesh collision", this::showSelectedObjectColliderDialog);
         addDrawerItem("GLB Animation Diagnostics", "Validate loaded skeletons, morph targets and animation clips", this::showGlbAnimationDiagnostics);
+        addDrawerItem("Renderer Profiler", "Inspect frame timings, culling, LOD switches and GPU memory", this::showRendererProfiler);
         addDrawerItem("Reset Scene", "Restore the default arena", () -> {
             engineSurface.resetScene();
             closeToolsDrawer();
@@ -591,6 +592,27 @@ public final class MainActivity extends Activity
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void showRendererProfiler() {
+        engineSurface.getRendererMetrics(metrics -> {
+            if (metrics == null || metrics.length < 11) {
+                new AlertDialog.Builder(this).setTitle("Renderer Profiler")
+                        .setMessage("Renderer metrics are not available yet.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            String report = String.format(java.util.Locale.US,
+                    "FPS: %.1f\nFrame time: %.2f ms\nCPU render: %.2f ms\n" +
+                    "Shadow pass: %.2f ms\nScene pass: %.2f ms\n" +
+                    "Visible objects: %.0f\nCulled objects: %.0f\nLOD switches: %.0f\n" +
+                    "Draw calls: %.0f\nTriangles: %.0f\nGPU memory: %.1f MB",
+                    metrics[0], metrics[1], metrics[2], metrics[3], metrics[4],
+                    metrics[5], metrics[6], metrics[7], metrics[8], metrics[9], metrics[10]);
+            new AlertDialog.Builder(this).setTitle("Renderer Profiler")
+                    .setMessage(report).setPositiveButton("OK", null).show();
+        });
+        closeToolsDrawer();
     }
 
     private void showGlbAnimationDiagnostics() {
