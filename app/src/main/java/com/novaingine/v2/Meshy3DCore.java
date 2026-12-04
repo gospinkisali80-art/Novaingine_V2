@@ -1258,7 +1258,13 @@ public final class Meshy3DCore {
     }
     public void extrudeSelectedAlongNormals(float distance,boolean individual){
         if(selectedFaces.isEmpty())return;
-        ArrayList<Face> out=new ArrayList<>(faces);
+        HashSet<Integer> selectedFaceIds=new HashSet<>();
+        for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1))
+            selectedFaceIds.add(fi);
+        // Replace selected caps rather than leaving overlapping internal faces.
+        ArrayList<Face> out=new ArrayList<>();
+        for(int fi=0;fi<faces.size();fi++)
+            if(!selectedFaceIds.contains(fi))out.add(faces.get(fi));
         ArrayList<Integer> newTopFaces=new ArrayList<>();
         if(individual){
             for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
@@ -1293,10 +1299,7 @@ public final class Meshy3DCore {
                 vertices.add(new float[]{p[0]+n[0]*distance,p[1]+n[1]*distance,p[2]+n[2]*distance});
                 dup.put(id,nextId);
             }
-            HashSet<Integer> selectedIds=new HashSet<>();
-            for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1))
-                selectedIds.add(fi);
-            for(int fi:selectedIds){
+            for(int fi:selectedFaceIds){
                 int[] source=faces.get(fi).vertices,top=new int[source.length];
                 for(int j=0;j<source.length;j++)top[j]=dup.get(source[j]);
                 newTopFaces.add(out.size());out.add(new Face(top));
