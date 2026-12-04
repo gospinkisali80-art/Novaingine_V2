@@ -204,20 +204,18 @@ public:
     }
 
     static bool meshSurfaceHeightAtXZ(const SceneObject& object, const Mesh& mesh,
-                                      float x, float z, bool upwardFacing, float& height) {
+                                      float x, float z, float minHeight, float maxHeight,
+                                      bool preferHighest, float& height) {
         const auto& vertices = mesh.getVertices();
         const auto& indices = mesh.getIndices();
         bool found = false;
-        float best = upwardFacing ? -3.402823466e+38F : 3.402823466e+38F;
+        float best = preferHighest ? -3.402823466e+38F : 3.402823466e+38F;
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
             const uint32_t ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
             if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
             const Vec3 a = transformPoint(object, vertices[ia].position);
             const Vec3 b = transformPoint(object, vertices[ib].position);
             const Vec3 c = transformPoint(object, vertices[ic].position);
-            // Do not rely on triangle winding here. Blender exports can contain
-            // either winding; the topmost intersecting triangle is the floor and
-            // the bottommost is the underside/ceiling candidate.
             if (!pointInsideTriangleXZ(x, z, a, b, c)) continue;
 
             const float denominator = (b.z - c.z) * (a.x - c.x) +
@@ -229,7 +227,12 @@ public:
                              (a.x - c.x) * (z - c.z)) / denominator;
             const float w = 1.0f - u - v;
             const float y = u * a.y + v * b.y + w * c.y;
-            if (!found || (upwardFacing ? y > best : y < best)) {
+
+            // Only surfaces inside the foot/head sweep can cause a contact.
+            // This avoids confusing a mesh's floor with its ceiling and works
+            // with either clockwise or counter-clockwise triangle winding.
+            if (y < minHeight - 0.02f || y > maxHeight + 0.02f) continue;
+            if (!found || (preferHighest ? y > best : y < best)) {
                 best = y;
                 found = true;
             }
@@ -317,7 +320,8 @@ public:
                 float surface = 0.0f;
                 if (verticalVelocity <= 0.0f &&
                     meshSurfaceHeightAtXZ(object, mesh->second, camera.position.x,
-                                          camera.position.z, true, surface) &&
+                                          camera.position.z, foot, oldFoot + 0.12f,
+                                          true, surface) &&
                     oldFoot >= surface - 0.12f && foot <= surface) {
                     foot = surface;
                     verticalVelocity = 0.0f;
@@ -326,7 +330,9 @@ public:
                 float ceiling = 0.0f;
                 if (verticalVelocity > 0.0f &&
                     meshSurfaceHeightAtXZ(object, mesh->second, camera.position.x,
-                                          camera.position.z, false, ceiling) &&
+                                          camera.position.z,
+                                          oldFoot + PLAYER_HEIGHT - 0.08f,
+                                          foot + PLAYER_HEIGHT, false, ceiling) &&
                     oldFoot + PLAYER_HEIGHT <= ceiling + 0.08f &&
                     foot + PLAYER_HEIGHT >= ceiling) {
                     foot = ceiling - PLAYER_HEIGHT;
