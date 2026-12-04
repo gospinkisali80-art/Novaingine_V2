@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+
+#include "../Camera/Camera.h"
 #include <vector>
 
 namespace nova {
