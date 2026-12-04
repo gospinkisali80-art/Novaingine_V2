@@ -2657,30 +2657,74 @@ public final class Meshy3DViewport extends View {
         return result;
     }
 
+    private Meshy3DObjectScene.Object3D activeSculptObject() {
+        Meshy3DObjectScene.Object3D active = objectScene.getObject(objectSceneActiveId);
+        if (active == null) active = objectScene.getActiveObject();
+        return active != null && active.mesh != null ? active : null;
+    }
+
+    /** Sculpt deformation is evaluated in world space, then written back to mesh-local space. */
+    private float[][] getSculptWorldVertices(Meshy3DObjectScene.Object3D active) {
+        float[][] world = new float[vertices.length][3];
+        if (active == null) {
+            for (int i = 0; i < vertices.length; i++)
+                System.arraycopy(vertices[i], 0, world[i], 0, 3);
+            return world;
+        }
+        for (int i = 0; i < vertices.length; i++) {
+            float[] p = objectScene.transformPoint(active.id,
+                    vertices[i][0], vertices[i][1], vertices[i][2]);
+            System.arraycopy(p, 0, world[i], 0, 3);
+        }
+        return world;
+    }
+
+    private void writeSculptWorldVertices(float[][] world,
+                                          Meshy3DObjectScene.Object3D active) {
+        if (world == null || world.length != vertices.length) return;
+        if (active == null) {
+            for (int i = 0; i < vertices.length; i++)
+                System.arraycopy(world[i], 0, vertices[i], 0, 3);
+            return;
+        }
+        for (int i = 0; i < vertices.length; i++) {
+            float[] local = objectScene.inverseTransformPoint(active.id,
+                    world[i][0], world[i][1], world[i][2]);
+            System.arraycopy(local, 0, vertices[i], 0, 3);
+        }
+    }
+
     private void beginSculptStroke(float x,float y){
         strokeAdjacency=buildSculptAdjacency();
+        Meshy3DObjectScene.Object3D active = activeSculptObject();
+        float[][] worldVertices = getSculptWorldVertices(active);
         float cx=getWidth()*.5f,cy=getHeight()*.49f,unit=Math.max(1,Math.min(getWidth(),getHeight())*.235f*zoom);
-        float[][] normals=calculateVertexNormals();int best=-1;float bestDistance=Float.MAX_VALUE;
-        for(int i=0;i<vertices.length;i++){
-            float[] q=project(vertices[i][0],vertices[i][1],vertices[i][2],cx,cy,unit);
+        float[][] normals=calculateVertexNormals(worldVertices);int best=-1;float bestDistance=Float.MAX_VALUE;
+        for(int i=0;i<worldVertices.length;i++){
+            float[] p=worldVertices[i];
+            float[] q=project(p[0],p[1],p[2],cx,cy,unit);
             float[] cn=cameraDirectionPoint(normals[i][0],normals[i][1],normals[i][2]);
             if(cn[2]<=0.015f)continue;
             float dx=q[0]-x,dy=q[1]-y,d=dx*dx+dy*dy;
             if(d<bestDistance){bestDistance=d;best=i;}
         }
         if(best>=0){
-            System.arraycopy(vertices[best],0,strokePlanePoint,0,3);
+            System.arraycopy(worldVertices[best],0,strokePlanePoint,0,3);
             System.arraycopy(normals[best],0,strokePlaneNormal,0,3);
         }else{
             strokePlanePoint=new float[]{0,0,0};strokePlaneNormal=new float[]{0,0,1};
         }
     }
     private float[][] calculateVertexNormals(){
-        float[][] normals=new float[vertices.length][3];
+        return calculateVertexNormals(vertices);
+    }
+    private float[][] calculateVertexNormals(float[][] sourceVertices){
+        float[][] normals=new float[sourceVertices.length][3];
         for(int[] face:faces){
-            if(face.length<3)continue;float[] a=vertices[face[0]];
+            if(face.length<3)continue;
+            float[] a=sourceVertices[face[0]];
             for(int j=1;j<face.length-1;j++){
-                float[] b=vertices[face[j]],cc=vertices[face[j+1]];
+                float[] b=sourceVertices[face[j]],cc=sourceVertices[face[j+1]];
                 float ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2];
                 float vx=cc[0]-a[0],vy=cc[1]-a[1],vz=cc[2]-a[2];
                 float nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
@@ -2724,7 +2768,9 @@ public final class Meshy3DViewport extends View {
         // individual brush kernels.
         float effectiveStrength=sculptStrength*sculptPressure*pressureSample;
         float amount=worldRadius*.32f;
-        float[][] normals=calculateVertexNormals();
+        Meshy3DObjectScene.Object3D active = activeSculptObject();
+        float[][] worldVertices = getSculptWorldVertices(active);
+        float[][] normals=calculateVertexNormals(worldVertices);
         if(strokeAdjacency==null||strokeAdjacency.length!=vertices.length)
             strokeAdjacency=buildSculptAdjacency();
         float[] dragWorld=cameraVectorToWorld(dragX/unit,-dragY/unit,0);
@@ -2736,19 +2782,30 @@ public final class Meshy3DViewport extends View {
             // avoids vertex-order bias and gives Smooth/Relax a stable Jacobi step.
             for(int i=0;i<vertices.length;i++){
                 int[] ring=strokeAdjacency[i];float sx=0,sy=0,sz=0;
-                for(int id:ring){float[] p=vertices[id];sx+=p[0];sy+=p[1];sz+=p[2];}
+                for(int id:ring){float[] p=worldVertices[id];sx+=p[0];sy+=p[1];sz+=p[2];}
                 if(ring.length>0){neighborAverage[i][0]=sx/ring.length;neighborAverage[i][1]=sy/ring.length;neighborAverage[i][2]=sz/ring.length;}
                 else System.arraycopy(vertices[i],0,neighborAverage[i],0,3);
             }
         }
         for(int i=0;i<vertices.length;i++){
-            float[] v=vertices[i],normal=normals[i];
+            float[] v=worldVertices[i],normal=normals[i];
             float[] screen=project(v[0],v[1],v[2],cx,cy,unit);
             float sx=screen[0],sy=screen[1];
             float dx=sx-x,dy=sy-y;
-            if(sculptSymmetry==1){float[] m=project(-v[0],v[1],v[2],cx,cy,unit);dx=Math.min(Math.abs(dx),Math.abs(m[0]-x));dy=Math.min(Math.abs(dy),Math.abs(m[1]-y));}
-            else if(sculptSymmetry==2){float[] m=project(v[0],-v[1],v[2],cx,cy,unit);dx=Math.min(Math.abs(dx),Math.abs(m[0]-x));dy=Math.min(Math.abs(dy),Math.abs(m[1]-y));}
-            else if(sculptSymmetry==3){float[] m=project(v[0],v[1],-v[2],cx,cy,unit);dx=Math.min(Math.abs(dx),Math.abs(m[0]-x));dy=Math.min(Math.abs(dy),Math.abs(m[1]-y));}
+            if(sculptSymmetry!=0){
+                float[] local=vertices[i];
+                float mx=local[0],my=local[1],mz=local[2];
+                if(sculptSymmetry==1)mx=-mx;
+                else if(sculptSymmetry==2)my=-my;
+                else mz=-mz;
+                float[] mirrored=active==null?new float[]{mx,my,mz}
+                        :objectScene.transformPoint(active.id,mx,my,mz);
+                float[] m=project(mirrored[0],mirrored[1],mirrored[2],cx,cy,unit);
+                float directDx=sx-x,directDy=sy-y,mirrorDx=m[0]-x,mirrorDy=m[1]-y;
+                if(mirrorDx*mirrorDx+mirrorDy*mirrorDy<directDx*directDx+directDy*directDy){
+                    dx=mirrorDx;dy=mirrorDy;
+                }
+            }
             float distance=(float)Math.hypot(dx,dy);
             if(distance>brushPx)continue;
             float[] cameraNormal=cameraDirectionPoint(normal[0],normal[1],normal[2]);
@@ -2853,6 +2910,11 @@ public final class Meshy3DViewport extends View {
                 default: break;
             }
         }
+        // Transform the evaluated world-space deformation back into the active
+        // mesh's local coordinates. This keeps GLB objects with rotation, scale,
+        // parenting, or offsets editable by the same 25 brush kernels.
+        if (sculptBrush != 7 && sculptBrush != 11)
+            writeSculptWorldVertices(worldVertices, active);
         invalidate();
     }
 
