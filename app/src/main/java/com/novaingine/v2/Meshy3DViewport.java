@@ -2971,7 +2971,7 @@ public final class Meshy3DViewport extends View {
                 }
                 if(polyBuildMode){if(!moved)addPolyBuildPoint(event.getX(),event.getY());performClick();return true;}
                 if(sculpting){
-                    if(dynamicTopologyEnabled && strokeActive) {
+                    if(dynamicTopologyEnabled) {
                         try { voxelRemeshActiveMesh(dynamicTopologyResolution); }
                         catch(IllegalArgumentException | IllegalStateException remeshError) {
                             android.util.Log.w("Meshy3D","Dynamic topology remesh skipped: "+remeshError.getMessage());
