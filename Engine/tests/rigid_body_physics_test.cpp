@@ -43,6 +43,38 @@ int main() {
     physics.step(scene, 1.0f / 60.0f);
     assert(box->transform.position.x > oldX);
 
+    assert(physics.setCollider(boxId, physics::ColliderType::Sphere, 0.45f));
+    assert(!physics.setCollider(boxId, physics::ColliderType::Capsule, -0.1f, 0.8f));
+    assert(physics.setAngularVelocity(boxId, Vec3(0.0f, 1.0f, 0.0f)));
+    const float oldRotationY = box->transform.rotation.y;
+    physics.step(scene, 1.0f / 60.0f);
+    assert(box->transform.rotation.y > oldRotationY);
+
+    Scene constraintScene;
+    Transform left;
+    Transform right;
+    left.position = Vec3(-1.5f, 5.0f, 0.0f);
+    right.position = Vec3(1.5f, 5.0f, 0.0f);
+    const uint32_t leftId = constraintScene.addObject("Anchor A", PrimitiveType::Cube, left, Color());
+    const uint32_t rightId = constraintScene.addObject("Anchor B", PrimitiveType::Cube, right, Color());
+    constraintScene.find(leftId)->isStatic = false;
+    constraintScene.find(rightId)->isStatic = false;
+    RigidBodyWorld constrained;
+    RigidBodyWorld::DistanceConstraint link;
+    link.bodyA = leftId;
+    link.bodyB = rightId;
+    link.restLength = 2.0f;
+    link.stiffness = 1.0f;
+    link.damping = 0.5f;
+    assert(constrained.addDistanceConstraint(link));
+    assert(constrained.setVelocity(rightId, Vec3(4.0f, 0.0f, 0.0f)));
+    for (int frame = 0; frame < 4; ++frame)
+        constrained.step(constraintScene, 1.0f / 60.0f);
+    const Vec3 separation = constraintScene.find(rightId)->transform.position -
+                            constraintScene.find(leftId)->transform.position;
+    assert(length(separation) < 2.2f);
+    constrained.clearConstraints();
+
     const auto bounds = RigidBodyWorld::worldBounds(*box);
     assert(bounds.maximum.y > bounds.minimum.y);
     assert(!physics.setBodyProperties(boxId, -1.0f, 0.2f, 0.4f));
