@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 
-project(NovaingineV2 LANGUAGES CXX)
+project(NovaingineV2 LANGUAGES C CXX)
 
 add_library(
     nova_engine
@@ -11,6 +11,9 @@ add_library(
     src/Renderer/Renderer.cpp
 
     src/Scene/SceneFactory.cpp
+
+    src/ThirdParty/BasisUniversal/transcoder/basisu_mobile_transcoder.cpp
+    src/ThirdParty/BasisUniversal/zstd/zstddeclib.c
 )
 
 target_compile_features(
@@ -35,4 +38,18 @@ target_link_libraries(
     PRIVATE
     ${log-lib}
     ${gles-lib}
+)
+
+target_include_directories(
+    nova_engine
+    PRIVATE
+    src/ThirdParty/BasisUniversal/transcoder
+    src/ThirdParty/BasisUniversal/zstd
+)
+
+# Keep warnings from vendored third-party codecs separate from engine warnings.
+set_source_files_properties(
+    src/ThirdParty/BasisUniversal/transcoder/basisu_mobile_transcoder.cpp
+    src/ThirdParty/BasisUniversal/zstd/zstddeclib.c
+    PROPERTIES COMPILE_OPTIONS "-w"
 )

@@ -25,6 +25,7 @@
 #include "../Scene/SceneFactory.h"
 #include "../Renderer/Renderer.h"
 #include "../Renderer/Ktx2Decoder.h"
+#include "../Renderer/BasisKtx2Decoder.h"
 #include "../Renderer/MeshLodGenerator.h"
 #include "../Physics/PhysicsWorld.h"
 #include "../Physics/RigidBodyWorld.h"
@@ -2152,6 +2153,13 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if (nova::rendering::isKtx2File(encoded)) {
                 decodedOk = nova::rendering::decodeKtx2GpuCompressed(
                         encoded, decoded, &decodeError);
+                if (!decodedOk) {
+                    std::string basisError;
+                    decodedOk = nova::rendering::decodeBasisKtx2(
+                            encoded, decoded, &basisError);
+                    if (!decodedOk && !basisError.empty())
+                        decodeError = basisError;
+                }
             } else {
                 decodedOk = decodeImageRgba(env, encoded, decoded);
                 if (!decodedOk) decodeError = "Android BitmapFactory could not decode image bytes";
