@@ -39,6 +39,9 @@ public final class Meshy3DViewport extends View {
     private int[][] faces = document.copyFaces();
     private float[] vertexMask = new float[vertices.length];
     private boolean meshEditMode;
+    private boolean knifeMode;
+    private boolean knifeStrokeActive;
+    private float knifeStartX,knifeStartY,knifeEndX,knifeEndY;
     private Meshy3DCore.SelectMode selectionMode = Meshy3DCore.SelectMode.FACE;
     private boolean meshVisible = true;
     private boolean showFloorGrid = true;
@@ -1296,6 +1299,54 @@ public final class Meshy3DViewport extends View {
     public void slideSelected(float factor,boolean edgeMode){document.slideSelected(factor,edgeMode);syncViewportFromCore();}
     public void decimatePlanar(float angle,int targetFaces){document.decimatePlanar(angle,targetFaces);syncViewportFromCore();}
     public void unSubdividePlanar(){document.decimatePlanar(.5f,4);syncViewportFromCore();}
+    public void setKnifeMode(boolean enabled){
+        if(enabled){
+            if(!meshEditMode)setMeshEditMode(true);
+            if(!meshEditMode||!ensureEditableMeshActive())
+                throw new IllegalStateException("Select a visible mesh before using Knife.");
+            syncCoreFromViewport();
+        }
+        knifeMode=enabled;
+        knifeStrokeActive=false;
+        invalidate();
+    }
+    public boolean isKnifeMode(){return knifeMode;}
+
+    private int commitKnifeCut(float x1,float y1,float x2,float y2){
+        syncCoreFromViewport();
+        Meshy3DObjectScene.Object3D active=objectScene.getObject(objectSceneActiveId);
+        if(active==null||active.mesh==null)return 0;
+        float[][] local=document.copyVertices();
+        float[][] screen=new float[local.length][2];
+        float cx=getWidth()*.5f,cy=getHeight()*.49f;
+        float unit=Math.max(1f,Math.min(getWidth(),getHeight())*.235f*zoom);
+        for(int i=0;i<local.length;i++){
+            float[] world=objectScene.transformPoint(active.id,local[i][0],local[i][1],local[i][2]);
+            float[] projected=project(world[0],world[1],world[2],cx,cy,unit);
+            screen[i][0]=projected[0];screen[i][1]=projected[1];
+        }
+        int[][] polygons=document.copyFaces();
+        boolean[] visible=new boolean[polygons.length];
+        for(int i=0;i<polygons.length;i++){
+            int[] face=polygons[i];
+            if(face.length<3)continue;
+            float[] aWorld=objectScene.transformPoint(active.id,local[face[0]][0],local[face[0]][1],local[face[0]][2]);
+            float[] bWorld=objectScene.transformPoint(active.id,local[face[1]][0],local[face[1]][1],local[face[1]][2]);
+            float[] cWorld=objectScene.transformPoint(active.id,local[face[2]][0],local[face[2]][1],local[face[2]][2]);
+            float[] a=cameraPoint(aWorld[0],aWorld[1],aWorld[2]);
+            float[] b=cameraPoint(bWorld[0],bWorld[1],bWorld[2]);
+            float[] c=cameraPoint(cWorld[0],cWorld[1],cWorld[2]);
+            float abx=b[0]-a[0],aby=b[1]-a[1],abz=b[2]-a[2];
+            float acx=c[0]-a[0],acy=c[1]-a[1],acz=c[2]-a[2];
+            float nz=abx*acy-aby*acx;
+            visible[i]=nz>0.0001f;
+        }
+        int split=document.knifeCutProjectedSegment(screen,visible,x1,y1,x2,y2);
+        if(split>0)syncViewportFromCore();
+        syncCoreFromViewport();
+        return split;
+    }
+
     public void startPolyBuild(){polyBuildPoints.clear();polyBuildMode=true;meshEditMode=true;invalidate();}
     private float[] worldPointFromScreen(float x,float y){
         float cx=getWidth()*.5f,cy=getHeight()*.49f,unit=Math.max(1,Math.min(getWidth(),getHeight())*.235f*zoom);
@@ -1812,6 +1863,15 @@ public final class Meshy3DViewport extends View {
             paint.setStrokeWidth(1f*d);paint.setColor(0x887E8792);
             canvas.drawCircle(sculptCursorX,sculptCursorY,radius*(1f-sculptStrength*.35f),paint);
             paint.setStyle(Paint.Style.FILL);
+        }
+        if(knifeMode&&knifeStrokeActive){
+            float d=getResources().getDisplayMetrics().density;
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.6f*d);
+            paint.setColor(0xFF42D9F5);
+            canvas.drawLine(knifeStartX,knifeStartY,knifeEndX,knifeEndY,paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextSize(10f*d);
+            canvas.drawText("KNIFE",knifeStartX+7f*d,knifeStartY-8f*d,paint);
         }
         if(measurementHasStart) {
             float d=getResources().getDisplayMetrics().density;
@@ -3020,6 +3080,14 @@ public final class Meshy3DViewport extends View {
                     lastX=event.getX();lastY=event.getY();
                     return true;
                 }
+                if(knifeMode&&meshEditMode&&!sculpting){
+                    knifeStrokeActive=true;
+                    knifeStartX=knifeEndX=event.getX();
+                    knifeStartY=knifeEndY=event.getY();
+                    moved=false;
+                    invalidate();
+                    return true;
+                }
                 if(!sculpting&&!meshEditMode&&objectSelectionEnabled&&objectBoxSelectEnabled){
                     objectBoxSelecting=true;objectBoxEndX=downX;objectBoxEndY=downY;invalidate();return true;
                 }
@@ -3065,6 +3133,10 @@ public final class Meshy3DViewport extends View {
                 }
                 moved=true; return true;
             case MotionEvent.ACTION_MOVE:
+                if(knifeStrokeActive){
+                    knifeEndX=event.getX();knifeEndY=event.getY();
+                    moved=true;invalidate();return true;
+                }
                 if(measureMode) {
                     if(measurementHasStart) {
                         measurementEndX=event.getX();measurementEndY=event.getY();
@@ -3158,6 +3230,19 @@ public final class Meshy3DViewport extends View {
                 return true;
             case MotionEvent.ACTION_UP:
                 strokeActive=false;
+                if(knifeStrokeActive){
+                    knifeEndX=event.getX();knifeEndY=event.getY();
+                    knifeStrokeActive=false;
+                    int cut=0;
+                    if(Math.hypot(knifeEndX-knifeStartX,knifeEndY-knifeStartY)>
+                            Math.max(10f*d,android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop())){
+                        cut=commitKnifeCut(knifeStartX,knifeStartY,knifeEndX,knifeEndY);
+                    }
+                    if(cut==0)android.widget.Toast.makeText(getContext(),
+                            "Knife: drag across a visible face to cut it.",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    invalidate();performClick();return true;
+                }
                 if(measureMode) {
                     if(!measurementHasStart) {
                         measurementStartX=event.getX();measurementStartY=event.getY();
@@ -3221,6 +3306,7 @@ public final class Meshy3DViewport extends View {
                 lastPinchDistance=0; performClick(); return true;
             case MotionEvent.ACTION_CANCEL:
                 if(sculpting && strokeActive)syncCoreFromViewport();
+                knifeStrokeActive=false;
                 strokeActive=false; lastPinchDistance=0;
                 objectSurfaceDragPending=false;objectSurfaceDragging=false;
                 return true;
