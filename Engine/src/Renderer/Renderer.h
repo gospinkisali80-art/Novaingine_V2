@@ -11,6 +11,7 @@
 #include "../Geometry/Mesh.h"
 #include "../Scene/Scene.h"
 #include "ShaderProgram.h"
+#include "MaterialTextures.h"
 using namespace nova;
 
 struct RendererSettings {
@@ -114,6 +115,8 @@ public:
 
     bool uploadMesh(uint32_t objectId, const Mesh& mesh);
     bool updateMeshVertices(uint32_t objectId, const Mesh& mesh);
+    bool uploadMaterialTextures(uint32_t objectId, const MaterialTextureSet& textures);
+    void releaseMaterialTextures(uint32_t objectId);
     void releaseMesh(uint32_t objectId);
     void releaseAllMeshes();
 
@@ -269,7 +272,17 @@ private:
     RendererSettings settings_;
     RendererStatistics statistics_;
 
+    struct GPUMaterialTextures {
+        GLuint baseColor = 0;
+        GLuint normal = 0;
+        GLuint metallicRoughness = 0;
+        GLuint emissive = 0;
+        Vec3 emissiveFactor{0.0f, 0.0f, 0.0f};
+        float normalScale = 1.0f;
+    };
+
     std::unordered_map<uint32_t, GPUBuffer> gpuBuffers_;
+    std::unordered_map<uint32_t, GPUMaterialTextures> materialTextures_;
 
     ShaderProgram sceneProgram_;
     ShaderProgram shadowProgram_;
