@@ -2386,9 +2386,16 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     }
     cgltf_free(data);
     if (!imported) return 0;
-    if(firstImportedId!=0&&(!gltfRuntime->animations.empty()||!gltfRuntime->skins.empty())){
+    const nova::gltf::AssetValidation assetValidation =
+            nova::gltf::validateAssetRuntime(*gltfRuntime);
+    if (!assetValidation.valid) {
+        NOVA_LOG("GLB animation validation failed for asset %u: %s",
+                firstImportedId, assetValidation.message.c_str());
+    }
+    if(firstImportedId!=0&&assetValidation.valid&&
+            (!gltfRuntime->animations.empty()||!gltfRuntime->skins.empty())){
         gGltfRuntimeAssets[firstImportedId]=gltfRuntime;
-    }else if(firstImportedId!=0){
+    }else if(firstImportedId!=0&&assetValidation.valid){
         bool hasMorphs=false;
         for(const auto& primitive:gltfRuntime->primitives)
             if(!primitive.morphTargets.empty()){hasMorphs=true;break;}
@@ -2410,6 +2417,52 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     gCamera.position=target+nova::Vec3(distance*0.55f,distance*0.45f,distance);
     setCameraDirection(target-gCamera.position);
     return static_cast<jint>(imported);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBAnimationDiagnostics(
+    JNIEnv* env, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass) return nullptr;
+    std::vector<uint32_t> ids;
+    ids.reserve(gGltfRuntimeAssets.size());
+    for (const auto& entry : gGltfRuntimeAssets) ids.push_back(entry.first);
+    std::sort(ids.begin(), ids.end());
+    const jsize count = static_cast<jsize>(ids.size());
+    jobjectArray output = env->NewObjectArray(std::max<jsize>(count, 1),
+            stringClass, nullptr);
+    if (!output) {
+        env->DeleteLocalRef(stringClass);
+        return nullptr;
+    }
+    if (ids.empty()) {
+        jstring empty = env->NewStringUTF(
+                "No animated or morphed GLB asset is loaded. Import an animated GLB first.");
+        env->SetObjectArrayElement(output, 0, empty);
+        env->DeleteLocalRef(empty);
+    } else {
+        for (jsize i = 0; i < count; ++i) {
+            const uint32_t id = ids[static_cast<size_t>(i)];
+            const auto found = gGltfRuntimeAssets.find(id);
+            if (found == gGltfRuntimeAssets.end() || !found->second) continue;
+            const nova::gltf::AssetValidation report =
+                    nova::gltf::validateAssetRuntime(*found->second);
+            const std::string line = std::string("Object ") + std::to_string(id) +
+                    (report.valid ? " — PASS" : " — FAIL") +
+                    " | " + report.message +
+                    " | Nodes " + std::to_string(report.nodeCount) +
+                    " | Joints " + std::to_string(report.jointCount) +
+                    " | Meshes " + std::to_string(report.primitiveCount) +
+                    " | Clips " + std::to_string(report.animationCount);
+            jstring value = env->NewStringUTF(line.c_str());
+            env->SetObjectArrayElement(output, i, value);
+            env->DeleteLocalRef(value);
+        }
+    }
+    env->DeleteLocalRef(stringClass);
+    return output;
 }
 
 JNIEXPORT jint JNICALL
