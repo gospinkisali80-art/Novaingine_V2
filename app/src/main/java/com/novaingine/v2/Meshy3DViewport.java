@@ -2899,6 +2899,9 @@ public final class Meshy3DViewport extends View {
                     moved=true;
                     return true;
                 }
+                // Sculpt Mode is a dedicated thumb workspace: never reinterpret a stroke,
+                // a cancelled multi-touch gesture, or a resting finger as camera orbit/pan.
+                if(sculpting)return true;
                 if(event.getPointerCount()>=2){
                     float distance=pointerDistance(event);
                     float centerX=(event.getX(0)+event.getX(1))*.5f;
