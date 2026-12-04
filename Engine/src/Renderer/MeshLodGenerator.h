@@ -82,6 +82,8 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
         output.normal = output.normal + vertex.normal;
         output.u += vertex.u;
         output.v += vertex.v;
+        output.u1 += vertex.u1;
+        output.v1 += vertex.v1;
         ++output.count;
         remap[i] = destination;
     }
@@ -94,7 +96,8 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
         Vec3 normal = normalize(item.normal);
         if (length(normal) < 1.0e-6f) normal = Vec3(0, 1, 0);
         outputVertices.emplace_back(item.position * inverseCount, normal,
-                item.u * inverseCount, item.v * inverseCount);
+                item.u * inverseCount, item.v * inverseCount,
+                item.u1 * inverseCount, item.v1 * inverseCount);
     }
 
     std::vector<uint32_t> outputIndices;
@@ -121,6 +124,32 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
     Mesh result;
     result.setData(std::move(outputVertices), std::move(outputIndices));
     return result;
+}
+
+
+
+// Triangle-subset LOD preserves every source vertex and therefore preserves
+// joint influences and morph target indexing for CPU-deformed GLB meshes.
+// It reduces index/triangle work; it intentionally does not claim to reduce
+// the vertex skinning cost.
+inline Mesh generateTriangleSubsetLod(const Mesh& source, size_t triangleStride) {
+    if (!source.isValid() || triangleStride < 2) return Mesh{};
+    const auto& vertices = source.getVertices();
+    const auto& indices = source.getIndices();
+    std::vector<Vertex> copied(vertices.begin(), vertices.end());
+    std::vector<uint32_t> reduced;
+    const size_t triangleCount = indices.size() / 3;
+    reduced.reserve(((triangleCount + triangleStride - 1) / triangleStride) * 3);
+    for (size_t triangle = 0; triangle < triangleCount; triangle += triangleStride) {
+        const size_t offset = triangle * 3;
+        reduced.push_back(indices[offset]);
+        reduced.push_back(indices[offset + 1]);
+        reduced.push_back(indices[offset + 2]);
+    }
+    if (reduced.empty()) return Mesh{};
+    Mesh output;
+    output.setData(std::move(copied), std::move(reduced));
+    return output;
 }
 
 } // namespace rendering

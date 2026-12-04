@@ -132,6 +132,7 @@ public:
 
     bool uploadMesh(uint32_t objectId, const Mesh& mesh);
     bool setMeshLODs(uint32_t objectId, const std::vector<MeshLodLevel>& levels);
+    bool updateMeshLODs(uint32_t objectId, const std::vector<MeshLodLevel>& levels);
     bool updateMeshVertices(uint32_t objectId, const Mesh& mesh);
     bool uploadMaterialTextures(uint32_t objectId, const MaterialTextureSet& textures);
     void releaseMaterialTextures(uint32_t objectId);

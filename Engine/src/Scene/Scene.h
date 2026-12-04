@@ -39,20 +39,23 @@ struct Color {
         : r(red), g(green), b(blue), a(alpha) {}
 };
 
+enum class MaterialAlphaMode : uint8_t { Opaque = 0, Mask = 1, Blend = 2 };
+
 struct Material {
     Vec3 baseColor;
     float roughness;
     float metallic;
+    float alphaCutoff;
+    MaterialAlphaMode alphaMode;
+    bool doubleSided;
 
     Material()
-        : baseColor(1.0f, 1.0f, 1.0f),
-          roughness(0.6f),
-          metallic(0.0f) {}
+        : baseColor(1.0f, 1.0f, 1.0f), roughness(0.6f), metallic(0.0f),
+          alphaCutoff(0.5f), alphaMode(MaterialAlphaMode::Opaque), doubleSided(false) {}
 
     explicit Material(const Color& color)
-        : baseColor(color.r, color.g, color.b),
-          roughness(0.6f),
-          metallic(0.0f) {}
+        : baseColor(color.r, color.g, color.b), roughness(0.6f), metallic(0.0f),
+          alphaCutoff(0.5f), alphaMode(MaterialAlphaMode::Opaque), doubleSided(false) {}
 };
 
 struct Transform {

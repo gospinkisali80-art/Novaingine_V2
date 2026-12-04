@@ -18,12 +18,16 @@ struct Vertex {
 
     float u;
     float v;
+    float u1;
+    float v1;
 
     Vertex()
         : position(),
           normal(0.0f, 1.0f, 0.0f),
           u(0.0f),
-          v(0.0f) {}
+          v(0.0f),
+          u1(0.0f),
+          v1(0.0f) {}
 
     Vertex(
         const Vec3& positionValue,
@@ -33,7 +37,14 @@ struct Vertex {
         : position(positionValue),
           normal(normalValue),
           u(textureU),
-          v(textureV) {}
+          v(textureV),
+          u1(textureU),
+          v1(textureV) {}
+
+    Vertex(const Vec3& positionValue, const Vec3& normalValue,
+           float textureU, float textureV, float textureU1, float textureV1)
+        : position(positionValue), normal(normalValue),
+          u(textureU), v(textureV), u1(textureU1), v1(textureV1) {}
 };
 
 struct Bounds {
