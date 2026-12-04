@@ -563,7 +563,8 @@ public final class Meshy3DViewport extends View {
         float cx=getWidth()*.5f,cy=getHeight()*.49f;
         float unit=Math.max(1f,Math.min(getWidth(),getHeight())*.235f*zoom);
         float[] rayOrigin={0f,0f,projectionDistance};
-        float[] rayDirection={(x-cx)/unit,-(y-cy)/unit,-1f};
+        float inverseProjection=1f/Math.max(0.1f,projectionDistance);
+        float[] rayDirection={(x-cx)*inverseProjection/unit,-(y-cy)*inverseProjection/unit,-1f};
         Meshy3DObjectScene.Object3D best=null;
         float bestDepth=Float.POSITIVE_INFINITY,bestMarkerDistance=Float.POSITIVE_INFINITY;
         float markerRadius=22f*getResources().getDisplayMetrics().density;
