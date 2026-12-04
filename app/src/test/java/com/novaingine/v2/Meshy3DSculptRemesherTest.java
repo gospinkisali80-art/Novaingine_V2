@@ -28,6 +28,20 @@ public class Meshy3DSculptRemesherTest {
         assertTrue(result.faces.length > 6);
     }
 
+    @Test public void preservesPaintedMaskWeightsAcrossVoxelRemesh() {
+        float[] sourceMask={1f,0f,0f,0f,0f,0f,0f,0f};
+        Meshy3DSculptRemesher.Result result =
+            Meshy3DSculptRemesher.remesh(cube(1f),cubeFaces(0),sourceMask,28);
+        assertEquals("Every remeshed vertex needs one mask value",
+                result.vertices.length,result.mask.length);
+        boolean foundPaintedRegion=false;
+        for(float value:result.mask){
+            assertTrue("Mask values must stay in [0,1]",value>=0f&&value<=1f);
+            if(value>0.001f)foundPaintedRegion=true;
+        }
+        assertTrue("Remeshing must transfer the painted corner mask",foundPaintedRegion);
+    }
+
     @Test public void acceptsSingleOpenQuadSurface() {
         float[][] plane = {
             {-1f,-1f,0f},{1f,-1f,0f},{1f,1f,0f},{-1f,1f,0f}
