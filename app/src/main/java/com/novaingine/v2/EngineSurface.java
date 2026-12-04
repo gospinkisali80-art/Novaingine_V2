@@ -144,6 +144,52 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    public void getGLBAssets(java.util.function.Consumer<String[]> callback) {
+        queueEvent(() -> {
+            String[] rows = NativeBridge.nativeGetGLBAssets();
+            if (callback != null) post(() -> callback.accept(rows == null ? new String[0] : rows));
+        });
+    }
+
+    public void getGLBSkeleton(int assetIndex, java.util.function.Consumer<String[]> callback) {
+        queueEvent(() -> {
+            String[] rows = NativeBridge.nativeGetGLBSkeleton(assetIndex);
+            if (callback != null) post(() -> callback.accept(rows == null ? new String[0] : rows));
+        });
+    }
+
+    public void getGLBMorphTargets(int assetIndex, int bindingIndex, java.util.function.Consumer<String[]> callback) {
+        queueEvent(() -> {
+            String[] rows = NativeBridge.nativeGetGLBMorphTargets(assetIndex, bindingIndex);
+            if (callback != null) post(() -> callback.accept(rows == null ? new String[0] : rows));
+        });
+    }
+
+    public void getGLBAnimations(java.util.function.Consumer<String[]> callback) {
+        queueEvent(() -> {
+            String[] rows = NativeBridge.nativeGetGLBAnimations();
+            if (callback != null) post(() -> callback.accept(rows == null ? new String[0] : rows));
+        });
+    }
+
+    public void setGLBMorphWeight(int assetIndex, int bindingIndex, int targetIndex, float weight) {
+        float safeWeight = Math.max(-4.0f, Math.min(4.0f, weight));
+        queueEvent(() -> NativeBridge.nativeSetGLBMorphWeight(assetIndex, bindingIndex, targetIndex, safeWeight));
+    }
+
+    public void setGLBAnimation(int assetIndex, int clipIndex, boolean playing) {
+        queueEvent(() -> NativeBridge.nativeSetGLBAnimation(assetIndex, clipIndex, playing));
+    }
+
+    public void setGLBAnimationTime(int assetIndex, float seconds) {
+        if (!Float.isFinite(seconds) || seconds < 0.0f) return;
+        queueEvent(() -> NativeBridge.nativeSetGLBAnimationTime(assetIndex, seconds));
+    }
+
+    public void setGLBAnimationPlaying(int assetIndex, boolean playing) {
+        queueEvent(() -> NativeBridge.nativeSetGLBAnimationPlaying(assetIndex, playing));
+    }
+
     public void setManualSculptWorkspace(boolean enabled) {
         queueEvent(() -> NativeBridge.nativeSetManualSculptWorkspace(enabled));
     }
