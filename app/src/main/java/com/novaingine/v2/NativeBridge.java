@@ -130,6 +130,7 @@ public final class NativeBridge {
 
     public static native int nativeImportGlb(String path);
     public static native String[] nativeGetGLBAnimationDiagnostics();
+    public static native String nativeRunSkeletalAnimationSelfTest();
     public static native int nativeClearMeshyImported();
     public static native int nativeCreateSculptMesh(int shape, int density);
     public static native int nativeRefineSculptMesh();
