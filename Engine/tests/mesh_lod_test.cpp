@@ -34,5 +34,19 @@ int main() {
     assert(lod.vertexCount() < grid.vertexCount());
     assert(lod.triangleCount() < grid.triangleCount());
     assert(lod.getBounds().valid);
+
+    // Index-only animated LOD must preserve source vertex indices and TEXCOORD_1.
+    Mesh uvMesh;
+    uvMesh.setData({
+        Vertex(Vec3(0,0,0),Vec3(0,0,1),0,0,0.1f,0.2f),
+        Vertex(Vec3(1,0,0),Vec3(0,0,1),1,0,0.8f,0.2f),
+        Vertex(Vec3(0,1,0),Vec3(0,0,1),0,1,0.1f,0.9f),
+        Vertex(Vec3(1,1,0),Vec3(0,0,1),1,1,0.8f,0.9f)
+    },{0,1,2,1,3,2});
+    const auto subset = generateTriangleSubsetIndices(uvMesh,2);
+    assert(subset.size()==3);
+    for (uint32_t index : subset) assert(index < uvMesh.vertexCount());
+    assert(std::fabs(uvMesh.getVertices()[1].u1-0.8f)<1e-6f);
+
     return 0;
 }

@@ -79,6 +79,9 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -pedantic Engine/tests/physics_acceleration_test.cpp -o "$RUNNER_TEMP/physics_acceleration_test"
           "$RUNNER_TEMP/physics_acceleration_test"
 
+          g++ -std=c++17 -Wall -Wextra -pedantic Engine/tests/ktx2_decoder_test.cpp -o "$RUNNER_TEMP/ktx2_decoder_test"
+          "$RUNNER_TEMP/ktx2_decoder_test"
+
       - name: Run regression tests and build debug APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug
 
