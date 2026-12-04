@@ -552,9 +552,37 @@ private:
     }
 
     void stepFixed(Scene& scene, const MeshMap& customMeshes, float dt) {
+        int requiredSubsteps = 1;
+        for (const SceneObject& object : scene.getObjects()) {
+            if (object.isStatic || !object.visible) continue;
+            const auto body = bodies_.find(object.id);
+            if (body == bodies_.end()) continue;
+            const Collider collider = colliderFor(object.id);
+            const Vec3 scale(std::fabs(object.transform.scale.x),
+                             std::fabs(object.transform.scale.y),
+                             std::fabs(object.transform.scale.z));
+            float feature = collider.type == physics::ColliderType::Box
+                    ? 0.5f * std::min(scale.x, std::min(scale.y, scale.z))
+                    : collider.radius * std::min(scale.x, std::min(scale.y, scale.z));
+            if (collider.type == physics::ColliderType::Capsule)
+                feature = std::min(feature, collider.radius * std::min(scale.x, scale.z));
+            feature = std::max(feature, 0.02f);
+            const float travel = length(body->second.velocity) * dt +
+                                 0.5f * GRAVITY * dt * dt;
+            requiredSubsteps = std::max(requiredSubsteps,
+                    static_cast<int>(std::ceil(travel / (feature * 0.4f))));
+        }
+        const int substeps = std::clamp(requiredSubsteps, 1, 32);
+        const float substepDelta = dt / static_cast<float>(substeps);
+        for (int i = 0; i < substeps; ++i)
+            stepMicrostep(scene, customMeshes, substepDelta);
+    }
+
+    void stepMicrostep(Scene& scene, const MeshMap& customMeshes, float dt) {
         std::vector<SceneObject*> dynamicObjects;
         std::vector<SceneObject*> staticObjects;
         std::unordered_set<uint32_t> activeIds;
+        std::unordered_map<uint32_t, Vec3> previousPositions;
         dynamicObjects.reserve(scene.objectCount());
         staticObjects.reserve(scene.objectCount());
 
@@ -566,6 +594,7 @@ private:
                 dynamicObjects.push_back(&object);
                 activeIds.insert(object.id);
                 BodyState& body = bodies_[object.id];
+                previousPositions[object.id] = object.transform.position;
                 body.velocity.y -= GRAVITY * dt;
                 object.transform.position = object.transform.position +
                                             body.velocity * dt;
@@ -581,6 +610,87 @@ private:
                 ++it;
         }
 
+        // Continuous collision detection: sweep a conservative bounding sphere
+        // from the previous centre to the integrated centre and stop at the
+        // earliest static AABB or triangle hit before discrete contact solving.
+        for (SceneObject* dynamicObject : dynamicObjects) {
+            const auto previous = previousPositions.find(dynamicObject->id);
+            if (previous == previousPositions.end()) continue;
+            BodyState& body = bodies_[dynamicObject->id];
+            const Collider collider = colliderFor(dynamicObject->id);
+            const Vec3 scale(std::fabs(dynamicObject->transform.scale.x),
+                             std::fabs(dynamicObject->transform.scale.y),
+                             std::fabs(dynamicObject->transform.scale.z));
+            float radius = collider.radius * std::max(scale.x, std::max(scale.y, scale.z));
+            if (collider.type == physics::ColliderType::Capsule)
+                radius += collider.halfHeight * scale.y;
+            else if (collider.type == physics::ColliderType::Box)
+                radius = length(Vec3(scale.x * 0.5f, scale.y * 0.5f, scale.z * 0.5f));
+            radius = std::max(radius, 0.01f);
+            const Vec3 end = dynamicObject->transform.position;
+            physics::SweptHit earliest;
+            for (SceneObject* obstacle : staticObjects) {
+                const Collider obstacleCollider = colliderFor(obstacle->id);
+                if (obstacleCollider.type == physics::ColliderType::TriangleMesh) {
+                    const auto mesh = customMeshes.find(obstacle->id);
+                    if (mesh == customMeshes.end()) continue;
+                    const auto& bvh = triangleBvh(obstacle->id, mesh->second);
+                    physics::Aabb localSweep;
+                    localSweep.minimum = Vec3(std::numeric_limits<float>::max(),
+                            std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+                    localSweep.maximum = Vec3(-std::numeric_limits<float>::max(),
+                            -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+                    const float meshScale = std::max(0.001f, std::min(
+                            std::fabs(obstacle->transform.scale.x),
+                            std::min(std::fabs(obstacle->transform.scale.y),
+                                     std::fabs(obstacle->transform.scale.z))));
+                    const float localRadius = radius / meshScale;
+                    for (int endpoint = 0; endpoint < 2; ++endpoint) {
+                        const Vec3 world = endpoint == 0 ? previous->second : end;
+                        const Vec3 local = meshLocalPoint(*obstacle, world);
+                        localSweep.minimum.x = std::min(localSweep.minimum.x, local.x - localRadius);
+                        localSweep.minimum.y = std::min(localSweep.minimum.y, local.y - localRadius);
+                        localSweep.minimum.z = std::min(localSweep.minimum.z, local.z - localRadius);
+                        localSweep.maximum.x = std::max(localSweep.maximum.x, local.x + localRadius);
+                        localSweep.maximum.y = std::max(localSweep.maximum.y, local.y + localRadius);
+                        localSweep.maximum.z = std::max(localSweep.maximum.z, local.z + localRadius);
+                    }
+                    std::vector<uint32_t> candidates;
+                    bvh.query(localSweep, candidates);
+                    const auto& vertices = mesh->second.getVertices();
+                    const auto& indices = mesh->second.getIndices();
+                    for (uint32_t offset : candidates) {
+                        if (static_cast<size_t>(offset) + 2 >= indices.size()) continue;
+                        const uint32_t ia = indices[offset], ib = indices[offset + 1],
+                                       ic = indices[offset + 2];
+                        if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
+                        const physics::Triangle triangle{
+                            meshWorldPoint(*obstacle, vertices[ia].position),
+                            meshWorldPoint(*obstacle, vertices[ib].position),
+                            meshWorldPoint(*obstacle, vertices[ic].position)};
+                        const auto hit = physics::sweptSphereTriangle(
+                                physics::Sphere{previous->second, radius}, end, triangle);
+                        if (hit.hit && (!earliest.hit || hit.time < earliest.time))
+                            earliest = hit;
+                    }
+                } else {
+                    const auto hit = physics::sweptSphereAabb(
+                            physics::Sphere{previous->second, radius}, end,
+                            collisionBounds(worldBounds(*obstacle)));
+                    if (hit.hit && (!earliest.hit || hit.time < earliest.time))
+                        earliest = hit;
+                }
+            }
+            if (earliest.hit) {
+                dynamicObject->transform.position = previous->second +
+                        (end - previous->second) * std::max(0.0f, earliest.time - 0.0005f);
+                const float normalSpeed = dot(body.velocity, earliest.normal);
+                if (normalSpeed < 0.0f)
+                    body.velocity = body.velocity - earliest.normal *
+                            ((1.0f + body.restitution) * normalSpeed);
+            }
+        }
+
         for (int iteration = 0; iteration < SOLVER_ITERATIONS; ++iteration) {
             for (SceneObject* dynamicObject : dynamicObjects) {
                 BodyState& body = bodies_[dynamicObject->id];
@@ -588,19 +698,27 @@ private:
                     const Collider staticCollider = colliderFor(staticObject->id);
                     if (staticCollider.type == physics::ColliderType::TriangleMesh) {
                         const auto mesh = customMeshes.find(staticObject->id);
-                        if (mesh != customMeshes.end())
-                            solveMeshCollision(*dynamicObject, body, *staticObject, mesh->second);
-                    } else {
+                        if (mesh != customMeshes.end()) {
+                            const auto& bvh = triangleBvh(staticObject->id, mesh->second);
+                            solveMeshCollision(*dynamicObject, body, *staticObject,
+                                               mesh->second, bvh);
+                        }
+                    } else if (physics::overlapsAabb(
+                            collisionBounds(worldBounds(*dynamicObject)),
+                            collisionBounds(worldBounds(*staticObject)))) {
                         solvePair(*dynamicObject, body, staticObject, nullptr);
                     }
                 }
             }
-            for (size_t i = 0; i < dynamicObjects.size(); ++i) {
-                for (size_t j = i + 1; j < dynamicObjects.size(); ++j) {
-                    SceneObject& a = *dynamicObjects[i];
-                    SceneObject& b = *dynamicObjects[j];
-                    solvePair(a, bodies_[a.id], &b, &bodies_[b.id]);
-                }
+            std::vector<physics::Aabb> dynamicBounds;
+            dynamicBounds.reserve(dynamicObjects.size());
+            for (SceneObject* object : dynamicObjects)
+                dynamicBounds.push_back(collisionBounds(worldBounds(*object)));
+            const auto candidatePairs = physics::sweepAndPrune(dynamicBounds);
+            for (const auto& pair : candidatePairs) {
+                SceneObject& a = *dynamicObjects[pair.first];
+                SceneObject& b = *dynamicObjects[pair.second];
+                solvePair(a, bodies_[a.id], &b, &bodies_[b.id]);
             }
             solveDistanceConstraints(scene);
         }
