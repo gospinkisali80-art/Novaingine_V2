@@ -145,6 +145,16 @@ public final class NativeBridge {
     public static native void nativeBeginSculptStroke();
     public static native int nativeSculptAtScreen(float x, float y, float radius, float strength, int brush, float falloff, int symmetryAxis, boolean subtract, float pressure);
     public static native void nativeEndSculptStroke();
+    public static native int nativeVoxelRemeshSculptMesh(int resolution);
+    public static native void nativeSetDynamicTopologyOptions(boolean enabled, float detail);
+    public static native int nativeAddMultiresLevel();
+    public static native int nativeSetMultiresLevel(int level);
+    public static native int nativeGetMultiresLevel();
+    public static native int nativeCreateFaceSet();
+    public static native void nativeSetFaceSetPaintMode(boolean enabled);
+    public static native void nativeSetFaceSetOverlay(boolean enabled);
+    public static native int nativeApplySculptMaskOperation(int operation, float strength);
+
     public static native boolean nativeSetVisualScript(int[] nodeData, float[] nodeValues, boolean enabled);
     public static native int nativeSculptSelectedMesh(float x, float y, float z, float radius, float strength, int mode, boolean symmetry);
     public static native int nativeAISculptSelectedMesh(float x, float y, float z, float radius, float strength, int brush, float falloff, boolean symmetry, float dragX, float dragY, float dragZ);
