@@ -23,6 +23,7 @@
 #include "../Scene/SceneFactory.h"
 #include "../Renderer/Renderer.h"
 #include "../Physics/PhysicsWorld.h"
+#include "../Physics/RigidBodyWorld.h"
 #include "../Geometry/Mesh.h"
 #include "../Geometry/PrimitiveBuilder.h"
 #include "../Geometry/MeshSculptor.h"
@@ -44,6 +45,7 @@ std::mutex engineMutex;
 
 Renderer gRenderer;
 nova::Scene gScene;
+nova::RigidBodyWorld gRigidBodyWorld;
 std::unordered_map<uint32_t, nova::Mesh> gCustomMeshes;
 std::unordered_map<uint32_t, std::vector<float>> gSculptMasks;
 std::unordered_map<uint32_t,std::shared_ptr<nova::gltf::AssetRuntime>> gGltfRuntimeAssets;
@@ -802,7 +804,10 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         }
     }
 
-    if(!gPaused)updateGltfAnimationRuntime(dt,gPlayMode);
+    if (!gPaused) {
+        if (gPlayMode) gRigidBodyWorld.step(gScene, dt);
+        updateGltfAnimationRuntime(dt, gPlayMode);
+    }
     if(gSculptMaskDirty.load(std::memory_order_acquire)) {
         std::unique_lock<std::mutex> dataLock(gSculptDataMutex,std::try_to_lock);
         if(dataLock.owns_lock()&&gSculptMesh&&gSculptMeshId!=0) {
@@ -1189,11 +1194,25 @@ Java_com_novaingine_v2_NativeBridge_nativeSetPhysicsEnabled(
 JNIEXPORT void JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSetPlayMode(JNIEnv*, jclass, jboolean playing) {
     std::lock_guard<std::mutex> lock(engineMutex);
-    gPlayMode = playing == JNI_TRUE;
+    const bool nextPlayMode = playing == JNI_TRUE;
+    if (gPlayMode && !nextPlayMode) gRigidBodyWorld.reset();
+    gPlayMode = nextPlayMode;
     RendererSettings settings = gRenderer.getSettings();
     settings.showSelectionOutline = !gPlayMode;
     gRenderer.setSettings(settings);
     if (gPlayMode) gScene.deselect();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetSelectedStatic(
+    JNIEnv*, jclass, jboolean isStatic
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    nova::SceneObject* selected = gScene.selected();
+    if (selected == nullptr) return JNI_FALSE;
+    selected->isStatic = isStatic == JNI_TRUE;
+    if (selected->isStatic) gRigidBodyWorld.removeBody(selected->id);
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
