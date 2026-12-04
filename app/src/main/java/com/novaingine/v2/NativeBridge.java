@@ -103,6 +103,8 @@ public final class NativeBridge {
             boolean paused
     );
 
+    public static native void nativeSetPlayMode(boolean playing);
+
     public static native boolean nativeSaveScene(String path);
     public static native boolean nativeLoadScene(String path);
 
