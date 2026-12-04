@@ -3016,6 +3016,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
             valueField=modifierNumberField(panel,"Thickness (0.001–0.5)",modifier.value,false);
         }else if("BEVEL".equals(modifier.type)){
             valueField=modifierNumberField(panel,"Width (0.001–0.49)",modifier.value,false);
+            levelsField=modifierNumberField(panel,"Segments (1–3)",modifier.levels,true);
         }else if("SOLIDIFY".equals(modifier.type)){
             valueField=modifierNumberField(panel,"Thickness",modifier.value,false);
         }
