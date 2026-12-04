@@ -1823,7 +1823,7 @@ public final class Meshy3DViewport extends View {
             int shaded = meshEditMode && document.isFaceSelected(f) ? 0xFFFFA52B : meshTint;
             if(!meshEditMode && f<renderData.activeFaces.length && renderData.activeFaces[f]) shaded=blendColor(shaded,0xFFFFB34D,0.20f);
             if(hasActiveTexture)shaded=blendColor(shaded,document.sampleFaceTextureColor(f),0.72f);
-            if(meshEditMode&&sculpting&&vertexMask.length==vertices.length){
+            if(sculpting&&vertexMask.length==vertices.length){
                 float faceMask=0;for(int id:face)faceMask+=vertexMask[id]/face.length;
                 if(faceMask>0.001f)shaded=blendColor(shaded,0xFF7B3446,Math.min(.72f,faceMask*.72f));
             }
