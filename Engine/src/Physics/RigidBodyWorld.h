@@ -110,12 +110,17 @@ public:
     // Scene objects marked isStatic=false are simulated while the game is
     // running. Static objects remain unchanged and act as collision geometry.
     void step(Scene& scene, float frameDeltaTime) {
+        const MeshMap emptyMeshes;
+        step(scene, emptyMeshes, frameDeltaTime);
+    }
+
+    void step(Scene& scene, const MeshMap& customMeshes, float frameDeltaTime) {
         if (!std::isfinite(frameDeltaTime) || frameDeltaTime <= 0.0f) return;
         accumulator_ += std::clamp(frameDeltaTime, 0.0f, 0.25f);
 
         int substeps = 0;
         while (accumulator_ >= FIXED_STEP && substeps < MAX_SUBSTEPS) {
-            stepFixed(scene, FIXED_STEP);
+            stepFixed(scene, customMeshes, FIXED_STEP);
             accumulator_ -= FIXED_STEP;
             ++substeps;
         }
@@ -343,10 +348,12 @@ private:
             const physics::Contact hit = collider.type == physics::ColliderType::Capsule
                     ? physics::capsuleTriangle(capsule, triangle)
                     : physics::sphereTriangle(sphere, triangle);
+            const Vec3 previousCenter = sphere.center;
             resolveShapeContact(dynamicObject, body, nullptr, nullptr, hit);
+            const Vec3 displacement = dynamicObject.transform.position - previousCenter;
             sphere.center = dynamicObject.transform.position;
-            capsule.a = capsule.a + (dynamicObject.transform.position - sphere.center);
-            capsule.b = capsule.b + (dynamicObject.transform.position - sphere.center);
+            capsule.a = capsule.a + displacement;
+            capsule.b = capsule.b + displacement;
         }
     }
 
@@ -449,7 +456,7 @@ private:
         }
     }
 
-    void stepFixed(Scene& scene, float dt) {
+    void stepFixed(Scene& scene, const MeshMap& customMeshes, float dt) {
         std::vector<SceneObject*> dynamicObjects;
         std::vector<SceneObject*> staticObjects;
         std::unordered_set<uint32_t> activeIds;
@@ -482,8 +489,16 @@ private:
         for (int iteration = 0; iteration < SOLVER_ITERATIONS; ++iteration) {
             for (SceneObject* dynamicObject : dynamicObjects) {
                 BodyState& body = bodies_[dynamicObject->id];
-                for (SceneObject* staticObject : staticObjects)
-                    solvePair(*dynamicObject, body, staticObject, nullptr);
+                for (SceneObject* staticObject : staticObjects) {
+                    const Collider staticCollider = colliderFor(staticObject->id);
+                    if (staticCollider.type == physics::ColliderType::TriangleMesh) {
+                        const auto mesh = customMeshes.find(staticObject->id);
+                        if (mesh != customMeshes.end())
+                            solveMeshCollision(*dynamicObject, body, *staticObject, mesh->second);
+                    } else {
+                        solvePair(*dynamicObject, body, staticObject, nullptr);
+                    }
+                }
             }
             for (size_t i = 0; i < dynamicObjects.size(); ++i) {
                 for (size_t j = i + 1; j < dynamicObjects.size(); ++j) {
@@ -492,6 +507,7 @@ private:
                     solvePair(a, bodies_[a.id], &b, &bodies_[b.id]);
                 }
             }
+            solveDistanceConstraints(scene);
         }
     }
 };
