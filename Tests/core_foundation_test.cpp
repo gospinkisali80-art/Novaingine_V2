@@ -129,7 +129,7 @@ static void testSceneEcsBridge() {
 
     // The renderer snapshot is generated from ECS component data, preserving legacy IDs and order.
     nova::Scene renderScene;
-    assert(adapter.buildRenderScene(world, renderScene));
+    assert(adapter.buildRenderScene(world, meshes, renderScene));
     assert(renderScene.objectCount() == 2);
     assert(renderScene.find(childId)->transform.position.x == 5.0f);
     assert(renderScene.find(childId)->material.roughness == 0.22f);
