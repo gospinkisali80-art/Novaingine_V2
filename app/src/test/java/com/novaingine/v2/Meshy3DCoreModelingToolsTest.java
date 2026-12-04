@@ -121,6 +121,44 @@ public class Meshy3DCoreModelingToolsTest {
     }
 
     @Test
+    public void connectSplitsFaceBetweenOppositeSelectedVertices() {
+        Meshy3DCore core = twoQuadStrip();
+        core.setSelectMode(Meshy3DCore.SelectMode.VERTEX);
+        core.selectVertex(0,false);
+        core.selectVertex(4,true);
+        int beforeFaces = core.getFaceCount();
+
+        int connected = core.connectSelectedVertices();
+
+        assertEquals(1, connected);
+        assertEquals(beforeFaces + 1, core.getFaceCount());
+    }
+
+    @Test
+    public void mergeByDistanceHandlesTransitiveClustersWithoutMergingUnselectedVertices() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.replaceGeometry(
+                new float[][]{
+                        {0f,0f,0f},{0.09f,0f,0f},{0.18f,0f,0f},
+                        {0.25f,0f,0f},{0f,1f,0f},{0.5f,1f,0f},{0.25f,1f,0f}
+                },
+                new int[][]{
+                        {0,4,5},{1,5,4},{2,6,4},{3,6,5}
+                });
+        core.setSelectMode(Meshy3DCore.SelectMode.VERTEX);
+        core.selectVertex(0,false);
+        core.selectVertex(1,true);
+        core.selectVertex(2,true);
+
+        core.mergeSelectedByDistance(0.1f);
+
+        assertEquals("Three vertices in a transitive proximity chain should become one",
+                5, core.getVertexCount());
+        assertEquals("The nearby but unselected vertex must remain independent",
+                3, core.getFaceCount());
+    }
+
+    @Test
     public void knifeCanStartAndEndExactlyOnFaceBoundary() {
         Meshy3DCore core = new Meshy3DCore();
         core.replaceGeometry(
