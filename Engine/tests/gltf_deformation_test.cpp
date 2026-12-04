@@ -106,5 +106,9 @@ int main(){
     const AssetValidation invalidKeysResult = validateAssetRuntime(invalidKeys);
     assert(!invalidKeysResult.valid);
 
+    std::string smokeMessage;
+    assert(runSkeletalAnimationSmokeTest(&smokeMessage));
+    assert(smokeMessage.find("PASS") == 0);
+
     return 0;
 }
