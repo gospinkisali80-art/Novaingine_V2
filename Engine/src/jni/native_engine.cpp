@@ -1817,6 +1817,8 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         nova::gltf::AnimationClip clip;
         clip.name=sourceAnimation.name?sourceAnimation.name:"Animation "+std::to_string(ai+1);
         clip.samplers.reserve(sourceAnimation.samplers_count);
+        std::vector<size_t> samplerRemap(sourceAnimation.samplers_count,
+                std::numeric_limits<size_t>::max());
         for(cgltf_size si=0;si<sourceAnimation.samplers_count;si++){
             const cgltf_animation_sampler& sourceSampler=sourceAnimation.samplers[si];
             nova::gltf::AnimationSampler sampler;
@@ -1840,16 +1842,19 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if(denominator==0||floatCount%denominator!=0)continue;
             sampler.components=floatCount/denominator;
             if(sampler.components==0)continue;
+            samplerRemap[si]=clip.samplers.size();
             clip.samplers.push_back(std::move(sampler));
         }
         for(cgltf_size ci=0;ci<sourceAnimation.channels_count;ci++){
             const cgltf_animation_channel& sourceChannel=sourceAnimation.channels[ci];
             if(!sourceChannel.sampler||!sourceChannel.target_node)continue;
-            const cgltf_size samplerIndex=cgltf_animation_sampler_index(&sourceAnimation,sourceChannel.sampler);
+            const cgltf_size sourceSamplerIndex=cgltf_animation_sampler_index(&sourceAnimation,sourceChannel.sampler);
             const cgltf_size nodeIndex=cgltf_node_index(data,sourceChannel.target_node);
-            if(samplerIndex>=clip.samplers.size()||nodeIndex>=gltfRuntime->nodes.size())continue;
+            if(sourceSamplerIndex>=samplerRemap.size()||
+                    samplerRemap[sourceSamplerIndex]==std::numeric_limits<size_t>::max()||
+                    nodeIndex>=gltfRuntime->nodes.size())continue;
             clip.channels.push_back(nova::gltf::AnimationChannel{
-                static_cast<size_t>(samplerIndex),static_cast<size_t>(nodeIndex),
+                samplerRemap[sourceSamplerIndex],static_cast<size_t>(nodeIndex),
                 static_cast<int>(sourceChannel.target_path)
             });
         }
