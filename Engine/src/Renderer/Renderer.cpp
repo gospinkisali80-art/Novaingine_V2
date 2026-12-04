@@ -1243,7 +1243,14 @@ bool Renderer::ensureObjectGPU(const SceneObject& object) {
 bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
     if (!mesh.isValid()) return false;
 
-    releaseMesh(objectId);
+    auto previousBuffer = gpuBuffers_.find(objectId);
+    if (previousBuffer != gpuBuffers_.end()) {
+        if (statistics_.gpuMemoryBytes >= static_cast<uint64_t>(previousBuffer->second.vertexCount) * sizeof(nova::Vertex)) {
+            // The full buffer memory is subtracted below from stored counts.
+        }
+        releaseGPUBuffer(previousBuffer->second);
+        gpuBuffers_.erase(previousBuffer);
+    }
 
     GPUBuffer buffer;
 
@@ -1328,6 +1335,11 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
     buffer.indexCount = static_cast<GLsizei>(indices.size());
     buffer.edgeIndexCount = static_cast<GLsizei>(edges.size());
     buffer.vertexCount = static_cast<GLsizei>(vertices.size());
+    if (mesh.getBounds().valid) {
+        buffer.localBoundsMinimum = mesh.getBounds().minimum;
+        buffer.localBoundsMaximum = mesh.getBounds().maximum;
+        buffer.hasBounds = true;
+    }
     buffer.valid = true;
 
     gpuBuffers_[objectId] = buffer;
@@ -1713,10 +1725,31 @@ void Renderer::renderAllObjects(
     bool selectionPass,
     bool shadowPass
 ) {
+    const Mat4 viewProjection = multiplyMatrix(
+            camera.projectionMatrix(static_cast<float>(width_) /
+                                    static_cast<float>(std::max(height_, 1))),
+            camera.viewMatrix());
+    const rendering::Frustum frustum =
+            rendering::Frustum::fromViewProjection(viewProjection);
     for (const SceneObject& object : scene.getObjects()) {
         if (!object.visible) continue;
         if (selectionPass && object.id != scene.selectedId()) continue;
         if (shadowPass && !object.castsShadow) continue;
+        if (!ensureObjectGPU(object)) continue;
+
+        if (!selectionPass && !shadowPass && settings_.enableFrustumCulling) {
+            const GPUBuffer& buffer = gpuBuffers_[object.id];
+            if (buffer.hasBounds) {
+                const rendering::Bounds3 local{buffer.localBoundsMinimum,
+                                               buffer.localBoundsMaximum};
+                const rendering::Bounds3 world = rendering::transformBounds(
+                        local, object.transform);
+                if (!frustum.intersects(world)) {
+                    ++statistics_.culledObjects;
+                    continue;
+                }
+            }
+        }
 
         renderObject(
             scene,
@@ -2025,11 +2058,10 @@ void Renderer::updateStatistics(const Scene& scene) {
         statistics_.fps = 1.0f / delta;
     }
 
+    // Visible count is incremented only when an object survives culling
+    // and is actually submitted to the scene pass.
     statistics_.visibleObjects = 0;
-
-    for (const SceneObject& object : scene.getObjects()) {
-        if (object.visible) ++statistics_.visibleObjects;
-    }
+    (void)scene;
 }
 
 void Renderer::setSculptCursor(bool visible, const Vec3& point, const Vec3& normal, float radius) {
@@ -2043,10 +2075,21 @@ void Renderer::setSculptCursor(bool visible, const Vec3& point, const Vec3& norm
 void Renderer::render(Scene& scene, Camera& camera) {
     if (!initialized_ || !viewportEnabled_) return;
 
+    const auto frameStart = std::chrono::steady_clock::now();
     updateStatistics(scene);
+    statistics_.culledObjects = 0;
+    statistics_.shadowPassTimeMs = 0.0f;
+    statistics_.scenePassTimeMs = 0.0f;
 
+    auto passStart = std::chrono::steady_clock::now();
     renderShadowMap(scene, camera);
+    statistics_.shadowPassTimeMs = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - passStart).count();
+
+    passStart = std::chrono::steady_clock::now();
     renderScenePass(scene, camera);
+    statistics_.scenePassTimeMs = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - passStart).count();
 
     const bool hasVisibleSelection = settings_.useSelectionMask &&
         settings_.showSelectionOutline && scene.selected() != nullptr;
@@ -2081,6 +2124,8 @@ void Renderer::render(Scene& scene, Camera& camera) {
         }
         glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); drawLines(ring,camera); glDepthMask(GL_TRUE);
     }
+    statistics_.cpuRenderTimeMs = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - frameStart).count();
 }
 
 void Renderer::setViewMode(int mode) {
