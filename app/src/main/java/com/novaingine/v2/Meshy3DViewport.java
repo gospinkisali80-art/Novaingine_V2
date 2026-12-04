@@ -2719,13 +2719,28 @@ public final class Meshy3DViewport extends View {
         float worldRadius=brushPx/unit;
         float pressureSample=Float.isFinite(eventPressure)&&eventPressure>0.05f
                 ?Math.min(1f,eventPressure):1f;
+        // One strength path for every brush: tool strength × configured pressure ×
+        // live tablet/touch pressure. Do not multiply pressure a second time in
+        // individual brush kernels.
         float effectiveStrength=sculptStrength*sculptPressure*pressureSample;
-        float amount=effectiveStrength*worldRadius*.32f;
+        float amount=worldRadius*.32f;
         float[][] normals=calculateVertexNormals();
         if(strokeAdjacency==null||strokeAdjacency.length!=vertices.length)
             strokeAdjacency=buildSculptAdjacency();
         float[] dragWorld=cameraVectorToWorld(dragX/unit,-dragY/unit,0);
         float sign=sculptSubtract?-1f:1f;
+        boolean needsNeighborAverage=sculptBrush==1||sculptBrush==16||sculptBrush==19||sculptBrush==24;
+        float[][] neighborAverage=needsNeighborAverage?new float[vertices.length][3]:null;
+        if(needsNeighborAverage){
+            // Compute the entire one-ring field before moving any vertices. This
+            // avoids vertex-order bias and gives Smooth/Relax a stable Jacobi step.
+            for(int i=0;i<vertices.length;i++){
+                int[] ring=strokeAdjacency[i];float sx=0,sy=0,sz=0;
+                for(int id:ring){float[] p=vertices[id];sx+=p[0];sy+=p[1];sz+=p[2];}
+                if(ring.length>0){neighborAverage[i][0]=sx/ring.length;neighborAverage[i][1]=sy/ring.length;neighborAverage[i][2]=sz/ring.length;}
+                else System.arraycopy(vertices[i],0,neighborAverage[i],0,3);
+            }
+        }
         for(int i=0;i<vertices.length;i++){
             float[] v=vertices[i],normal=normals[i];
             float[] screen=project(v[0],v[1],v[2],cx,cy,unit);
@@ -2743,14 +2758,15 @@ public final class Meshy3DViewport extends View {
             float mask=i<vertexMask.length?Math.max(0,Math.min(1,vertexMask[i])):0;
             float weight=falloff*(sculptBrush==11?mask:1-mask);
             if(weight<=0.0001f)continue;
-            float strength=amount*weight;
+            float strength=amount*weight*effectiveStrength;
             float nx=normal[0],ny=normal[1],nz=normal[2];
             float planeDistance=(v[0]-strokePlanePoint[0])*strokePlaneNormal[0]
                     +(v[1]-strokePlanePoint[1])*strokePlaneNormal[1]
                     +(v[2]-strokePlanePoint[2])*strokePlaneNormal[2];
             int[] adjacent=strokeAdjacency[i];
-            float ax=0,ay=0,az=0;for(int id:adjacent){float[] q=vertices[id];ax+=q[0];ay+=q[1];az+=q[2];}
-            if(adjacent.length>0){ax/=adjacent.length;ay/=adjacent.length;az/=adjacent.length;}
+            float ax=needsNeighborAverage?neighborAverage[i][0]:v[0];
+            float ay=needsNeighborAverage?neighborAverage[i][1]:v[1];
+            float az=needsNeighborAverage?neighborAverage[i][2]:v[2];
             switch(sculptBrush){
                 case 0: // Draw: displacement along the averaged surface normal.
                     v[0]+=nx*strength*sign;v[1]+=ny*strength*sign;v[2]+=nz*strength*sign;break;
@@ -2773,25 +2789,30 @@ public final class Meshy3DViewport extends View {
                     if(sculptBrush==17){
                         float angle=(dragX-dragY)*.003f*effectiveStrength*weight;
                         float ox=v[0]-strokePlanePoint[0],oy=v[1]-strokePlanePoint[1],oz=v[2]-strokePlanePoint[2];
+                        float axr=strokePlaneNormal[0],ayr=strokePlaneNormal[1],azr=strokePlaneNormal[2];
                         float co=(float)Math.cos(angle),si=(float)Math.sin(angle);
-                        v[0]=strokePlanePoint[0]+ox*co-oy*si;v[1]=strokePlanePoint[1]+ox*si+oy*co;
+                        float dot=axr*ox+ayr*oy+azr*oz;
+                        float crossX=ayr*oz-azr*oy,crossY=azr*ox-axr*oz,crossZ=axr*oy-ayr*ox;
+                        v[0]=strokePlanePoint[0]+ox*co+crossX*si+axr*dot*(1-co);
+                        v[1]=strokePlanePoint[1]+oy*co+crossY*si+ayr*dot*(1-co);
+                        v[2]=strokePlanePoint[2]+oz*co+crossZ*si+azr*dot*(1-co);
                     }else{
                         v[0]+=dragWorld[0]*factor*weight*effectiveStrength;
                         v[1]+=dragWorld[1]*factor*weight*effectiveStrength;
                         v[2]+=dragWorld[2]*factor*weight*effectiveStrength;
                         if(sculptBrush==15){v[0]+=nx*strength*.9f;v[1]+=ny*strength*.9f;v[2]+=nz*strength*.9f;}
-                        if(sculptBrush==16&& adjacent.length>0){v[0]+=(ax-v[0])*.08f*weight;v[1]+=(ay-v[1])*.08f*weight;v[2]+=(az-v[2])*.08f*weight;}
+                        if(sculptBrush==16&&adjacent.length>0){v[0]+=(ax-v[0])*.08f*weight*effectiveStrength;v[1]+=(ay-v[1])*.08f*weight*effectiveStrength;v[2]+=(az-v[2])*.08f*weight*effectiveStrength;}
                     }break;
                 case 3: // Inflate: normal displacement with a slightly expanded response.
                     v[0]+=nx*strength*1.25f*sign;v[1]+=ny*strength*1.25f*sign;v[2]+=nz*strength*1.25f*sign;break;
                 case 4: // Pinch: move toward the projected stroke center.
                     float[] toward=cameraVectorToWorld(-dx/unit,dy/unit,0);
-                    v[0]+=toward[0]*strength*1.8f;v[1]+=toward[1]*strength*1.8f;v[2]+=toward[2]*strength*1.8f;break;
+                    v[0]+=toward[0]*strength*1.8f*sign;v[1]+=toward[1]*strength*1.8f*sign;v[2]+=toward[2]*strength*1.8f*sign;break;
                 case 5: // Flatten: converge to the stroke-start plane from either side.
                 case 9: // Scrape: only remove material above the plane.
                 case 20: // Multiplane scrape: stronger plane projection.
                     if(sculptBrush==5||planeDistance>0){
-                        float f=(sculptBrush==20?.85f:.55f)*weight*effectiveStrength;
+                        float f=(sculptBrush==20?.85f:.55f)*weight*effectiveStrength*sign;
                         v[0]-=strokePlaneNormal[0]*planeDistance*f;
                         v[1]-=strokePlaneNormal[1]*planeDistance*f;
                         v[2]-=strokePlaneNormal[2]*planeDistance*f;
@@ -2826,7 +2847,7 @@ public final class Meshy3DViewport extends View {
                     float silhouette=1f-Math.min(1f,Math.abs(cameraNormal[2]));
                     v[0]+=nx*strength*silhouette*.7f*sign;v[1]+=ny*strength*silhouette*.7f*sign;v[2]+=nz*strength*silhouette*.7f*sign;break;
                 case 21: // Fill: push only vertices below the stroke plane toward it.
-                    if(planeDistance<0){float f=Math.min(-planeDistance,strength)*weight;v[0]+=strokePlaneNormal[0]*f;v[1]+=strokePlaneNormal[1]*f;v[2]+=strokePlaneNormal[2]*f;}break;
+                    if(planeDistance<0){float f=Math.min(-planeDistance,strength)*weight*sign;v[0]+=strokePlaneNormal[0]*f;v[1]+=strokePlaneNormal[1]*f;v[2]+=strokePlaneNormal[2]*f;}break;
                 default: break;
             }
         }
