@@ -1049,10 +1049,12 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         status.setText("Modeling | "+(individual?"Individual face inset":"Connected region inset")+" applied");
                     });
                 } else if ("Bevel Edges".equals(item) || "Bevel Vertices".equals(item) || "Bevel".equals(item)) {
-                    showAmountDialog("Bevel width",0.01f,0.45f,value->{
-                        checkpointMeshEdit();meshyViewport.bevelSelected(value);
-                        status.setText("Modeling | Bevel applied to the selected edges or vertices");
-                    });
+                    showAmountDialog("Bevel width",0.01f,0.45f,value->
+                            showAmountDialog("Bevel segments (1–3)",1f,3f,segments->{
+                        checkpointMeshEdit();
+                        meshyViewport.bevelSelected(value,Math.max(1,Math.min(3,Math.round(segments))));
+                        status.setText("Modeling | "+Math.round(segments)+"-segment bevel applied");
+                    }));
                 } else if ("Knife".equals(item)) {
                     checkpointMeshEdit();
                     try{
