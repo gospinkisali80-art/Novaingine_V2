@@ -1375,6 +1375,7 @@ public final class Meshy3DViewport extends View {
     private float currentStrokePressure=1f;
     private float smoothedStrokePressure=1f;
     private boolean sculptStrokeChanged;
+    private int[][] strokeAdjacency;
     private boolean moved;
     private float downX, downY;
     private boolean polyBuildMode;
@@ -2632,7 +2633,28 @@ public final class Meshy3DViewport extends View {
         invalidate();
     }
 
+    private int[][] buildSculptAdjacency() {
+        java.util.ArrayList<java.util.HashSet<Integer>> sets=new java.util.ArrayList<>();
+        for(int i=0;i<vertices.length;i++)sets.add(new java.util.HashSet<>());
+        for(int[] face:faces) {
+            if(face==null||face.length<2)continue;
+            for(int j=0;j<face.length;j++) {
+                int a=face[j],b=face[(j+1)%face.length];
+                if(a>=0&&b>=0&&a<vertices.length&&b<vertices.length&&a!=b) {
+                    sets.get(a).add(b);sets.get(b).add(a);
+                }
+            }
+        }
+        int[][] result=new int[vertices.length][];
+        for(int i=0;i<result.length;i++) {
+            result[i]=new int[sets.get(i).size()];
+            int n=0;for(int id:sets.get(i))result[i][n++]=id;
+        }
+        return result;
+    }
+
     private void beginSculptStroke(float x,float y){
+        strokeAdjacency=buildSculptAdjacency();
         float cx=getWidth()*.5f,cy=getHeight()*.49f,unit=Math.max(1,Math.min(getWidth(),getHeight())*.235f*zoom);
         float[][] normals=calculateVertexNormals();int best=-1;float bestDistance=Float.MAX_VALUE;
         for(int i=0;i<vertices.length;i++){
@@ -2696,11 +2718,8 @@ public final class Meshy3DViewport extends View {
         float effectiveStrength=sculptStrength*sculptPressure*pressureSample;
         float amount=effectiveStrength*worldRadius*.32f;
         float[][] normals=calculateVertexNormals();
-        java.util.ArrayList<java.util.HashSet<Integer>> neighbors=new java.util.ArrayList<>();
-        for(int i=0;i<vertices.length;i++)neighbors.add(new java.util.HashSet<>());
-        for(int[] face:faces)for(int j=0;j<face.length;j++){
-            int a=face[j],b=face[(j+1)%face.length];if(a>=0&&b>=0&&a<vertices.length&&b<vertices.length){neighbors.get(a).add(b);neighbors.get(b).add(a);}
-        }
+        if(strokeAdjacency==null||strokeAdjacency.length!=vertices.length)
+            strokeAdjacency=buildSculptAdjacency();
         float[] dragWorld=cameraVectorToWorld(dragX/unit,-dragY/unit,0);
         float sign=sculptSubtract?-1f:1f;
         for(int i=0;i<vertices.length;i++){
@@ -2725,16 +2744,16 @@ public final class Meshy3DViewport extends View {
             float planeDistance=(v[0]-strokePlanePoint[0])*strokePlaneNormal[0]
                     +(v[1]-strokePlanePoint[1])*strokePlaneNormal[1]
                     +(v[2]-strokePlanePoint[2])*strokePlaneNormal[2];
-            java.util.HashSet<Integer> adjacent=neighbors.get(i);
+            int[] adjacent=strokeAdjacency[i];
             float ax=0,ay=0,az=0;for(int id:adjacent){float[] q=vertices[id];ax+=q[0];ay+=q[1];az+=q[2];}
-            if(!adjacent.isEmpty()){ax/=adjacent.size();ay/=adjacent.size();az/=adjacent.size();}
+            if(adjacent.length>0){ax/=adjacent.length;ay/=adjacent.length;az/=adjacent.length;}
             switch(sculptBrush){
                 case 0: // Draw: displacement along the averaged surface normal.
                     v[0]+=nx*strength*sign;v[1]+=ny*strength*sign;v[2]+=nz*strength*sign;break;
                 case 1: // Smooth: local one-ring Laplacian relaxation.
                 case 19: // Slide Relax: relax while preserving most normal displacement.
                 case 24: // Simplify: stronger local relaxation.
-                    if(!adjacent.isEmpty()){
+                    if(adjacent.length>0){
                         float blend=(sculptBrush==24?.42f:sculptBrush==19?.18f:.30f)*weight*effectiveStrength;
                         float ox=ax-v[0],oy=ay-v[1],oz=az-v[2];
                         if(sculptBrush==19){float dot=ox*nx+oy*ny+oz*nz;ox-=nx*dot;oy-=ny*dot;oz-=nz*dot;}
