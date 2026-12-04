@@ -119,6 +119,13 @@ static void testSceneEcsBridge() {
     const auto* parentHierarchy = world.get<nova::core::HierarchyComponent>(parent);
     assert(parentHierarchy && parentHierarchy->children.size() == 1);
     assert(!adapter.setParent(world, parent, child));
+    const auto hierarchySnapshot = adapter.serializeHierarchy(world);
+    assert(hierarchySnapshot.size() == 1);
+    assert(hierarchySnapshot[0].first == childId && hierarchySnapshot[0].second == parentId);
+    adapter.clearHierarchy(world);
+    assert(world.get<nova::core::HierarchyComponent>(child)->parent == nova::core::Entity{});
+    assert(adapter.restoreHierarchy(world, hierarchySnapshot));
+    assert(world.get<nova::core::HierarchyComponent>(child)->parent == parent);
 
     // The renderer snapshot is generated from ECS component data, preserving legacy IDs and order.
     nova::Scene renderScene;
