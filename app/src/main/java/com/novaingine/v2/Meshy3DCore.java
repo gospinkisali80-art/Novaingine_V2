@@ -854,46 +854,49 @@ public final class Meshy3DCore {
                 selectedFaceIds.add(fi);
                 for(int id:faces.get(fi).vertices)verts.add(id);
             }
-            float[] direction={0,0,0};
-            for(int fi:selectedFaceIds){
-                float[] fn=normal(faces.get(fi).vertices);
-                for(int axis=0;axis<3;axis++)direction[axis]+=fn[axis];
-            }
-            float length=(float)Math.sqrt(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]);
-            if(length<1e-6f){
-                // Entering Edit Mode selects the full mesh by default. On a closed
-                // mesh the sum of all face normals cancels to zero, which used to
-                // make Extrude silently return without changing anything.
-                // Treat full-mesh extrusion as a normal-directed shell offset.
-                if(selectedFaceIds.size()==faces.size()){
-                    float[][] vertexNormals=calculateNormals();
-                    float[] center={0f,0f,0f};
-                    for(int id:verts)for(int axis=0;axis<3;axis++)
-                        center[axis]+=vertices.get(id)[axis]/Math.max(1,verts.size());
-                    for(int id:verts){
-                        float[] n=vertexNormals[id];
-                        float nLength=(float)Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
-                        if(nLength<1e-6f){
-                            float[] p=vertices.get(id);
-                            n=new float[]{p[0]-center[0],p[1]-center[1],p[2]-center[2]};
-                            nLength=(float)Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
-                        }
-                        if(nLength<1e-6f)continue;
-                        float[] p=vertices.get(id);
-                        p[0]+=n[0]/nLength*distance;
-                        p[1]+=n[1]/nLength*distance;
-                        p[2]+=n[2]/nLength*distance;
-                    }
-                    revision++;
-                    return;
+            // Full-mesh extrusion is a shell offset: keep the existing topology
+            // and move each vertex along its averaged mesh normal.
+            if(selectedFaceIds.size()==faces.size()){
+                float[][] vertexNormals=calculateNormals();
+                for(int id:verts){
+                    float[] n=vertexNormals[id];
+                    float nLength=(float)Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+                    if(nLength<1.0e-8f)continue;
+                    float[] p=vertices.get(id);
+                    p[0]+=n[0]/nLength*distance;
+                    p[1]+=n[1]/nLength*distance;
+                    p[2]+=n[2]/nLength*distance;
                 }
+                revision++;
                 return;
             }
-            for(int axis=0;axis<3;axis++)direction[axis]/=length;
+
+            // Calculate one extrusion direction per selected vertex. A single
+            // average across all selected faces cancels on opposite/disconnected
+            // selections and previously made Extrude a silent no-op.
+            float[][] directions=new float[vertices.size()][3];
+            for(int fi:selectedFaceIds){
+                int[] polygon=faces.get(fi).vertices;
+                float[] faceNormal=normal(polygon);
+                for(int id:polygon){
+                    directions[id][0]+=faceNormal[0];
+                    directions[id][1]+=faceNormal[1];
+                    directions[id][2]+=faceNormal[2];
+                }
+            }
+            float[][] fallbackNormals=calculateNormals();
             for(int id:verts){
-                float[] p=vertices.get(id);int next=vertices.size();
-                vertices.add(new float[]{p[0]+direction[0]*distance,p[1]+direction[1]*distance,
-                        p[2]+direction[2]*distance});
+                float[] dir=directions[id];
+                float nLength=(float)Math.sqrt(dir[0]*dir[0]+dir[1]*dir[1]+dir[2]*dir[2]);
+                if(nLength<1.0e-8f){
+                    dir=fallbackNormals[id];
+                    nLength=(float)Math.sqrt(dir[0]*dir[0]+dir[1]*dir[1]+dir[2]*dir[2]);
+                }
+                if(nLength<1.0e-8f)continue;
+                float[] p=vertices.get(id);
+                int next=vertices.size();
+                vertices.add(new float[]{p[0]+dir[0]/nLength*distance,
+                        p[1]+dir[1]/nLength*distance,p[2]+dir[2]/nLength*distance});
                 duplicate.put(id,next);
             }
             for(int fi:selectedFaceIds){
