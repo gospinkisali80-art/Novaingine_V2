@@ -1260,7 +1260,7 @@ void Renderer::bindObjectUniforms(
         setIntUniform(program, enabledNames[i], textureIds[i] != 0 ? 1 : 0);
     }
     const TextureCoordinateSettings defaults;
-    const TextureCoordinateSettings* coords[4] = maps
+    const TextureCoordinateSettings* coords = maps
             ? maps->coordinates
             : nullptr;
     const TextureCoordinateSettings* mapCoords[4] = {
