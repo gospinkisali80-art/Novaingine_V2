@@ -1399,6 +1399,7 @@ public final class Meshy3DCore {
         for(int i=0;i<vertexCount;i++)
             mapped[i]=selectedVertices.get(i)?mergeFind(parent,i):i;
         ArrayList<Face> mergedFaces=new ArrayList<>(faces.size());
+        HashSet<String> uniqueFaceKeys=new HashSet<>();
         for(Face face:faces){
             ArrayList<Integer> ids=new ArrayList<>();
             for(int id:face.vertices){
@@ -1410,22 +1411,25 @@ public final class Meshy3DCore {
             if(unique.size()<3)continue;
             int[] polygon=new int[unique.size()];
             int k=0;for(int id:unique)polygon[k++]=id;
-            mergedFaces.add(new Face(polygon));
+            int[] canonical=polygon.clone();Arrays.sort(canonical);
+            StringBuilder faceKey=new StringBuilder();
+            for(int id:canonical)faceKey.append(id).append(',');
+            if(uniqueFaceKeys.add(faceKey.toString()))mergedFaces.add(new Face(polygon));
         }
 
         boolean[] used=new boolean[vertexCount];
         for(Face face:mergedFaces)for(int id:face.vertices)used[id]=true;
         int[] compact=new int[vertexCount];Arrays.fill(compact,-1);
+        float[] mergedMasks=sculptMask.clone();
+        for(int selected=selectedVertices.nextSetBit(0);selected>=0;selected=selectedVertices.nextSetBit(selected+1)){
+            int root=mergeFind(parent,selected);
+            if(selected<sculptMask.length)mergedMasks[root]=Math.max(mergedMasks[root],sculptMask[selected]);
+        }
         ArrayList<float[]> kept=new ArrayList<>();
         ArrayList<Float> keptMask=new ArrayList<>();
         for(int i=0;i<vertexCount;i++)if(used[i]&&mapped[i]==i){
             compact[i]=kept.size();kept.add(vertices.get(i).clone());
-            float mask=0f;
-            for(int selected=selectedVertices.nextSetBit(0);selected>=0;selected=selectedVertices.nextSetBit(selected+1))
-                if(mergeFind(parent,selected)==i&&selected<sculptMask.length)
-                    mask=Math.max(mask,sculptMask[selected]);
-            if(i<sculptMask.length)mask=Math.max(mask,sculptMask[i]);
-            keptMask.add(mask);
+            keptMask.add(i<mergedMasks.length?mergedMasks[i]:0f);
         }
         // Non-selected vertices can only be roots themselves; compact any root
         // that survived as a face reference.
