@@ -4303,12 +4303,14 @@ public final class ManualSculptWorkspace extends FrameLayout {
     }
 
     private void setModelingSelectionMode(String mode){
-        if(!meshyViewport.isMeshEditMode()){
-            activeEditorMode="Edit Mode";
-            if(modeButton!=null)modeButton.setText(activeEditorMode);
-            meshyViewport.setMeshEditMode(true);
-            meshyViewport.setObjectSelectionEnabled(false);
-        }
+        // The component mode and editor mode are one state transition. Keep the
+        // workspace flag correct even when the viewport is already in Edit Mode;
+        // renderWorkspaceLayout uses activeEditorMode to decide whether to keep
+        // editing enabled after a tab/dock rebuild.
+        activeEditorMode="Edit Mode";
+        if(modeButton!=null)modeButton.setText(activeEditorMode);
+        meshyViewport.setMeshEditMode(true);
+        meshyViewport.setObjectSelectionEnabled(false);
         meshyViewport.setSelectionMode(mode);
         status.setText("Modeling | "+mode+" selection mode — tap mesh elements to select");
     }
