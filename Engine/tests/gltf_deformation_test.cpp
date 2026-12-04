@@ -87,5 +87,24 @@ int main(){
     cubic.values={0.0f,0.0f,0.0f, 0.0f,1.0f,0.0f};
     assert(near(sampleComponent(cubic,0.5f,0),0.5f));
 
+    // The same structural checks are run on native GLB assets after Android
+    // import, not just on synthetic interpolation examples.
+    const AssetValidation validAsset = validateAssetRuntime(asset);
+    assert(validAsset.valid);
+    assert(validAsset.nodeCount == 1);
+    assert(validAsset.animationCount == 1);
+
+    AssetRuntime invalidSkin = asset;
+    Skin badSkin;
+    badSkin.jointNodes.push_back(7);
+    invalidSkin.skins.push_back(badSkin);
+    const AssetValidation invalidSkinResult = validateAssetRuntime(invalidSkin);
+    assert(!invalidSkinResult.valid);
+
+    AssetRuntime invalidKeys = asset;
+    invalidKeys.animations[0].samplers[0].times = {0.0f, 0.0f};
+    const AssetValidation invalidKeysResult = validateAssetRuntime(invalidKeys);
+    assert(!invalidKeysResult.valid);
+
     return 0;
 }
