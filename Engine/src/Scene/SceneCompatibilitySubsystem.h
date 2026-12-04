@@ -69,9 +69,9 @@ public:
     };
 
     SyncStats synchronize(
-        const nova::Scene& scene,
+        nova::Scene& scene,
         const std::unordered_map<std::uint32_t, nova::Mesh>& customMeshes,
-        const nova::Camera& camera,
+        nova::Camera& camera,
         World& world) {
 
         SyncStats stats;
@@ -80,7 +80,7 @@ public:
         const std::uint32_t selectedId = scene.selectedId();
 
         std::size_t order = 0;
-        for (const nova::SceneObject& object : scene.getObjects()) {
+        for (nova::SceneObject& object : scene.getObjects()) {
             seen.insert(object.id);
 
             const auto mesh = customMeshes.find(object.id);
@@ -114,8 +114,7 @@ public:
             // ECS wins only when it alone changed. If legacy editor code and ECS
             // both changed the same object in one frame, preserve legacy behaviour.
             if (ecsChanged && !legacyChanged) {
-                copyEcsToLegacy(world, record.entity,
-                                const_cast<nova::SceneObject&>(object));
+                copyEcsToLegacy(world, record.entity, object);
                 ++stats.updated;
             } else if (legacyChanged) {
                 copyLegacyToEcs(object, selectedId == object.id, order,
@@ -201,8 +200,13 @@ public:
         if (!world.valid(child) || (newParent && !world.valid(newParent)) || child == newParent)
             return false;
 
+        if (newParent && !world.has<HierarchyComponent>(newParent)) {
+            world.emplace<HierarchyComponent>(newParent);
+        }
+        if (!world.has<HierarchyComponent>(child)) {
+            world.emplace<HierarchyComponent>(child);
+        }
         HierarchyComponent* childHierarchy = world.get<HierarchyComponent>(child);
-        if (!childHierarchy) childHierarchy = &world.emplace<HierarchyComponent>(child);
 
         if (newParent) {
             Entity cursor = newParent;
@@ -382,7 +386,7 @@ private:
         object.isStatic = link->isStatic;
     }
 
-    void synchronizeCamera(const nova::Camera& legacyCamera, World& world) {
+    void synchronizeCamera(nova::Camera& legacyCamera, World& world) {
         if (!world.valid(cameraEntity_)) {
             cameraEntity_ = world.create();
             world.emplace<CameraComponent>(cameraEntity_, CameraComponent{legacyCamera, true});
@@ -401,7 +405,7 @@ private:
         const bool legacyChanged = legacyHash != lastCameraFingerprint_;
         const bool ecsChanged = ecsHash != lastCameraEcsFingerprint_;
         if (ecsChanged && !legacyChanged) {
-            // Camera value is mirrored here; caller can pull it through cameraComponent().
+            legacyCamera = component->value;
         } else if (legacyChanged) {
             component->value = legacyCamera;
         }
