@@ -1112,7 +1112,7 @@ public final class Meshy3DCore {
         // Side walls belong only to the outside boundary of the selected region.
         for(Edge edge:edges){
             int selectedAdjacent=0;
-            for(int fi:edge.faces)if(selectedFaceIds.contains(fi))selectedAdjacent++;
+            for(int fi:edge.faces)if(selectedIds.contains(fi))selectedAdjacent++;
             if(selectedAdjacent==1&&innerIds.containsKey(edge.a)&&innerIds.containsKey(edge.b)){
                 int a=edge.a,b=edge.b;
                 for(int fi:edge.faces)if(selectedIds.contains(fi)){
