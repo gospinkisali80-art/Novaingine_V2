@@ -8,6 +8,8 @@ public:explicit RendererSubsystem(::Renderer&r):renderer_(r){}
  bool initialize(SubsystemContext&)override{initialized_=renderer_.isInitialized()||renderer_.initialize();return initialized_;}
  void update(float)override{}
  void shutdown()noexcept override{if(initialized_&&renderer_.isInitialized())renderer_.shutdown();initialized_=false;}
-private:::Renderer&renderer_;bool initialized_=false;
+private:
+ ::Renderer& renderer_;
+ bool initialized_=false;
 };
 } // namespace nova::core
