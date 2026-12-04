@@ -349,8 +349,30 @@ private:
                            object.transform.rotation) + object.transform.position;
     }
 
+    const physics::StaticTriangleBvh& triangleBvh(uint32_t objectId,const Mesh& mesh) {
+        CachedTriangleBvh& cached=triangleBvhs_[objectId];
+        if(cached.vertexCount!=mesh.vertexCount()||cached.indexCount!=mesh.indexCount()||cached.tree.empty()){
+            cached.tree.build(mesh);cached.vertexCount=mesh.vertexCount();cached.indexCount=mesh.indexCount();
+        }
+        return cached.tree;
+    }
+
+    static Vec3 inverseRotate(const Vec3& value,const Vec3& degrees) {
+        constexpr float k=0.017453292519943295f;
+        const float x=-degrees.x*k,y=-degrees.y*k,z=-degrees.z*k;
+        const float cz=std::cos(z),sz=std::sin(z),cy=std::cos(y),sy=std::sin(y),cx=std::cos(x),sx=std::sin(x);
+        const Vec3 rz(value.x*cz-value.y*sz,value.x*sz+value.y*cz,value.z);
+        const Vec3 ry(rz.x*cy-rz.z*sy,rz.y,rz.x*sy+rz.z*cy);
+        return Vec3(ry.x,ry.y*cx-ry.z*sx,ry.y*sx+ry.z*cx);
+    }
+
+    static Vec3 meshLocalPoint(const SceneObject& object,const Vec3& world) {
+        const Vec3 p=inverseRotate(world-object.transform.position,object.transform.rotation);
+        const Vec3 s=object.transform.scale;
+        return Vec3(p.x/(std::fabs(s.x)>1.0e-6f?s.x:1.0f),p.y/(std::fabs(s.y)>1.0e-6f?s.y:1.0f),p.z/(std::fabs(s.z)>1.0e-6f?s.z:1.0f));
+    }
     void solveMeshCollision(SceneObject& dynamicObject, BodyState& body,
-                            const SceneObject& meshObject, const Mesh& mesh) {
+                            const SceneObject& meshObject, const Mesh& mesh, const physics::StaticTriangleBvh& bvh) {
         const Collider collider = colliderFor(dynamicObject.id);
         physics::Sphere sphere = sphereFor(dynamicObject, collider);
         physics::Capsule capsule = capsuleFor(dynamicObject, collider);
@@ -399,8 +421,20 @@ private:
             bodyMaximum.y < meshBounds.minimum.y || bodyMinimum.y > meshBounds.maximum.y ||
             bodyMaximum.z < meshBounds.minimum.z || bodyMinimum.z > meshBounds.maximum.z) return;
 
-        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
-            const uint32_t ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+        physics::Aabb localQuery;
+        localQuery.minimum=Vec3(std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max());
+        localQuery.maximum=Vec3(-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max());
+        for(int x=0;x<2;x++)for(int y=0;y<2;y++)for(int z=0;z<2;z++){
+            const Vec3 corner(x?bodyMaximum.x:bodyMinimum.x,y?bodyMaximum.y:bodyMinimum.y,z?bodyMaximum.z:bodyMinimum.z);
+            const Vec3 local=meshLocalPoint(meshObject,corner);
+            localQuery.minimum.x=std::min(localQuery.minimum.x,local.x);localQuery.minimum.y=std::min(localQuery.minimum.y,local.y);localQuery.minimum.z=std::min(localQuery.minimum.z,local.z);
+            localQuery.maximum.x=std::max(localQuery.maximum.x,local.x);localQuery.maximum.y=std::max(localQuery.maximum.y,local.y);localQuery.maximum.z=std::max(localQuery.maximum.z,local.z);
+        }
+        std::vector<uint32_t> candidates;
+        bvh.query(localQuery,candidates);
+        for(uint32_t i:candidates){
+            if(static_cast<size_t>(i)+2>=indices.size())continue;
+            const uint32_t ia=indices[i],ib=indices[i+1],ic=indices[i+2];
             if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
             const physics::Triangle triangle{
                 meshWorldPoint(meshObject, vertices[ia].position),
