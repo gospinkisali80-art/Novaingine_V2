@@ -126,6 +126,14 @@ public final class NativeBridge {
 
     public static native int nativeImportGlb(String path);
     public static native int nativeClearMeshyImported();
+    public static native String[] nativeGetGLBAnimations();
+    public static native String[] nativeGetGLBAssets();
+    public static native String[] nativeGetGLBSkeleton(int assetIndex);
+    public static native String[] nativeGetGLBMorphTargets(int assetIndex, int bindingIndex);
+    public static native boolean nativeSetGLBMorphWeight(int assetIndex, int bindingIndex, int targetIndex, float weight);
+    public static native boolean nativeSetGLBAnimation(int assetIndex, int clipIndex, boolean playing);
+    public static native boolean nativeSetGLBAnimationTime(int assetIndex, float seconds);
+    public static native boolean nativeSetGLBAnimationPlaying(int assetIndex, boolean playing);
     public static native int nativeCreateSculptMesh(int shape, int density);
     public static native int nativeRefineSculptMesh();
     public static native int nativeCreateMeshPart(float[] positions, int[] triangles, String name, float x, float y, float z, float r, float g, float b);
