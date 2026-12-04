@@ -468,6 +468,7 @@ public final class MainActivity extends Activity
             engineSurface.setPhysicsEnabled(drawerPhysicsEnabled);
             closeToolsDrawer();
         });
+        addDrawerItem("Selected Object Physics", "Set the selected actor to STATIC or DYNAMIC for Play Mode", this::showSelectedObjectPhysicsDialog);
         addDrawerItem("Reset Scene", "Restore the default arena", () -> {
             engineSurface.resetScene();
             closeToolsDrawer();
@@ -567,6 +568,28 @@ public final class MainActivity extends Activity
         item.setOnClickListener(view -> action.run());
     }
 
+
+    private void showSelectedObjectPhysicsDialog() {
+        final String[] choices = {
+                "Make Dynamic — gravity and collisions",
+                "Make Static — fixed environment object"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Selected Object Physics")
+                .setItems(choices, (dialog, which) -> {
+                    boolean makeStatic = which == 1;
+                    boolean changed = engineSurface.setSelectedStatic(makeStatic);
+                    String message = changed
+                            ? (makeStatic ? "Selected object is now static."
+                                          : "Selected object is now dynamic. Press PLAY to simulate it.")
+                            : "Select an object in the viewport first.";
+                    android.widget.Toast.makeText(this, message,
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    closeToolsDrawer();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
 
     private void showDrawerCameraViews() {
         final String[] names = {"Perspective", "Top", "Bottom", "Left", "Right", "Front", "Back"};
