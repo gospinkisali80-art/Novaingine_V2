@@ -2095,6 +2095,34 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     }
     gltfRuntime->bindPose=gltfRuntime->nodes;
 
+
+    std::unordered_map<const cgltf_image*, nova::TexturePixels> decodedTextureCache;
+    std::unordered_set<const cgltf_image*> failedTextureImages;
+    auto decodeTextureView = [&](const cgltf_texture_view& view,
+                                 nova::TexturePixels& destination) -> bool {
+        if (!view.texture) return false;
+        const cgltf_image* image = view.texture->image;
+        if (!image) image = view.texture->webp_image;
+        if (!image) image = view.texture->basisu_image;
+        if (!image || failedTextureImages.find(image) != failedTextureImages.end()) return false;
+        const auto cached = decodedTextureCache.find(image);
+        if (cached != decodedTextureCache.end()) {
+            destination = cached->second;
+            return true;
+        }
+        std::vector<uint8_t> encoded;
+        nova::TexturePixels decoded;
+        if (!readGltfImageBytes(*image, path, encoded) ||
+            !decodeImageRgba(env, encoded, decoded)) {
+            failedTextureImages.insert(image);
+            NOVA_LOG("GLB texture decode failed; continuing with material factors");
+            return false;
+        }
+        decodedTextureCache.emplace(image, decoded);
+        destination = std::move(decoded);
+        return true;
+    };
+
     for (size_t mi = 0; mi < instances.size() && imported < 200; ++mi) {
         const GlbMeshInstance& instance=instances[mi];
         if(!instance.mesh)continue;
@@ -2182,11 +2210,36 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if (!norm) mesh.recalculateNormals();
             nova::Color color(0.72f,0.74f,0.78f,1.0f);
             float roughness=0.65f, metallic=0.0f;
+            nova::MaterialTextureSet materialTextures;
+            bool hasMaterialTextures = false;
             if (prim.material) {
                 const auto& m=prim.material->pbr_metallic_roughness;
-                color=nova::Color(m.base_color_factor[0],m.base_color_factor[1],m.base_color_factor[2],m.base_color_factor[3]);
+                auto toSrgb = [](float linear) {
+                    return std::pow(std::clamp(linear, 0.0f, 1.0f), 1.0f / 2.2f);
+                };
+                color=nova::Color(toSrgb(m.base_color_factor[0]),
+                        toSrgb(m.base_color_factor[1]),
+                        toSrgb(m.base_color_factor[2]),m.base_color_factor[3]);
                 roughness=std::clamp(m.roughness_factor,0.04f,1.0f);
                 metallic=std::clamp(m.metallic_factor,0.0f,1.0f);
+                hasMaterialTextures |= decodeTextureView(m.base_color_texture,
+                        materialTextures.baseColor);
+                hasMaterialTextures |= decodeTextureView(m.metallic_roughness_texture,
+                        materialTextures.metallicRoughness);
+                hasMaterialTextures |= decodeTextureView(prim.material->normal_texture,
+                        materialTextures.normal);
+                hasMaterialTextures |= decodeTextureView(prim.material->emissive_texture,
+                        materialTextures.emissive);
+                materialTextures.normalScale = std::clamp(
+                        prim.material->normal_texture.scale, 0.0f, 2.0f);
+                materialTextures.emissiveFactor = nova::Vec3(
+                        prim.material->emissive_factor[0],
+                        prim.material->emissive_factor[1],
+                        prim.material->emissive_factor[2]);
+                hasMaterialTextures = hasMaterialTextures ||
+                        materialTextures.emissiveFactor.x > 0.0f ||
+                        materialTextures.emissiveFactor.y > 0.0f ||
+                        materialTextures.emissiveFactor.z > 0.0f;
             }
             std::string name=instance.node&&instance.node->name
                     ?instance.node->name:(src.name?src.name:"Blender Mesh");
@@ -2318,6 +2371,10 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
             object->material.roughness=roughness;
             object->material.metallic=metallic;
+            if (hasMaterialTextures &&
+                !gRenderer.uploadMaterialTextures(id, materialTextures)) {
+                NOVA_LOG("GLB material textures could not be uploaded for object %u", id);
+            }
             if(firstImportedId==0)firstImportedId=id;
             for(int axis=0;axis<3;axis++) {
                 sceneMin[axis]=std::min(sceneMin[axis],minP[axis]);
