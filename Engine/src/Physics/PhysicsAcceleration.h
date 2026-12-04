@@ -66,7 +66,9 @@ private:
         nodes_[n].left=l;nodes_[n].right=r;return n;
     }
     void queryNode(uint32_t n,const Aabb& b,std::vector<uint32_t>& out)const {
-        if(n>=nodes_.size())return; const Node& node=nodes_[n]; if(!overlapsAabb(node.bounds,b))return;
+        if (n >= nodes_.size()) return;
+        const Node& node = nodes_[n];
+        if (!overlapsAabb(node.bounds, b)) return;
         if(node.leaf()){for(uint32_t i=0;i<node.count;i++)out.push_back(triangleOffsets_[node.begin+i]);return;}
         queryNode(node.left,b,out);queryNode(node.right,b,out);
     }

@@ -59,10 +59,10 @@ int main() {
         physics::Triangle{Vec3(-1,0,-1),Vec3(1,0,-1),Vec3(0,0,1)});
     assert(triangleHit.hit && triangleHit.time>0.0f && triangleHit.time<1.0f);
     assert(triangleHit.normal.y > 0.9f);
-    const physics::SweptHit sphereHit = physics::sweptSphereSphere(
+    const physics::SweptHit sweptSphereHit = physics::sweptSphereSphere(
         physics::Sphere{Vec3(-3,0,0),0.5f},Vec3(3,0,0),
         physics::Sphere{Vec3(0,0,0),0.5f},Vec3(0,0,0));
-    assert(sphereHit.hit && sphereHit.time>0.0f && sphereHit.time<1.0f);
+    assert(sweptSphereHit.hit && sweptSphereHit.time>0.0f && sweptSphereHit.time<1.0f);
 
     return 0;
 }
