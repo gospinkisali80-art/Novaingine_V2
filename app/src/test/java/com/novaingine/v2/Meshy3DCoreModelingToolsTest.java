@@ -108,6 +108,22 @@ public class Meshy3DCoreModelingToolsTest {
     }
 
     @Test
+    public void knifeSharesCutVerticesAcrossAdjacentFaces() {
+        Meshy3DCore core = twoQuadStrip();
+        int split = core.knifeCutProjectedSegment(
+                new float[][]{
+                        {0,0},{1,0},{2,0},{0,1},{1,1},{2,1}
+                },
+                new boolean[]{true,true},
+                -0.1f,0.5f,2.1f,0.5f);
+
+        assertEquals(2, split);
+        assertEquals("The crossing on the shared edge must be a single shared vertex",
+                9, core.getVertexCount());
+        assertEquals(4, core.getFaceCount());
+    }
+
+    @Test
     public void knifeDoesNotCutHiddenFacesOrNonIntersectingFaces() {
         Meshy3DCore core = new Meshy3DCore();
         core.replaceGeometry(
