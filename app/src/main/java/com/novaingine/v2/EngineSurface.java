@@ -400,6 +400,12 @@ public final class EngineSurface extends GLSurfaceView
         queueEvent(() -> NativeBridge.nativeSetPhysicsEnabled(enabled));
     }
 
+    // Physics body flags only update native scene state; the engine mutex
+    // serializes this operation with the render thread.
+    public boolean setSelectedStatic(boolean isStatic) {
+        return NativeBridge.nativeSetSelectedStatic(isStatic);
+    }
+
     public void setPlayMode(boolean playing) {
         queueEvent(() -> NativeBridge.nativeSetPlayMode(playing));
     }
