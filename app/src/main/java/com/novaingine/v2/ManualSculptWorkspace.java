@@ -1039,16 +1039,26 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         else meshyViewport.extrudeSelected(value);
                         status.setText("Modeling | "+(individual?"Individual face extrusion":alongNormals?"Extrude along normals":"Region extrusion")+" applied");
                     });
-                } else if ("Inset Faces".equals(item) || "Inset".equals(item)) {
-                    showAmountDialog("Inset thickness",0.01f,0.9f,value->{
-                        checkpointMeshEdit();meshyViewport.insetSelected(value);
-                        status.setText("Modeling | Inset operation applied to selected faces");
+                } else if ("Inset Faces".equals(item) || "Inset".equals(item)
+                        || "Inset Individual Faces".equals(item)) {
+                    final boolean individual="Inset Individual Faces".equals(item);
+                    showAmountDialog(individual?"Individual inset thickness":"Region inset thickness",0.01f,0.9f,value->{
+                        checkpointMeshEdit();
+                        if(individual)meshyViewport.insetSelectedIndividual(value);
+                        else meshyViewport.insetSelected(value);
+                        status.setText("Modeling | "+(individual?"Individual face inset":"Connected region inset")+" applied");
                     });
-                } else if ("Bevel Edges".equals(item) || "Bevel".equals(item)) {
+                } else if ("Bevel Edges".equals(item) || "Bevel Vertices".equals(item) || "Bevel".equals(item)) {
                     showAmountDialog("Bevel width",0.01f,0.45f,value->{
                         checkpointMeshEdit();meshyViewport.bevelSelected(value);
-                        status.setText("Modeling | Bevel applied to selected edges");
+                        status.setText("Modeling | Bevel applied to the selected edges or vertices");
                     });
+                } else if ("Knife".equals(item)) {
+                    checkpointMeshEdit();
+                    try{
+                        meshyViewport.setKnifeMode(true);
+                        status.setText("Modeling | Knife active — drag across a visible face to cut");
+                    }catch(Exception error){showObjectOperationError(error);}
                 } else if ("Loop Cut".equals(item)) {
                     showAmountDialog("Loop cut position",0.05f,0.95f,value->{
                         checkpointMeshEdit();meshyViewport.loopCutSelected(value);
@@ -2932,7 +2942,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     private void showObjectModifierTypeChooser() {
         String[] labels={"Mirror","Array","Bevel","Solidify","Linear Subdivide",
-                "Catmull-Clark Subdivision","Triangulate","Planar Decimate","Smooth"};
+                "Catmull-Clark Subdivision","Triangulate","Planar Decimate","Smooth","Wireframe"};
         String[] types={"MIRROR","ARRAY","BEVEL","SOLIDIFY","SUBDIVIDE",
                 "CATMULL_CLARK","TRIANGULATE","PLANAR_DECIMATE","SMOOTH","WIREFRAME"};
         new android.app.AlertDialog.Builder(activity).setTitle("Add Modifier")
@@ -3792,7 +3802,7 @@ public final class ManualSculptWorkspace extends FrameLayout {
             case 1:
                 tools = new String[]{"Select", "Select Box", "Move", "Rotate", "Scale", "Add Cube", "Duplicate",
                         "Duplicate Linked", "Delete Object", "Rename Object", "Apply Rotation & Scale",
-                        "Vertex", "Edge", "Face", "Extrude", "Inset", "Bevel", "Loop Cut", "Plane Cut",
+                        "Vertex", "Edge", "Face", "Extrude", "Inset", "Bevel", "Knife", "Loop Cut", "Plane Cut",
                         "Bisect", "Bridge", "Fill", "Subdivide", "Merge", "Dissolve", "Separate"};
                 leftTitle = "Modeling Tools";
                 leftItems = new String[]{
@@ -3810,8 +3820,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         "Select All", "Select Linked", "Select Loops", "Select Similar", "TRANSFORM",
                         "Move", "Rotate", "Scale", "Mirror", "Shrink / Fatten", "Shear", "Bend",
                         "To Sphere", "Edge Slide", "Vertex Slide", "MESH EDIT", "Extrude Region",
-                        "Extrude Along Normals", "Extrude Individual Faces", "Inset Faces", "Bevel Edges",
-                        "Loop Cut", "Plane Cut", "Bisect", "Poly Build", "Bridge Edge Loops", "Spin",
+                        "Extrude Along Normals", "Extrude Individual Faces", "Inset Faces", "Inset Individual Faces",
+                        "Bevel Edges", "Bevel Vertices", "Knife", "Loop Cut", "Plane Cut", "Bisect", "Poly Build", "Bridge Edge Loops", "Spin",
                         "Screw", "Fill", "Grid Fill", "Bridge", "TOPOLOGY", "Subdivide", "Un-Subdivide",
                         "Merge by Distance", "Dissolve Edges", "Dissolve Faces", "Limited Dissolve",
                         "Delete Vertices", "Delete Edges", "Delete Faces", "Separate Selection", "Split",
