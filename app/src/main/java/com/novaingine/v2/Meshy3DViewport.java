@@ -2744,6 +2744,9 @@ public final class Meshy3DViewport extends View {
 
     private boolean dynamicTopologyEnabled;
     private int dynamicTopologyResolution=36;
+    // Remember sculpt tessellation per object so switching workspaces never
+    // repeatedly subdivides the same mesh.
+    private final java.util.HashMap<String,Integer> sculptPreparedVertexCounts=new java.util.HashMap<>();
 
     public void setDynamicTopologyEnabled(boolean enabled,int resolution) {
         dynamicTopologyEnabled=enabled;
@@ -2771,10 +2774,39 @@ public final class Meshy3DViewport extends View {
         return result.vertices.length;
     }
 
+    /**
+     * Prepare low-poly meshes for real vertex deformation. A thumb brush cannot
+     * affect the centre of a face when the only vertices are far-away corners.
+     * Linear tessellation preserves the original shape while adding editable
+     * points; the per-object guard prevents repeated subdivision on workspace
+     * switches.
+     */
+    private void prepareActiveMeshForSculpting() {
+        Meshy3DObjectScene.Object3D active=activeSculptObject();
+        if(active==null||active.mesh==null)return;
+        int count=active.mesh.getVertexCount();
+        Integer prepared=sculptPreparedVertexCounts.get(active.id);
+        if(count>=512||(prepared!=null&&prepared==count))return;
+        syncCoreFromViewport();
+        int levels=0;
+        while(document.getVertexCount()<512&&levels<2
+                &&document.getFaceCount()<1200) {
+            int before=document.getVertexCount();
+            document.subdivideForSculpt();
+            levels++;
+            if(document.getVertexCount()<=before)break;
+        }
+        syncViewportFromCore();
+        active.mesh=document;
+        sculptPreparedVertexCounts.put(active.id,document.getVertexCount());
+    }
+
     public void setSculptStrokeMethod(int method){sculptStrokeMethod=Math.max(0,Math.min(2,method));}
 
     public void setSculptSettings(boolean enabled, int brush, float radius, float strength,
                                    float falloff, int symmetry, boolean subtract, float pressure) {
+        boolean enteringSculpt=enabled&&!sculpting;
+        if(enteringSculpt)prepareActiveMeshForSculpting();
         sculpting = enabled;
         if (enabled) {
             meshEditMode = false;
