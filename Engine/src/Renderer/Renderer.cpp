@@ -1225,6 +1225,47 @@ void Renderer::bindObjectUniforms(
     glActiveTexture(GL_TEXTURE0);
 }
 
+bool Renderer::setMeshLODs(uint32_t objectId,
+                         const std::vector<MeshLodLevel>& levels) {
+    if (objectId == 0 || levels.empty() || !levels.front().mesh.isValid()) return false;
+    std::vector<MeshLodLevel> copy = levels;
+    std::sort(copy.begin(), copy.end(),
+            [](const MeshLodLevel& a, const MeshLodLevel& b) {
+                return a.switchDistance < b.switchDistance;
+            });
+    copy.front().switchDistance = 0.0f;
+    for (const MeshLodLevel& level : copy) {
+        if (!std::isfinite(level.switchDistance) || level.switchDistance < 0.0f ||
+            !level.mesh.isValid()) return false;
+    }
+    meshLods_[objectId] = std::move(copy);
+    activeMeshLOD_[objectId] = 0;
+    if (!uploadMesh(objectId, meshLods_[objectId].front().mesh)) {
+        meshLods_.erase(objectId);
+        activeMeshLOD_.erase(objectId);
+        return false;
+    }
+    return true;
+}
+
+void Renderer::selectMeshLOD(const SceneObject& object, const Camera& camera) {
+    if (!settings_.enableLod) return;
+    const auto found = meshLods_.find(object.id);
+    if (found == meshLods_.end() || found->second.empty()) return;
+    const float distance = length(camera.position - object.transform.position);
+    size_t desired = 0;
+    for (size_t i = 1; i < found->second.size(); ++i) {
+        if (distance >= found->second[i].switchDistance) desired = i;
+        else break;
+    }
+    const auto active = activeMeshLOD_.find(object.id);
+    if (active != activeMeshLOD_.end() && active->second == desired) return;
+    if (uploadMesh(object.id, found->second[desired].mesh)) {
+        activeMeshLOD_[object.id] = desired;
+        ++statistics_.lodTransitions;
+    }
+}
+
 bool Renderer::ensureObjectGPU(const SceneObject& object) {
     auto found = gpuBuffers_.find(object.id);
     if (found != gpuBuffers_.end() && found->second.valid) {
@@ -1443,6 +1484,8 @@ void Renderer::releaseGPUBuffer(GPUBuffer& buffer) {
 }
 
 void Renderer::releaseMesh(uint32_t objectId) {
+    meshLods_.erase(objectId);
+    activeMeshLOD_.erase(objectId);
     releaseMaterialTextures(objectId);
     auto found = gpuBuffers_.find(objectId);
     if (found == gpuBuffers_.end()) return;
@@ -1465,6 +1508,8 @@ void Renderer::releaseAllMeshes() {
     }
 
     gpuBuffers_.clear();
+    meshLods_.clear();
+    activeMeshLOD_.clear();
     statistics_.gpuMemoryBytes = 0;
 }
 
@@ -1499,11 +1544,20 @@ void Renderer::renderShadowMap(
     Mat4 lightVP = calculateLightViewProjection();
     setMatrixUniform(shadowProgram_, "uLightViewProjection", lightVP);
 
+    const rendering::Frustum lightFrustum =
+            rendering::Frustum::fromViewProjection(lightVP);
     for (const SceneObject& object : scene.getObjects()) {
         if (!object.visible || !object.castsShadow) continue;
+        selectMeshLOD(object, camera);
         if (!ensureObjectGPU(object)) continue;
 
         GPUBuffer& buffer = gpuBuffers_[object.id];
+        if (settings_.enableFrustumCulling && buffer.hasBounds) {
+            const rendering::Bounds3 local{buffer.localBoundsMinimum,
+                                           buffer.localBoundsMaximum};
+            if (!lightFrustum.intersects(rendering::transformBounds(local, object.transform)))
+                continue;
+        }
 
         setMatrixUniform(
             shadowProgram_,
@@ -1739,6 +1793,7 @@ void Renderer::renderAllObjects(
         if (!object.visible) continue;
         if (selectionPass && object.id != scene.selectedId()) continue;
         if (shadowPass && !object.castsShadow) continue;
+        selectMeshLOD(object, camera);
         if (!ensureObjectGPU(object)) continue;
 
         if (!selectionPass && !shadowPass && settings_.enableFrustumCulling) {
@@ -2082,6 +2137,7 @@ void Renderer::render(Scene& scene, Camera& camera) {
     const auto frameStart = std::chrono::steady_clock::now();
     updateStatistics(scene);
     statistics_.culledObjects = 0;
+    statistics_.lodTransitions = 0;
     statistics_.shadowPassTimeMs = 0.0f;
     statistics_.scenePassTimeMs = 0.0f;
 
