@@ -300,6 +300,7 @@ private:
         GLuint emissive = 0;
         Vec3 emissiveFactor{0.0f, 0.0f, 0.0f};
         float normalScale = 1.0f;
+        bool baseColorSampledLinear = false;
         TextureSamplerSettings samplers[4];
         TextureCoordinateSettings coordinates[4];
         uint64_t memoryBytes = 0;

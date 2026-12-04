@@ -37,6 +37,7 @@ struct TexturePixels {
     // Non-zero OpenGL compressed internal format means mip levels contain
     // GPU-ready block-compressed payloads instead of RGBA pixels.
     uint32_t compressedInternalFormat = 0;
+    bool sampledLinear = false;
     std::vector<TextureMipLevel> compressedLevels;
 
     bool valid() const {
