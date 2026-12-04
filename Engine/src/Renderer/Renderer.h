@@ -279,6 +279,7 @@ private:
         GLuint emissive = 0;
         Vec3 emissiveFactor{0.0f, 0.0f, 0.0f};
         float normalScale = 1.0f;
+        uint64_t memoryBytes = 0;
     };
 
     std::unordered_map<uint32_t, GPUBuffer> gpuBuffers_;
