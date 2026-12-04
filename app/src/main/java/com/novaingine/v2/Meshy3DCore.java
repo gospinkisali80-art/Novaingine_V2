@@ -820,7 +820,6 @@ public final class Meshy3DCore {
                 ||Math.hypot(x2-x1,y2-y1)<1.0e-4f)return 0;
 
         HashMap<Long,Integer> cutVertexByEdge=new HashMap<>();
-        HashMap<Long,Float> cutParameterByEdge=new HashMap<>();
         ArrayList<Face> rebuilt=new ArrayList<>(faces.size()+4);
         int splitCount=0;
         for(int faceIndex=0;faceIndex<faces.size();faceIndex++){
@@ -831,7 +830,7 @@ public final class Meshy3DCore {
                 continue;
             }
             ArrayList<Integer> hitEdges=new ArrayList<>(2);
-            ArrayList<Float> hitParameters=new ArrayList<>(2);
+            ArrayList<Integer> hitVertices=new ArrayList<>(2);
             for(int edgeIndex=0;edgeIndex<polygon.length;edgeIndex++){
                 int a=polygon[edgeIndex],b=polygon[(edgeIndex+1)%polygon.length];
                 float[] pa=projectedVertices[a],pb=projectedVertices[b];
@@ -858,13 +857,12 @@ public final class Meshy3DCore {
                                 va[1]+(vb[1]-va[1])*clamped,
                                 va[2]+(vb[2]-va[2])*clamped});
                         cutVertexByEdge.put(key,cached);
-                        cutParameterByEdge.put(key,clamped);
-                    }
+                        }
                     existing=cached;
                 }
                 if(!hitEdges.contains(edgeIndex)){
                     hitEdges.add(edgeIndex);
-                    hitParameters.add((float)existing);
+                    hitVertices.add(existing);
                 }
             }
             if(hitEdges.size()!=2){
@@ -872,7 +870,7 @@ public final class Meshy3DCore {
                 continue;
             }
             // Insert each cut vertex between its crossed edge's endpoints.
-            int[] hitVertex={Math.round(hitParameters.get(0)),Math.round(hitParameters.get(1))};
+            int[] hitVertex={hitVertices.get(0),hitVertices.get(1)};
             ArrayList<Integer> expanded=new ArrayList<>(polygon.length+2);
             int hitPositionA=-1,hitPositionB=-1;
             for(int edgeIndex=0;edgeIndex<polygon.length;edgeIndex++){
