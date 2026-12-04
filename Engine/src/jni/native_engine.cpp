@@ -2588,13 +2588,20 @@ Java_com_novaingine_v2_NativeBridge_nativeGetGLBAnimationDiagnostics(
             if (found == gGltfRuntimeAssets.end() || !found->second) continue;
             const nova::gltf::AssetValidation report =
                     nova::gltf::validateAssetRuntime(*found->second);
+            nova::gltf::ImportedPlaybackValidation playback;
+            if (report.valid)
+                playback = nova::gltf::validateImportedAnimationPlayback(*found->second);
             const std::string line = std::string("Object ") + std::to_string(id) +
                     (report.valid ? " — PASS" : " — FAIL") +
                     " | " + report.message +
                     " | Nodes " + std::to_string(report.nodeCount) +
                     " | Joints " + std::to_string(report.jointCount) +
                     " | Meshes " + std::to_string(report.primitiveCount) +
-                    " | Clips " + std::to_string(report.animationCount);
+                    " | Clips " + std::to_string(report.animationCount) +
+                    " | Imported playback " + (playback.valid ? "PASS" : "FAIL") +
+                    " (" + playback.message + ")" +
+                    " | Samples " + std::to_string(playback.primitiveSamples) +
+                    " | Max pose delta " + std::to_string(playback.maximumPoseDelta);
             jstring value = env->NewStringUTF(line.c_str());
             env->SetObjectArrayElement(output, i, value);
             env->DeleteLocalRef(value);

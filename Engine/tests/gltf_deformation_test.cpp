@@ -110,5 +110,47 @@ int main(){
     assert(runSkeletalAnimationSmokeTest(&smokeMessage));
     assert(smokeMessage.find("PASS") == 0);
 
+
+    // Exercise the imported-clip diagnostic against a concrete animated mesh:
+    // a real translation channel must produce finite, changed evaluated vertices.
+    {
+        nova::gltf::AssetRuntime asset;
+        asset.nodes.resize(1);
+        asset.nodes[0].parent = -1;
+        asset.bindPose = asset.nodes;
+        nova::gltf::updateWorldMatrices(asset.nodes);
+
+        nova::gltf::AnimationClip clip;
+        clip.name = "Translation";
+        clip.duration = 1.0f;
+        nova::gltf::AnimationSampler sampler;
+        sampler.times = {0.0f, 1.0f};
+        sampler.values = {0.0f,0.0f,0.0f, 0.0f,2.0f,0.0f};
+        sampler.components = 3;
+        clip.samplers.push_back(sampler);
+        clip.channels.push_back(nova::gltf::AnimationChannel{0,0,1});
+        asset.animations.push_back(clip);
+
+        nova::gltf::PrimitiveRuntime primitive;
+        primitive.objectId = 1;
+        primitive.nodeIndex = 0;
+        primitive.baseMesh.setData(
+            {nova::Vertex(nova::Vec3(0,0,0),nova::Vec3(0,0,1),0,0),
+             nova::Vertex(nova::Vec3(1,0,0),nova::Vec3(0,0,1),1,0),
+             nova::Vertex(nova::Vec3(0,1,0),nova::Vec3(0,0,1),0,1)},
+            {0,1,2});
+        primitive.sourcePositions = {
+            nova::Vec3(0,0,0),nova::Vec3(1,0,0),nova::Vec3(0,1,0)};
+        primitive.sourceNormals = {
+            nova::Vec3(0,0,1),nova::Vec3(0,0,1),nova::Vec3(0,0,1)};
+        asset.primitives.push_back(primitive);
+
+        const auto playback = nova::gltf::validateImportedAnimationPlayback(asset);
+        assert(playback.valid);
+        assert(playback.clipsSampled == 1);
+        assert(playback.primitiveSamples == 3);
+        assert(playback.maximumPoseDelta > 0.5f);
+    }
+
     return 0;
 }
