@@ -108,6 +108,23 @@ public class Meshy3DCoreModelingToolsTest {
     }
 
     @Test
+    public void knifeCanStartAndEndExactlyOnFaceBoundary() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.replaceGeometry(
+                new float[][]{{0,0,0},{1,0,0},{1,1,0},{0,1,0}},
+                new int[][]{{0,1,2,3}});
+
+        int split = core.knifeCutProjectedSegment(
+                new float[][]{{0,0},{1,0},{1,1},{0,1}},
+                new boolean[]{true},
+                0f,0.5f,1f,0.5f);
+
+        assertEquals(1, split);
+        assertEquals(6, core.getVertexCount());
+        assertEquals(2, core.getFaceCount());
+    }
+
+    @Test
     public void knifeSharesCutVerticesAcrossAdjacentFaces() {
         Meshy3DCore core = twoQuadStrip();
         int split = core.knifeCutProjectedSegment(
