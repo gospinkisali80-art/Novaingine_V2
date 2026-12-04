@@ -2800,6 +2800,7 @@ public final class Meshy3DViewport extends View {
                         v[0]+=dragWorld[0]*factor*weight*effectiveStrength;
                         v[1]+=dragWorld[1]*factor*weight*effectiveStrength;
                         v[2]+=dragWorld[2]*factor*weight*effectiveStrength;
+                        if(sculptBrush==14){v[0]+=nx*strength*.22f;v[1]+=ny*strength*.22f;v[2]+=nz*strength*.22f;}
                         if(sculptBrush==15){v[0]+=nx*strength*.9f;v[1]+=ny*strength*.9f;v[2]+=nz*strength*.9f;}
                         if(sculptBrush==16&&adjacent.length>0){v[0]+=(ax-v[0])*.08f*weight*effectiveStrength;v[1]+=(ay-v[1])*.08f*weight*effectiveStrength;v[2]+=(az-v[2])*.08f*weight*effectiveStrength;}
                     }break;
@@ -2827,9 +2828,9 @@ public final class Meshy3DViewport extends View {
                 case 7: // Mask.
                     vertexMask[i]=Math.min(1f,mask+weight*effectiveStrength*.75f);break;
                 case 8: // Clay: build volume while gently flattening toward plane.
-                    v[0]+=nx*strength*.78f*sign-strokePlaneNormal[0]*planeDistance*weight*.10f;
-                    v[1]+=ny*strength*.78f*sign-strokePlaneNormal[1]*planeDistance*weight*.10f;
-                    v[2]+=nz*strength*.78f*sign-strokePlaneNormal[2]*planeDistance*weight*.10f;break;
+                    v[0]+=nx*strength*.78f*sign-strokePlaneNormal[0]*planeDistance*weight*effectiveStrength*.10f;
+                    v[1]+=ny*strength*.78f*sign-strokePlaneNormal[1]*planeDistance*weight*effectiveStrength*.10f;
+                    v[2]+=nz*strength*.78f*sign-strokePlaneNormal[2]*planeDistance*weight*effectiveStrength*.10f;break;
                 case 10: // Layer: fixed plane-height accumulation.
                     float layer=Math.max(-worldRadius*.45f,Math.min(worldRadius*.45f,planeDistance));
                     float layerMove=(worldRadius*.18f-layer)*weight*effectiveStrength*sign;
@@ -2842,7 +2843,8 @@ public final class Meshy3DViewport extends View {
                 case 13: // Clay Strips: square footprint with broad buildup.
                     float square=Math.max(Math.abs(dx),Math.abs(dy))/brushPx;
                     float stripWeight=(float)Math.pow(Math.max(0,1-square),1.2f)*(1-mask);
-                    v[0]+=nx*amount*stripWeight*1.15f*sign;v[1]+=ny*amount*stripWeight*1.15f*sign;v[2]+=nz*amount*stripWeight*1.15f*sign;break;
+                    float stripAmount=amount*stripWeight*weight*effectiveStrength*1.15f;
+                    v[0]+=nx*stripAmount*sign;v[1]+=ny*stripAmount*sign;v[2]+=nz*stripAmount*sign;break;
                 case 18: // Boundary: emphasize the visible silhouette/edge region.
                     float silhouette=1f-Math.min(1f,Math.abs(cameraNormal[2]));
                     v[0]+=nx*strength*silhouette*.7f*sign;v[1]+=ny*strength*silhouette*.7f*sign;v[2]+=nz*strength*silhouette*.7f*sign;break;
