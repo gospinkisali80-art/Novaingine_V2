@@ -67,6 +67,12 @@ public final class Meshy3DViewport extends View {
     private int objectPivotMode=0;
     private boolean objectTransformLocalOrientation;
     private boolean objectGizmoDragging;
+    private boolean objectSurfaceDragPending;
+    private boolean objectSurfaceDragging;
+    private boolean objectPointerSelectionHandled;
+    private String objectSurfaceDragId;
+    private float objectSurfaceDownX,objectSurfaceDownY;
+    private float[] objectSurfaceStartWorld;
     // Edit Mode component transform gizmo state.
     private boolean editComponentGizmoDragging;
     private int editComponentGizmoAxis=-1;
@@ -557,6 +563,49 @@ public final class Meshy3DViewport extends View {
     }
 
     /** Selects the nearest actual 3D surface under the finger, not a flat screen-space overlap. */
+    /** True only when the finger ray intersects this object's visible mesh surface. */
+    private boolean isScreenPointOnObjectSurface(Meshy3DObjectScene.Object3D object,float x,float y) {
+        if(object==null||object.mesh==null||getWidth()<=0||getHeight()<=0)return false;
+        updateProjectionCameraDistance();
+        float cx=getWidth()*.5f,cy=getHeight()*.49f;
+        float unit=Math.max(1f,Math.min(getWidth(),getHeight())*.235f*zoom);
+        float inverseProjection=1f/Math.max(.1f,projectionDistance);
+        float[] origin={0f,0f,projectionDistance};
+        float[] direction={(x-cx)*inverseProjection/unit,-(y-cy)*inverseProjection/unit,-1f};
+        Meshy3DCore mesh=object.mesh;
+        if(!object.modifiers.isEmpty()) {
+            try { mesh=Meshy3DModifierEvaluator.evaluate(object); }
+            catch(RuntimeException ignored) { mesh=object.mesh; }
+        }
+        float[][] vertices=mesh.copyVertices();
+        int[][] faces=mesh.copyFaces();
+        float[][] cameraVertices=new float[vertices.length][3];
+        for(int i=0;i<vertices.length;i++) {
+            float[] world=objectScene.transformPoint(object.id,vertices[i][0],vertices[i][1],vertices[i][2]);
+            cameraVertices[i]=cameraPoint(world[0],world[1],world[2]);
+        }
+        for(int[] face:faces) {
+            if(face.length<3)continue;
+            for(int t=1;t<face.length-1;t++) {
+                if(Float.isFinite(rayTriangleDepth(origin,direction,cameraVertices[face[0]],
+                        cameraVertices[face[t]],cameraVertices[face[t+1]])))return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateObjectSurfaceDrag(float x,float y) {
+        if(objectSurfaceDragId==null||objectSurfaceStartWorld==null)return;
+        float unit=Math.max(1f,Math.min(getWidth(),getHeight())*.235f*zoom);
+        float[] delta=cameraVectorToWorld((x-objectSurfaceDownX)/unit,
+                -(y-objectSurfaceDownY)/unit,0f);
+        objectScene.setWorldLocation(objectSurfaceDragId,
+                objectSurfaceStartWorld[0]+delta[0],
+                objectSurfaceStartWorld[1]+delta[1],
+                objectSurfaceStartWorld[2]+delta[2]);
+        invalidate();
+    }
+
     private void selectObjectAt(float x,float y,boolean additive) {
         if(getWidth()<=0||getHeight()<=0)return;
         updateProjectionCameraDistance();
@@ -2735,6 +2784,8 @@ public final class Meshy3DViewport extends View {
             case MotionEvent.ACTION_DOWN:
                 downX=lastX=event.getX(); downY=lastY=event.getY();
                 moved=false; lastPinchDistance=0;
+                objectSurfaceDragPending=false;objectSurfaceDragging=false;
+                objectPointerSelectionHandled=false;objectSurfaceDragId=null;objectSurfaceStartWorld=null;
                 if(measureMode) {
                     lastX=event.getX();lastY=event.getY();
                     return true;
@@ -2744,6 +2795,18 @@ public final class Meshy3DViewport extends View {
                 }
                 if(!sculpting&&!meshEditMode&&objectSelectionEnabled&&objectTransformTool>=0
                         &&beginObjectGizmoDrag(event.getX(),event.getY()))return true;
+                if(!sculpting&&!meshEditMode&&objectSelectionEnabled) {
+                    // Select on pointer-down so a GLB can be grabbed and moved in one gesture.
+                    selectObjectAt(event.getX(),event.getY(),false);
+                    objectPointerSelectionHandled=true;
+                    Meshy3DObjectScene.Object3D hit=objectScene.getObject(objectSceneActiveId);
+                    if(isScreenPointOnObjectSurface(hit,event.getX(),event.getY())) {
+                        objectSurfaceDragPending=true;objectSurfaceDragId=hit.id;
+                        objectSurfaceDownX=event.getX();objectSurfaceDownY=event.getY();
+                        objectSurfaceStartWorld=objectScene.worldLocation(hit.id);
+                        return true;
+                    }
+                }
                 if(!sculpting&&meshEditMode&&beginEditComponentGizmo(event.getX(),event.getY()))return true;
                 if(sculpting){
                     if(onSculptStrokeStart!=null)onSculptStrokeStart.run();
@@ -2781,6 +2844,18 @@ public final class Meshy3DViewport extends View {
                 }
                 if(objectGizmoDragging&&event.getPointerCount()==1){
                     updateObjectGizmoDrag(event.getX(),event.getY());return true;
+                }
+                if(objectSurfaceDragPending&&event.getPointerCount()==1) {
+                    float dragX=event.getX(),dragY=event.getY();
+                    float slop=Math.max(8f*d,
+                            android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop());
+                    if(!objectSurfaceDragging
+                            &&Math.hypot(dragX-objectSurfaceDownX,dragY-objectSurfaceDownY)>slop) {
+                        objectSurfaceDragging=true;moved=true;
+                        if(onObjectTransformStart!=null)onObjectTransformStart.run();
+                    }
+                    if(objectSurfaceDragging)updateObjectSurfaceDrag(dragX,dragY);
+                    lastX=dragX;lastY=dragY;return true;
                 }
                 if(editComponentGizmoDragging&&event.getPointerCount()==1){
                     updateEditComponentGizmoDrag(event.getX(),event.getY());return true;
@@ -2853,6 +2928,15 @@ public final class Meshy3DViewport extends View {
                     gizmoObjectIds.clear();gizmoInitialTransforms.clear();gizmoInitialWorldLocations.clear();
                     gizmoInitialWorldMatrices.clear();
                     invalidate();performClick();return true;}
+                if(objectSurfaceDragPending) {
+                    boolean dragged=objectSurfaceDragging;
+                    objectSurfaceDragPending=false;objectSurfaceDragging=false;
+                    objectSurfaceDragId=null;objectSurfaceStartWorld=null;
+                    invalidate();performClick();
+                    if(dragged&&onObjectSelectionChanged!=null)onObjectSelectionChanged.run();
+                    objectPointerSelectionHandled=false;
+                    return true;
+                }
                 if(polyBuildMode){if(!moved)addPolyBuildPoint(event.getX(),event.getY());performClick();return true;}
                 if(sculpting){syncCoreFromViewport();}
                 if(!moved && !sculpting){
@@ -2866,7 +2950,7 @@ public final class Meshy3DViewport extends View {
                                 ||event.getEventTime()-event.getDownTime()>=450;
                         selectAt(event.getX(),event.getY(),additive);
                     }
-                    else if(objectSelectionEnabled)selectObjectAt(event.getX(),event.getY(),
+                    else if(objectSelectionEnabled&&!objectPointerSelectionHandled)selectObjectAt(event.getX(),event.getY(),
                             (event.getMetaState()&android.view.KeyEvent.META_SHIFT_ON)!=0
                                     ||event.getEventTime()-event.getDownTime()>=450);
                     else if(onViewportTap!=null) onViewportTap.run();
