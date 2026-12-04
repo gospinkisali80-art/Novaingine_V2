@@ -48,5 +48,21 @@ int main() {
     assert(near(closest.y, 0.0f));
     assert(validRadius(0.25f));
     assert(!validRadius(-1.0f));
+
+    const physics::SweptHit wallHit = physics::sweptSphereAabb(
+        physics::Sphere{Vec3(-4,0,0),0.5f},Vec3(4,0,0),
+        physics::Aabb{Vec3(-0.1f,-2,-2),Vec3(0.1f,2,2)});
+    assert(wallHit.hit && wallHit.time>0.0f && wallHit.time<1.0f);
+    assert(wallHit.normal.x < -0.9f);
+    const physics::SweptHit triangleHit = physics::sweptSphereTriangle(
+        physics::Sphere{Vec3(0,2,0),0.25f},Vec3(0,-2,0),
+        physics::Triangle{Vec3(-1,0,-1),Vec3(1,0,-1),Vec3(0,0,1)});
+    assert(triangleHit.hit && triangleHit.time>0.0f && triangleHit.time<1.0f);
+    assert(triangleHit.normal.y > 0.9f);
+    const physics::SweptHit sphereHit = physics::sweptSphereSphere(
+        physics::Sphere{Vec3(-3,0,0),0.5f},Vec3(3,0,0),
+        physics::Sphere{Vec3(0,0,0),0.5f},Vec3(0,0,0));
+    assert(sphereHit.hit && sphereHit.time>0.0f && sphereHit.time<1.0f);
+
     return 0;
 }

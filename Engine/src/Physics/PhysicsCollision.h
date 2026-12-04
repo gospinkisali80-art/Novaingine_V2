@@ -207,5 +207,55 @@ inline bool validRadius(float radius) {
     return std::isfinite(radius) && radius > 0.0f && radius <= 10000.0f;
 }
 
+
+struct SweptHit { float time=1.0f; Vec3 normal; bool hit=false; };
+
+inline SweptHit sweptSphereAabb(const Sphere& sphere,const Vec3& end,const Aabb& box) {
+    if(sphere.radius<=0.0f)return {};
+    const Vec3 r(sphere.radius,sphere.radius,sphere.radius);
+    const Vec3 minimum=box.minimum-r,maximum=box.maximum+r,delta=end-sphere.center;
+    float enter=0.0f,leave=1.0f;Vec3 normal;
+    for(int axis=0;axis<3;++axis){
+        const float start=axis==0?sphere.center.x:axis==1?sphere.center.y:sphere.center.z;
+        const float direction=axis==0?delta.x:axis==1?delta.y:delta.z;
+        const float lo=axis==0?minimum.x:axis==1?minimum.y:minimum.z;
+        const float hi=axis==0?maximum.x:axis==1?maximum.y:maximum.z;
+        if(std::fabs(direction)<1.0e-9f){if(start<lo||start>hi)return {};continue;}
+        float t0=(lo-start)/direction,t1=(hi-start)/direction,sign=-1.0f;
+        if(t0>t1){std::swap(t0,t1);sign=1.0f;}
+        if(t0>enter){enter=t0;normal=axis==0?Vec3(sign,0,0):axis==1?Vec3(0,sign,0):Vec3(0,0,sign);}
+        leave=std::min(leave,t1);if(enter>leave)return {};
+    }
+    if(enter<0.0f||enter>1.0f||leave<0.0f||enter<=1.0e-7f)return {};
+    return {enter,normal,true};
+}
+
+inline SweptHit sweptSphereTriangle(const Sphere& sphere,const Vec3& end,const Triangle& triangle) {
+    const Vec3 n=normalize(cross(triangle.b-triangle.a,triangle.c-triangle.a));
+    if(length(n)<1.0e-7f)return {};
+    const Vec3 delta=end-sphere.center;
+    const float d0=dot(sphere.center-triangle.a,n),d1=dot(end-triangle.a,n);
+    const float side=d0>=0.0f?1.0f:-1.0f;
+    if((d1-d0)*side>=-1.0e-8f)return {};
+    const float denom=d1-d0;if(std::fabs(denom)<1.0e-8f)return {};
+    const float t=(side*sphere.radius-d0)/denom;if(t<0.0f||t>1.0f)return {};
+    const Vec3 center=sphere.center+delta*t,normal=n*side;
+    const Vec3 point=center-normal*sphere.radius,closest=closestPointOnTriangle(point,triangle);
+    if(dot(closest-point,closest-point)>1.0e-5f)return {};
+    return {t,normal,true};
+}
+
+inline SweptHit sweptSphereSphere(const Sphere& aStart,const Vec3& aEnd,
+                                  const Sphere& bStart,const Vec3& bEnd) {
+    const Vec3 p=aStart.center-bStart.center,v=(aEnd-aStart.center)-(bEnd-bStart.center);
+    const float r=std::max(0.0f,aStart.radius)+std::max(0.0f,bStart.radius);
+    const float c=dot(p,p)-r*r;if(c<=0.0f)return {};
+    const float aa=dot(v,v),bb=2.0f*dot(p,v);if(aa<1.0e-12f)return {};
+    const float disc=bb*bb-4.0f*aa*c;if(disc<0.0f)return {};
+    const float t=(-bb-std::sqrt(disc))/(2.0f*aa);if(t<0.0f||t>1.0f)return {};
+    const Vec3 ca=aStart.center+(aEnd-aStart.center)*t,cb=bStart.center+(bEnd-bStart.center)*t;
+    return {t,normalize(ca-cb),true};
+}
+
 } // namespace physics
 } // namespace nova
