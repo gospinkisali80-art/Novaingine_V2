@@ -124,6 +124,13 @@ public final class EngineSurface extends GLSurfaceView
         }
     }
 
+    public void getRendererMetrics(java.util.function.Consumer<float[]> callback) {
+        queueEvent(() -> {
+            float[] metrics = NativeBridge.nativeGetRendererMetrics();
+            if (callback != null) post(() -> callback.accept(metrics));
+        });
+    }
+
     public void getGlbAnimationDiagnostics(java.util.function.Consumer<String[]> callback) {
         queueEvent(() -> {
             String[] report = NativeBridge.nativeGetGLBAnimationDiagnostics();
