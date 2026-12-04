@@ -66,6 +66,19 @@ public class Meshy3DCoreModelingToolsTest {
     }
 
     @Test
+    public void bevelCanStartFromOneSelectedVertex() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.setSelectMode(Meshy3DCore.SelectMode.VERTEX);
+        core.selectVertex(0,false);
+        int beforeVertices = core.getVertexCount();
+
+        core.bevelSelectedEdges(0.1f,2);
+
+        assertTrue("A single selected vertex should bevel its incident edges",
+                core.getVertexCount() > beforeVertices);
+    }
+
+    @Test
     public void loopCutCanStartFromASelectedQuadFace() {
         Meshy3DCore core = twoQuadStrip();
         core.selectFace(0,false);
