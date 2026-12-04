@@ -43,7 +43,7 @@ int main() {
         Vertex(Vec3(0,1,0),Vec3(0,0,1),0,1,0.1f,0.9f),
         Vertex(Vec3(1,1,0),Vec3(0,0,1),1,1,0.8f,0.9f)
     },{0,1,2,1,3,2});
-    const auto subset = generateTriangleSubsetIndices(uvMesh,2);
+    const auto subset = nova::rendering::generateTriangleSubsetIndices(uvMesh,2);
     assert(subset.size()==3);
     for (uint32_t index : subset) assert(index < uvMesh.vertexCount());
     assert(std::fabs(uvMesh.getVertices()[1].u1-0.8f)<1e-6f);

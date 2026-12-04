@@ -48,6 +48,8 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
         Vec3 normal;
         float u = 0.0f;
         float v = 0.0f;
+        float u1 = 0.0f;
+        float v1 = 0.0f;
         uint32_t count = 0;
     };
 
