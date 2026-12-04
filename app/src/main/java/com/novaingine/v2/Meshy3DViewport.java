@@ -1373,6 +1373,8 @@ public final class Meshy3DViewport extends View {
     private boolean strokeActive;
     private float[] strokePlanePoint=new float[3],strokePlaneNormal=new float[]{0,0,1};
     private float currentStrokePressure=1f;
+    private float smoothedStrokePressure=1f;
+    private boolean sculptStrokeChanged;
     private boolean moved;
     private float downX, downY;
     private boolean polyBuildMode;
@@ -2667,6 +2669,14 @@ public final class Meshy3DViewport extends View {
         float ry=(float)(y*cp+z*sp),rz=(float)(-y*sp+z*cp);
         return new float[]{(float)(x*cy+rz*sy),ry,(float)(-x*sy+rz*cy)};
     }
+    private float smoothSculptPressure(float raw) {
+        // Many Android touchscreens report a constant 1.0 for finger input.
+        // Treat missing/invalid pressure as neutral, not as zero-strength.
+        float sample=Float.isFinite(raw)&&raw>0f?Math.max(0.15f,Math.min(1f,raw)):1f;
+        smoothedStrokePressure += (sample-smoothedStrokePressure)*0.4f;
+        return smoothedStrokePressure;
+    }
+
     private void applySculptSegment(float x,float y,float dx,float dy,float pressure){
         if(sculptStrokeMethod==1){applySculptDab(x,y,dx,dy,pressure);return;}
         float spacing=sculptStrokeMethod==0?.12f:.25f;
@@ -2839,10 +2849,13 @@ public final class Meshy3DViewport extends View {
                 if(sculpting){
                     if(onSculptStrokeStart!=null)onSculptStrokeStart.run();
                     strokeActive=true;
+                    sculptStrokeChanged=false;
+                    smoothedStrokePressure=smoothSculptPressure(event.getPressure());
                     strokeX=previousStrokeX=event.getX();
                     strokeY=previousStrokeY=event.getY();
                     beginSculptStroke(strokeX,strokeY);
-                    applySculptDab(strokeX,strokeY,0f,0f,event.getPressure());
+                    applySculptDab(strokeX,strokeY,0f,0f,smoothedStrokePressure);
+                    sculptStrokeChanged=true;
                 }
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -2896,10 +2909,21 @@ public final class Meshy3DViewport extends View {
                     updateEditComponentGizmoDrag(event.getX(),event.getY());return true;
                 }
                 if(sculpting && strokeActive && event.getPointerCount()==1){
+                    // Consume Android's historical samples as well as the newest point.
+                    // This prevents fast thumb movement from leaving gaps in the sculpt path
+                    // and smooths noisy pressure values from different touchscreen drivers.
+                    for(int h=0;h<event.getHistorySize();h++){
+                        float hx=event.getHistoricalX(0,h),hy=event.getHistoricalY(0,h);
+                        float hp=smoothSculptPressure(event.getHistoricalPressure(0,h));
+                        applySculptSegment(hx,hy,hx-previousStrokeX,hy-previousStrokeY,hp);
+                        previousStrokeX=hx;previousStrokeY=hy;
+                        sculptStrokeChanged=true;
+                    }
                     float sx=event.getX(), sy=event.getY();
-                    applySculptSegment(sx,sy,sx-previousStrokeX,sy-previousStrokeY,event.getPressure());
+                    float pressure=smoothSculptPressure(event.getPressure());
+                    applySculptSegment(sx,sy,sx-previousStrokeX,sy-previousStrokeY,pressure);
                     previousStrokeX=sx; previousStrokeY=sy;
-                    moved=true;
+                    sculptStrokeChanged=true;moved=true;
                     return true;
                 }
                 // Sculpt Mode is a dedicated thumb workspace: never reinterpret a stroke,
@@ -2977,13 +3001,14 @@ public final class Meshy3DViewport extends View {
                 }
                 if(polyBuildMode){if(!moved)addPolyBuildPoint(event.getX(),event.getY());performClick();return true;}
                 if(sculpting){
-                    if(dynamicTopologyEnabled) {
+                    if(dynamicTopologyEnabled && sculptStrokeChanged) {
                         try { voxelRemeshActiveMesh(dynamicTopologyResolution); }
                         catch(IllegalArgumentException | IllegalStateException remeshError) {
                             android.util.Log.w("Meshy3D","Dynamic topology remesh skipped: "+remeshError.getMessage());
                             syncCoreFromViewport();
                         }
                     } else syncCoreFromViewport();
+                    sculptStrokeChanged=false;
                 }
                 if(!moved && !sculpting){
                     float radius=Math.max(13*d,Math.min(22*d,getHeight()*.16f));
