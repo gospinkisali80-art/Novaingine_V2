@@ -193,6 +193,7 @@ uniform int uHasNormalMap;
 uniform int uHasMetallicRoughnessMap;
 uniform int uHasEmissiveMap;
 uniform int uBaseColorSampledLinear;
+uniform int uEmissiveSampledLinear;
 uniform vec3 uEmissiveFactor;
 uniform float uNormalScale;
 uniform int uBaseColorTexCoord;
@@ -430,8 +431,10 @@ void main() {
     vec3 result = ambient + direct;
     vec3 emissiveSample = uHasEmissiveMap == 1
             ? texture(uEmissiveMap, emissiveUv).rgb : vec3(1.0);
+    if (uHasEmissiveMap == 1 && uEmissiveSampledLinear == 0)
+        emissiveSample = pow(clamp(emissiveSample, vec3(0.0), vec3(1.0)), vec3(2.2));
     vec3 emissive = uEmissiveFactor *
-            pow(clamp(emissiveSample, vec3(0.0), vec3(1.0)), vec3(2.2));
+            clamp(emissiveSample, vec3(0.0), vec3(1.0));
     result += emissive;
 
     // Preserve the existing editor unlit and lighting-only view modes.
@@ -457,9 +460,15 @@ const char* shadowVertexShader = R"(
 #version 300 es
 precision highp float;
 layout(location=0) in vec3 aPosition;
+layout(location=2) in vec2 aUV;
+layout(location=3) in vec2 aUV1;
 uniform mat4 uLightViewProjection;
 uniform mat4 uModel;
+out vec2 vUV0;
+out vec2 vUV1;
 void main() {
+    vUV0 = aUV;
+    vUV1 = aUV1;
     gl_Position = uLightViewProjection * uModel * vec4(aPosition, 1.0);
 }
 )";
@@ -467,16 +476,43 @@ void main() {
 const char* shadowFragmentShader = R"(
 #version 300 es
 precision highp float;
-void main() {}
+in vec2 vUV0;
+in vec2 vUV1;
+uniform sampler2D uBaseColorMap;
+uniform int uHasBaseColorMap;
+uniform int uAlphaMode;
+uniform int uBaseColorTexCoord;
+uniform float uAlphaCutoff;
+uniform float uBaseColorUvRotation;
+uniform vec4 uBaseColorUvTransform;
+uniform vec4 uColor;
+void main() {
+    if (uAlphaMode == 1) {
+        vec2 uv = uBaseColorTexCoord == 1 ? vUV1 : vUV0;
+        uv *= uBaseColorUvTransform.zw;
+        float c = cos(uBaseColorUvRotation), s = sin(uBaseColorUvRotation);
+        uv = mat2(c, -s, s, c) * uv + uBaseColorUvTransform.xy;
+        float alpha = uColor.a;
+        if (uHasBaseColorMap == 1)
+            alpha *= texture(uBaseColorMap, uv).a;
+        if (alpha < uAlphaCutoff) discard;
+    }
+}
 )";
 
 const char* selectionVertexShader = R"(
 #version 300 es
 precision highp float;
 layout(location=0) in vec3 aPosition;
+layout(location=2) in vec2 aUV;
+layout(location=3) in vec2 aUV1;
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
+out vec2 vUV0;
+out vec2 vUV1;
 void main() {
+    vUV0 = aUV;
+    vUV1 = aUV1;
     gl_Position = uViewProjection * uModel * vec4(aPosition, 1.0);
 }
 )";
@@ -484,8 +520,28 @@ void main() {
 const char* selectionFragmentShader = R"(
 #version 300 es
 precision highp float;
+in vec2 vUV0;
+in vec2 vUV1;
+uniform sampler2D uBaseColorMap;
+uniform int uHasBaseColorMap;
+uniform int uAlphaMode;
+uniform int uBaseColorTexCoord;
+uniform float uAlphaCutoff;
+uniform float uBaseColorUvRotation;
+uniform vec4 uBaseColorUvTransform;
+uniform vec4 uColor;
 out vec4 fragColor;
 void main() {
+    if (uAlphaMode == 1) {
+        vec2 uv = uBaseColorTexCoord == 1 ? vUV1 : vUV0;
+        uv *= uBaseColorUvTransform.zw;
+        float c = cos(uBaseColorUvRotation), s = sin(uBaseColorUvRotation);
+        uv = mat2(c, -s, s, c) * uv + uBaseColorUvTransform.xy;
+        float alpha = uColor.a;
+        if (uHasBaseColorMap == 1)
+            alpha *= texture(uBaseColorMap, uv).a;
+        if (alpha < uAlphaCutoff) discard;
+    }
     fragColor = vec4(1.0);
 }
 )";
@@ -1241,6 +1297,8 @@ void Renderer::bindObjectUniforms(
             ? nullptr : &textureSet->second;
     setIntUniform(program, "uBaseColorSampledLinear",
             maps && maps->baseColorSampledLinear ? 1 : 0);
+    setIntUniform(program, "uEmissiveSampledLinear",
+            maps && maps->emissiveSampledLinear ? 1 : 0);
     const GLuint textureIds[] = {
         maps ? maps->baseColor : 0,
         maps ? maps->normal : 0,
@@ -1566,6 +1624,7 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
     gpu.emissiveFactor = textures.emissiveFactor;
     gpu.normalScale = std::clamp(textures.normalScale, 0.0f, 2.0f);
     gpu.baseColorSampledLinear = textures.baseColor.sampledLinear;
+    gpu.emissiveSampledLinear = textures.emissive.sampledLinear;
     gpu.samplers[0] = textures.baseColorSampler;
     gpu.samplers[1] = textures.normalSampler;
     gpu.samplers[2] = textures.metallicRoughnessSampler;
@@ -1593,8 +1652,11 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
                       const TextureSamplerSettings& sampler,
                       GLuint& texture) -> bool {
         if (!image.valid()) return true;
-        if (image.compressedInternalFormat == 0x93B0u ||
-            image.compressedInternalFormat == 0x93D0u) {
+        const bool astcLdr = image.compressedInternalFormat >= 0x93B0u &&
+                image.compressedInternalFormat <= 0x93BDu;
+        const bool astcSrgb = image.compressedInternalFormat >= 0x93D0u &&
+                image.compressedInternalFormat <= 0x93DDu;
+        if (astcLdr || astcSrgb) {
             if (!hasExtension("GL_KHR_texture_compression_astc_ldr") &&
                 !hasExtension("GL_OES_texture_compression_astc")) return false;
         }
@@ -1759,11 +1821,13 @@ void Renderer::renderShadowMap(
                 continue;
         }
 
-        setMatrixUniform(
-            shadowProgram_,
-            "uModel",
-            makeModelMatrix(object.transform)
-        );
+        bindObjectUniforms(shadowProgram_, object);
+        if (object.material.doubleSided) {
+            glDisable(GL_CULL_FACE);
+        } else {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_FRONT);
+        }
 
         glBindVertexArray(buffer.vao);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer.indexBuffer);
@@ -1775,6 +1839,8 @@ void Renderer::renderShadowMap(
         );
 
         ++statistics_.shadowDrawCalls;
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_FRONT);
     }
 
     glBindVertexArray(0);
@@ -1897,19 +1963,11 @@ void Renderer::renderObject(
 
     if (shadowPass) {
         shadowProgram_.use();
-        setMatrixUniform(
-            shadowProgram_,
-            "uModel",
-            makeModelMatrix(object.transform)
-        );
+        bindObjectUniforms(shadowProgram_, object);
     } else if (selectionPass) {
         selectionMaskProgram_.use();
         bindCameraUniforms(selectionMaskProgram_, camera);
-        setMatrixUniform(
-            selectionMaskProgram_,
-            "uModel",
-            makeModelMatrix(object.transform)
-        );
+        bindObjectUniforms(selectionMaskProgram_, object);
     } else {
         sceneProgram_.use();
 

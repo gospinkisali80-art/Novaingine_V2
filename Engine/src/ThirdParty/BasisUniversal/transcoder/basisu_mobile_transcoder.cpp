@@ -2,6 +2,7 @@
 #if defined(__ANDROID__)
 #define BASISD_SUPPORT_BC7 0
 #define BASISD_SUPPORT_ATC 0
+#define BASISD_SUPPORT_PVRTC2 0
 #endif
 #define BASISD_SUPPORT_FXT1 0
 #ifndef BASISD_SUPPORT_KTX2

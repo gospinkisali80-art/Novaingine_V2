@@ -47,8 +47,11 @@ inline bool decodeBasisKtx2(const std::vector<uint8_t>& bytes,
     TexturePixels decoded;
     decoded.width = static_cast<int>(transcoder.get_width());
     decoded.height = static_cast<int>(transcoder.get_height());
-    decoded.compressedInternalFormat = 0x9278u; // GL_COMPRESSED_RGBA8_ETC2_EAC
-    decoded.sampledLinear = false; // Keep source values; the material shader performs sRGB conversion.
+    const bool sourceIsSrgb = transcoder.is_srgb();
+    decoded.compressedInternalFormat = sourceIsSrgb
+            ? 0x9279u  // GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC
+            : 0x9278u; // GL_COMPRESSED_RGBA8_ETC2_EAC
+    decoded.sampledLinear = sourceIsSrgb;
 
     size_t totalBytes = 0;
     decoded.compressedLevels.reserve(transcoder.get_levels());
