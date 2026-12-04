@@ -64,5 +64,12 @@ int main() {
         physics::Sphere{Vec3(0,0,0),0.5f},Vec3(0,0,0));
     assert(sweptSphereHit.hit && sweptSphereHit.time>0.0f && sweptSphereHit.time<1.0f);
 
+
+    const physics::SweptHit boxPairHit = physics::sweptAabbAabb(
+        Vec3(-4,0,0), Vec3(4,0,0), Vec3(0.5f,0.5f,0.5f),
+        Vec3(4,0,0), Vec3(-4,0,0), Vec3(0.5f,0.5f,0.5f));
+    assert(boxPairHit.hit && boxPairHit.time > 0.0f && boxPairHit.time < 1.0f);
+    assert(boxPairHit.normal.x < -0.9f);
+
     return 0;
 }

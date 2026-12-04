@@ -245,6 +245,43 @@ inline SweptHit sweptSphereTriangle(const Sphere& sphere,const Vec3& end,const T
     return {t,normal,true};
 }
 
+
+inline SweptHit sweptAabbAabb(const Vec3& aStart, const Vec3& aEnd,
+                              const Vec3& halfA,
+                              const Vec3& bStart, const Vec3& bEnd,
+                              const Vec3& halfB) {
+    const Vec3 relativeStart = aStart - bStart;
+    const Vec3 relativeDelta = (aEnd - aStart) - (bEnd - bStart);
+    const Vec3 extent = halfA + halfB;
+    float enter = 0.0f;
+    float leave = 1.0f;
+    Vec3 normal;
+    for (int axis = 0; axis < 3; ++axis) {
+        const float start = axis == 0 ? relativeStart.x :
+                            axis == 1 ? relativeStart.y : relativeStart.z;
+        const float direction = axis == 0 ? relativeDelta.x :
+                                axis == 1 ? relativeDelta.y : relativeDelta.z;
+        const float half = axis == 0 ? extent.x : axis == 1 ? extent.y : extent.z;
+        if (std::fabs(direction) < 1.0e-9f) {
+            if (start < -half || start > half) return {};
+            continue;
+        }
+        float t0 = (-half - start) / direction;
+        float t1 = (half - start) / direction;
+        float sign = -1.0f;
+        if (t0 > t1) { std::swap(t0, t1); sign = 1.0f; }
+        if (t0 > enter) {
+            enter = t0;
+            normal = axis == 0 ? Vec3(sign, 0, 0) :
+                     axis == 1 ? Vec3(0, sign, 0) : Vec3(0, 0, sign);
+        }
+        leave = std::min(leave, t1);
+        if (enter > leave) return {};
+    }
+    if (enter <= 1.0e-7f || enter > 1.0f || leave < 0.0f) return {};
+    return {enter, normal, true};
+}
+
 inline SweptHit sweptSphereSphere(const Sphere& aStart,const Vec3& aEnd,
                                   const Sphere& bStart,const Vec3& bEnd) {
     const Vec3 p=aStart.center-bStart.center,v=(aEnd-aStart.center)-(bEnd-bStart.center);

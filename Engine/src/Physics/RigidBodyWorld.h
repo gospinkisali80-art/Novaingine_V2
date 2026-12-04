@@ -742,6 +742,19 @@ private:
                         if (hit.hit && (!earliest.hit || hit.time < earliest.time))
                             earliest = hit;
                     }
+                } else if (collider.type == physics::ColliderType::Box) {
+                    const physics::Aabb movingBounds =
+                            collisionBounds(worldBounds(*dynamicObject));
+                    const physics::Aabb obstacleBounds =
+                            collisionBounds(worldBounds(*obstacle));
+                    const Vec3 halfMoving = (movingBounds.maximum-movingBounds.minimum)*0.5f;
+                    const Vec3 halfObstacle = (obstacleBounds.maximum-obstacleBounds.minimum)*0.5f;
+                    const Vec3 obstacleCenter = (obstacleBounds.maximum+obstacleBounds.minimum)*0.5f;
+                    const auto hit = physics::sweptAabbAabb(
+                            previous->second, end, halfMoving,
+                            obstacleCenter, obstacleCenter, halfObstacle);
+                    if (hit.hit && (!earliest.hit || hit.time < earliest.time))
+                        earliest = hit;
                 } else {
                     const auto hit = physics::sweptSphereAabb(
                             physics::Sphere{previous->second, radius}, end,
@@ -790,9 +803,20 @@ private:
                 else if (colliderB.type == physics::ColliderType::Box)
                     radiusB = 0.5f * std::min(scaleB.x, std::min(scaleB.y, scaleB.z));
                 radiusB = std::max(radiusB, 0.01f);
-                const auto hit = physics::sweptSphereSphere(
-                        physics::Sphere{previousA->second, radiusA}, a.transform.position,
-                        physics::Sphere{previousB->second, radiusB}, b.transform.position);
+                physics::SweptHit hit;
+                if (colliderA.type == physics::ColliderType::Box &&
+                    colliderB.type == physics::ColliderType::Box) {
+                    const physics::Aabb boundsA = collisionBounds(worldBounds(a));
+                    const physics::Aabb boundsB = collisionBounds(worldBounds(b));
+                    const Vec3 halfA = (boundsA.maximum-boundsA.minimum)*0.5f;
+                    const Vec3 halfB = (boundsB.maximum-boundsB.minimum)*0.5f;
+                    hit = physics::sweptAabbAabb(previousA->second, a.transform.position, halfA,
+                            previousB->second, b.transform.position, halfB);
+                } else {
+                    hit = physics::sweptSphereSphere(
+                            physics::Sphere{previousA->second, radiusA}, a.transform.position,
+                            physics::Sphere{previousB->second, radiusB}, b.transform.position);
+                }
                 if (!hit.hit) continue;
                 const Vec3 endA = a.transform.position;
                 const Vec3 endB = b.transform.position;
