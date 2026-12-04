@@ -131,6 +131,13 @@ public final class EngineSurface extends GLSurfaceView
         });
     }
 
+    public void runSkeletalAnimationSelfTest(java.util.function.Consumer<String> callback) {
+        queueEvent(() -> {
+            String report = NativeBridge.nativeRunSkeletalAnimationSelfTest();
+            if (callback != null) post(() -> callback.accept(report));
+        });
+    }
+
     public void getGlbAnimationDiagnostics(java.util.function.Consumer<String[]> callback) {
         queueEvent(() -> {
             String[] report = NativeBridge.nativeGetGLBAnimationDiagnostics();
