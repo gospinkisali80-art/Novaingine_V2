@@ -1113,7 +1113,11 @@ public final class Meshy3DCore {
 
     public void extrudeSelected(float distance){
         if(selectedFaces.isEmpty()&&selectedEdges.isEmpty())return;
-        ArrayList<Face> out=new ArrayList<>(faces);
+        // Build the replacement surface explicitly. Selected source faces are
+        // removed during face extrusion: retaining them creates three faces on
+        // each extrusion boundary edge (the old cap, its neighbour, and the wall),
+        // which is non-manifold and can render as a pass-through/open shell.
+        ArrayList<Face> out=new ArrayList<>();
         ArrayList<Integer> newTopFaces=new ArrayList<>();
         HashMap<Integer,Integer> duplicate=new HashMap<>();
 
@@ -1144,6 +1148,11 @@ public final class Meshy3DCore {
             // Calculate one extrusion direction per selected vertex. A single
             // average across all selected faces cancels on opposite/disconnected
             // selections and previously made Extrude a silent no-op.
+            // Keep every unselected polygon, but replace selected caps with
+            // the newly duplicated cap plus boundary walls below.
+            for(int fi=0;fi<faces.size();fi++)
+                if(!selectedFaceIds.contains(fi))out.add(faces.get(fi));
+
             float[][] directions=new float[vertices.size()][3];
             for(int fi:selectedFaceIds){
                 int[] polygon=faces.get(fi).vertices;
@@ -1181,7 +1190,8 @@ public final class Meshy3DCore {
                 if(selectedAdj==1)out.add(new Face(edge.a,edge.b,duplicate.get(edge.b),duplicate.get(edge.a)));
             }
         }else{
-            // Edge extrusion creates a real quad strip instead of silently doing nothing.
+            // Edge extrusion preserves the existing surface and adds a quad strip.
+            out.addAll(faces);
             ArrayList<Edge> selected=new ArrayList<>();
             for(int ei=selectedEdges.nextSetBit(0);ei>=0;ei=selectedEdges.nextSetBit(ei+1))
                 if(ei<edges.size())selected.add(edges.get(ei));
