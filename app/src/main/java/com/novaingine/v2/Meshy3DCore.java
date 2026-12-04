@@ -1147,6 +1147,18 @@ public final class Meshy3DCore {
         revision++;
     }
 
+    private int[] edgeDirectionOnFace(int faceIndex,Edge edge){
+        if(faceIndex>=0&&faceIndex<faces.size()){
+            int[] loop=faces.get(faceIndex).vertices;
+            for(int j=0;j<loop.length;j++){
+                int a=loop[j],b=loop[(j+1)%loop.length];
+                if(a==edge.a&&b==edge.b)return new int[]{a,b};
+                if(a==edge.b&&b==edge.a)return new int[]{b,a};
+            }
+        }
+        return new int[]{edge.a,edge.b};
+    }
+
     public void extrudeSelected(float distance){
         if(selectedFaces.isEmpty()&&selectedEdges.isEmpty())return;
         // Build the replacement surface explicitly. Selected source faces are
@@ -1221,9 +1233,13 @@ public final class Meshy3DCore {
             }
             // Generate side walls only on the boundary of the selected face region.
             for(Edge edge:edges){
-                int selectedAdj=0;
-                for(int fi:edge.faces)if(selectedFaceIds.contains(fi))selectedAdj++;
-                if(selectedAdj==1)out.add(new Face(edge.a,edge.b,duplicate.get(edge.b),duplicate.get(edge.a)));
+                int selectedAdj=0,selectedFace=-1;
+                for(int fi:edge.faces)if(selectedFaceIds.contains(fi)){selectedAdj++;selectedFace=fi;}
+                if(selectedAdj==1){
+                    int[] direction=edgeDirectionOnFace(selectedFace,edge);
+                    int a=direction[0],b=direction[1];
+                    out.add(new Face(a,b,duplicate.get(b),duplicate.get(a)));
+                }
             }
         }else{
             // Edge extrusion preserves the existing surface and adds a quad strip.
@@ -1341,8 +1357,13 @@ public final class Meshy3DCore {
                 newTopFaces.add(out.size());out.add(new Face(top));
             }
             for(Edge edge:edges){
-                int count=0;for(int fi:edge.faces)if(selectedIds.contains(fi))count++;
-                if(count==1)out.add(new Face(edge.a,edge.b,dup.get(edge.b),dup.get(edge.a)));
+                int count=0,selectedFace=-1;
+                for(int fi:edge.faces)if(selectedIds.contains(fi)){count++;selectedFace=fi;}
+                if(count==1){
+                    int[] direction=edgeDirectionOnFace(selectedFace,edge);
+                    int a=direction[0],b=direction[1];
+                    out.add(new Face(a,b,dup.get(b),dup.get(a)));
+                }
             }
         }
         faces.clear();faces.addAll(out);
