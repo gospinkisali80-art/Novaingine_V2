@@ -1319,12 +1319,30 @@ public final class Meshy3DViewport extends View {
         camera.transform.rotationX = (float)Math.toRadians(22.0);
         camera.transform.rotationY = (float)Math.toRadians(45.0);
         objectScene.setActiveCamera(camera.id);
-        Meshy3DObjectScene.Object3D light = objectScene.createTypedObject("Light", "LIGHT", null);
+        Meshy3DObjectScene.Object3D light = objectScene.createTypedObject("Sun Light", "LIGHT", null);
         light.transform.x = -3.5f;
         light.transform.y = 5.0f;
         light.transform.z = 3.0f;
         light.lightType = "SUN";
         light.lightPower = 1000.0f;
+        light.lightColor = 0xFFFFF1D8;
+
+        // Soft fill and rim sources keep the default object readable from all sides.
+        Meshy3DObjectScene.Object3D fill = objectScene.createTypedObject("Studio Fill", "LIGHT", null);
+        fill.transform.x = 4.0f;
+        fill.transform.y = 3.0f;
+        fill.transform.z = 1.5f;
+        fill.lightType = "AREA";
+        fill.lightPower = 520.0f;
+        fill.lightColor = 0xFFD8E8FF;
+
+        Meshy3DObjectScene.Object3D rim = objectScene.createTypedObject("Studio Rim", "LIGHT", null);
+        rim.transform.x = -2.5f;
+        rim.transform.y = 3.5f;
+        rim.transform.z = -4.0f;
+        rim.lightType = "AREA";
+        rim.lightPower = 360.0f;
+        rim.lightColor = 0xFFFFD7B0;
         objectScene.selectOnly(starter.id);
         objectSceneActiveId = starter.id;
         objectSelectionEnabled = true;
