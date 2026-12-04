@@ -73,6 +73,9 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -pedantic Engine/tests/frustum_culling_test.cpp -o "$RUNNER_TEMP/frustum_culling_test"
           "$RUNNER_TEMP/frustum_culling_test"
 
+          g++ -std=c++17 -Wall -Wextra -pedantic Engine/tests/mesh_lod_test.cpp -o "$RUNNER_TEMP/mesh_lod_test"
+          "$RUNNER_TEMP/mesh_lod_test"
+
       - name: Run regression tests and build debug APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug
 
