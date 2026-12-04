@@ -79,7 +79,8 @@ public:
     bool addDistanceConstraint(const DistanceConstraint& c) {
         if (c.bodyA == 0 || c.bodyB == 0 || c.bodyA == c.bodyB ||
             !std::isfinite(c.restLength) || c.restLength < 0.0f ||
-            !std::isfinite(c.stiffness) || !std::isfinite(c.damping)) return false;
+            !std::isfinite(c.stiffness) || !std::isfinite(c.damping) ||
+            !finite(c.localAnchorA) || !finite(c.localAnchorB)) return false;
         DistanceConstraint copy = c;
         copy.stiffness = std::clamp(copy.stiffness, 0.0f, 1.0f);
         copy.damping = std::clamp(copy.damping, 0.0f, 1.0f);
@@ -282,7 +283,7 @@ private:
         const Vec3 relative = bodyA.velocity - velocityB;
         const float normalSpeed = dot(relative, hit.normal);
         if (normalSpeed >= 0.0f) return;
-        const float restitutionB = bodyB ? bodyB->restitution : 0.0f;
+        const float restitutionB = bodyB ? bodyB->restitution : 0.05f;
         const float impulseMagnitude = -(1.0f + std::min(bodyA.restitution, restitutionB)) *
                                        normalSpeed / invSum;
         const Vec3 normalImpulse = hit.normal * impulseMagnitude;
