@@ -1,6 +1,5 @@
 package com.novaingine.v2;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 
@@ -13,8 +12,8 @@ final class Meshy3DSculptRemesher {
     }
 
     static Result remesh(float[][] source,int[][] polygons,int resolution) {
-        if(source==null||polygons==null||source.length<4||polygons.length<4)
-            throw new IllegalArgumentException("The active mesh needs closed polygon geometry.");
+        if(source==null||polygons==null||source.length<3||polygons.length<1)
+            throw new IllegalArgumentException("The active mesh needs at least one valid surface face.");
         int res=Math.max(16,Math.min(80,resolution));
         float minX=Float.POSITIVE_INFINITY,minY=minX,minZ=minX;
         float maxX=Float.NEGATIVE_INFINITY,maxY=maxX,maxZ=maxX;
@@ -55,24 +54,10 @@ final class Meshy3DSculptRemesher {
                 }
             }
         }
-        // Flood-fill empty cells from the padded boundary; enclosed cells become solid.
-        boolean[] outside=new boolean[solid.length];
-        int[] queue=new int[solid.length];int head=0,tail=0;
-        for(int z=0;z<nz;z++)for(int y=0;y<ny;y++)for(int x=0;x<nx;x++){
-            if(x!=0&&y!=0&&z!=0&&x!=nx-1&&y!=ny-1&&z!=nz-1)continue;
-            int id=index(x,y,z,nx,ny);
-            if(!solid[id]&&!outside[id]){outside[id]=true;queue[tail++]=id;}
-        }
-        while(head<tail){
-            int id=queue[head++],x=id%nx,y=(id/nx)%ny,z=id/(nx*ny);
-            if(x>0)tail=visit(id-1,solid,outside,queue,tail);
-            if(x+1<nx)tail=visit(id+1,solid,outside,queue,tail);
-            if(y>0)tail=visit(id-nx,solid,outside,queue,tail);
-            if(y+1<ny)tail=visit(id+nx,solid,outside,queue,tail);
-            if(z>0)tail=visit(id-nx*ny,solid,outside,queue,tail);
-            if(z+1<nz)tail=visit(id+nx*ny,solid,outside,queue,tail);
-        }
-        for(int i=0;i<solid.length;i++)if(!outside[i])solid[i]=true;
+        // Keep only voxels sampled from the input surface. Do not flood-fill the
+        // enclosed volume: doing so turns hollow GLB meshes into solid blocks and
+        // destroys cavities. Surface-only voxelization also accepts open meshes.
+
 
         ArrayList<float[]> outV=new ArrayList<>();
         ArrayList<int[]> outF=new ArrayList<>();
@@ -101,7 +86,7 @@ final class Meshy3DSculptRemesher {
                 outF.add(quad);
             }
         }
-        if(outV.size()<4||outF.size()<4)throw new IllegalArgumentException("Voxel remesh could not form a surface. Check that the mesh is closed.");
+        if(outV.size()<4||outF.size()<4)throw new IllegalArgumentException("Voxel remesh could not form a surface. Check the mesh faces and resolution.");
         if(outV.size()>180000)throw new IllegalArgumentException("Remesh result is too dense; choose a lower resolution.");
         return new Result(outV.toArray(new float[0][]),outF.toArray(new int[0][]));
     }
