@@ -704,20 +704,43 @@ public final class ManualSculptWorkspace extends FrameLayout {
             core.setSculptMask(mask);
             meshyViewport.refreshFromDocument();
             status.setText("Sculpting | "+item+" completed");
+        } else if ("Dynamic Topology".equals(item)) {
+            boolean enabled=!meshyViewport.isDynamicTopologyEnabled();
+            checkpointMeshEdit();
+            meshyViewport.setDynamicTopologyEnabled(enabled,36);
+            status.setText(enabled
+                    ? "Sculpting | Dynamic voxel topology enabled • remesh after each stroke"
+                    : "Sculpting | Dynamic topology disabled");
+            Toast.makeText(activity,enabled?"Dynamic topology on":"Dynamic topology off",Toast.LENGTH_SHORT).show();
+        } else if ("Voxel Remesh".equals(item)) {
+            new android.app.AlertDialog.Builder(activity).setTitle("Voxel Remesh Resolution")
+                    .setItems(new String[]{"Low • 24","Medium • 36","High • 52","Very High • 64"},(d,w)->{
+                        int[] resolutions={24,36,52,64};
+                        checkpointMeshEdit();
+                        try {
+                            int count=meshyViewport.voxelRemeshActiveMesh(resolutions[w]);
+                            status.setText("Sculpting | Voxel remesh complete • "+count+" vertices");
+                        } catch(IllegalArgumentException | IllegalStateException error) {
+                            new android.app.AlertDialog.Builder(activity).setTitle("Voxel Remesh")
+                                    .setMessage(error.getMessage()).setPositiveButton("OK",null).show();
+                        }
+                    }).setNegativeButton("Cancel",null).show();
         } else if ("Dyntopo / Remesh options".equals(item)) {
             new android.app.AlertDialog.Builder(activity).setTitle("Mesh Detail")
-                    .setItems(new String[]{"Uniform Subdivide","Catmull-Clark Detail",
+                    .setItems(new String[]{"Voxel Remesh","Dynamic Topology","Uniform Subdivide","Catmull-Clark Detail",
                             "Smooth Detail","Clear Mask","Invert Mask","Information"},(d,w)->{
-                        if(w==0)handleSculptPanelItem("Uniform Subdivide");
-                        else if(w==1)handleSculptPanelItem("Catmull-Clark Detail");
-                        else if(w==2)showSculptSlider("Detail smoothing",0.05f,.8f,.25f,value->{
+                        if(w==0)handleSculptPanelItem("Voxel Remesh");
+                        else if(w==1)handleSculptPanelItem("Dynamic Topology");
+                        else if(w==2)handleSculptPanelItem("Uniform Subdivide");
+                        else if(w==3)handleSculptPanelItem("Catmull-Clark Detail");
+                        else if(w==4)showSculptSlider("Detail smoothing",0.05f,.8f,.25f,value->{
                             checkpointMeshEdit();meshyViewport.smoothMesh(value,2);
                         });
-                        else if(w==3)handleSculptPanelItem("Clear Mask");
-                        else if(w==4)handleSculptPanelItem("Invert Mask");
+                        else if(w==5)handleSculptPanelItem("Clear Mask");
+                        else if(w==6)handleSculptPanelItem("Invert Mask");
                         else new android.app.AlertDialog.Builder(activity).setTitle("Mesh Detail")
                                 .setMessage("Current mesh: "+meshyViewport.getVertexCount()+" vertices, "+
-                                        meshyViewport.getFaceCount()+" faces. Uniform and Catmull-Clark subdivision are supported. Adaptive Dyntopo and voxel remeshing require a separate remeshing system and are not available in this build.")
+                                        meshyViewport.getFaceCount()+" faces. Uniform and Catmull-Clark subdivision are supported. Voxel remeshing is available for closed meshes. Dynamic Topology performs a bounded voxel remesh after each completed sculpt stroke.")
                                 .setPositiveButton("OK",null).show();
                     }).show();
         }
@@ -3821,8 +3844,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
                 rightTitle = "Brush Settings";
                 rightItems = new String[]{"Radius", "Strength", "Falloff", "Pressure", "Symmetry", "Add / Subtract"};
                 bottomTitle = "Sculpt Options";
-                bottomItems = new String[]{"Brush Preview", "Stroke Method", "Uniform Subdivide",
-                        "Catmull-Clark Detail", "Clear Mask", "Invert Mask", "Dyntopo / Remesh options"};
+                bottomItems = new String[]{"Brush Preview", "Stroke Method", "Voxel Remesh", "Dynamic Topology",
+                        "Uniform Subdivide", "Catmull-Clark Detail", "Clear Mask", "Invert Mask", "Dyntopo / Remesh options"};
                 break;
             case 3:
                 tools = new String[]{"Select", "Select Linked", "Select Pinned", "Move UV", "Rotate UV", "Scale UV", "Mirror X", "Mirror Y", "Pin", "Unpin", "Mark Seam", "Clear Seam", "Unwrap", "Smart UV Project", "Lightmap Pack", "Follow Active Quads", "Minimize Stretch", "Average Islands Scale", "Pack Islands", "Align X", "Align Y", "Straighten", "Stitch", "Weld", "Export UV Layout"};
