@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <fstream>
 #include <iomanip>
@@ -23,6 +24,7 @@
 #include "../Scene/Scene.h"
 #include "../Scene/SceneFactory.h"
 #include "../Renderer/Renderer.h"
+#include "../Renderer/Ktx2Decoder.h"
 #include "../Renderer/MeshLodGenerator.h"
 #include "../Physics/PhysicsWorld.h"
 #include "../Physics/RigidBodyWorld.h"
@@ -2093,8 +2095,35 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     std::unordered_map<const cgltf_image*, nova::TexturePixels> decodedTextureCache;
     std::unordered_set<const cgltf_image*> failedTextureImages;
     auto decodeTextureView = [&](const cgltf_texture_view& view,
-                                 nova::TexturePixels& destination) -> bool {
+                                 nova::TexturePixels& destination,
+                                 nova::TextureSamplerSettings& sampler,
+                                 nova::TextureCoordinateSettings& coordinates) -> bool {
         if (!view.texture) return false;
+        coordinates.texCoord = view.has_transform && view.transform.has_texcoord
+                ? view.transform.texcoord : view.texcoord;
+        if (view.has_transform) {
+            coordinates.offsetX = view.transform.offset[0];
+            coordinates.offsetY = view.transform.offset[1];
+            coordinates.scaleX = view.transform.scale[0];
+            coordinates.scaleY = view.transform.scale[1];
+            coordinates.rotation = view.transform.rotation;
+        }
+        if (view.texture->sampler) {
+            const cgltf_sampler& sourceSampler = *view.texture->sampler;
+            if (sourceSampler.mag_filter != cgltf_filter_type_undefined)
+                sampler.magFilter = static_cast<int>(sourceSampler.mag_filter);
+            if (sourceSampler.min_filter != cgltf_filter_type_undefined)
+                sampler.minFilter = static_cast<int>(sourceSampler.min_filter);
+            if (sourceSampler.wrap_s != 0)
+                sampler.wrapS = static_cast<int>(sourceSampler.wrap_s);
+            if (sourceSampler.wrap_t != 0)
+                sampler.wrapT = static_cast<int>(sourceSampler.wrap_t);
+        }
+        if (coordinates.texCoord < 0 || coordinates.texCoord > 1) {
+            NOVA_LOG("glTF texture uses TEXCOORD_%d; only TEXCOORD_0 and TEXCOORD_1 are available",
+                    coordinates.texCoord);
+            coordinates.texCoord = 0;
+        }
         const cgltf_image* image = view.texture->image;
         if (!image) image = view.texture->webp_image;
         if (!image) image = view.texture->basisu_image;
@@ -2106,10 +2135,22 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         }
         std::vector<uint8_t> encoded;
         nova::TexturePixels decoded;
-        if (!readGltfImageBytes(*image, path, encoded) ||
-            !decodeImageRgba(env, encoded, decoded)) {
+        std::string decodeError;
+        bool decodedOk = false;
+        if (readGltfImageBytes(*image, path, encoded)) {
+            if (nova::rendering::isKtx2File(encoded)) {
+                decodedOk = nova::rendering::decodeKtx2GpuCompressed(
+                        encoded, decoded, &decodeError);
+            } else {
+                decodedOk = decodeImageRgba(env, encoded, decoded);
+                if (!decodedOk) decodeError = "Android BitmapFactory could not decode image bytes";
+            }
+        } else {
+            decodeError = "Could not read embedded or external glTF image bytes";
+        }
+        if (!decodedOk) {
             failedTextureImages.insert(image);
-            NOVA_LOG("GLB texture decode failed; continuing with material factors");
+            NOVA_LOG("GLB texture decode failed: %s", decodeError.c_str());
             return false;
         }
         decodedTextureCache.emplace(image, decoded);
@@ -2125,12 +2166,13 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         for (cgltf_size pi = 0; pi < src.primitives_count && imported < 200; ++pi) {
             const cgltf_primitive& prim = src.primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
-            const cgltf_accessor *pos = nullptr, *norm = nullptr, *uv = nullptr;
+            const cgltf_accessor *pos = nullptr, *norm = nullptr, *uv = nullptr, *uv1 = nullptr;
             for (cgltf_size ai = 0; ai < prim.attributes_count; ++ai) {
                 const cgltf_attribute& at = prim.attributes[ai];
                 if (at.type == cgltf_attribute_type_position) pos = at.data;
                 else if (at.type == cgltf_attribute_type_normal) norm = at.data;
                 else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) uv = at.data;
+                else if (at.type == cgltf_attribute_type_texcoord && at.index == 1) uv1 = at.data;
             }
             if (!pos || pos->count < 3 || pos->count > 250000 ||
                 totalVertices + pos->count > 750000) continue;
@@ -2168,7 +2210,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             mesh.reserve(count, prim.indices ? static_cast<size_t>(prim.indices->count) : count * 3);
             valid = true;
             for (size_t i = 0; i < count; ++i) {
-                cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0};
+                cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0}, t1[2]={0,0};
                 float world[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
                 const nova::Vec3 worldPoint=nova::gltf::NodeTransform::position(
@@ -2176,12 +2218,13 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 world[0]=worldPoint.x;world[1]=worldPoint.y;world[2]=worldPoint.z;
                 if (norm) cgltf_accessor_read_float(norm, i, n, 3);
                 if (uv) cgltf_accessor_read_float(uv, i, t, 2);
+                if (uv1) cgltf_accessor_read_float(uv1, i, t1, 2);
                 const nova::Vec3 worldNormal=norm
                         ?nova::gltf::NodeTransform::normal(instance.world,nova::Vec3(n[0],n[1],n[2]))
                         :nova::Vec3(0,1,0);
                 mesh.addVertex(nova::Vertex(nova::Vec3(
                     world[0]-centerX,world[1]-centerY,world[2]-centerZ
-                ),worldNormal,t[0],t[1]));
+                ),worldNormal,t[0],t[1],t1[0],t1[1]));
             }
             if (!valid) continue;
             if (prim.indices) {
@@ -2217,13 +2260,18 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 roughness=std::clamp(m.roughness_factor,0.04f,1.0f);
                 metallic=std::clamp(m.metallic_factor,0.0f,1.0f);
                 hasMaterialTextures |= decodeTextureView(m.base_color_texture,
-                        materialTextures.baseColor);
+                        materialTextures.baseColor, materialTextures.baseColorSampler,
+                        materialTextures.baseColorCoordinates);
                 hasMaterialTextures |= decodeTextureView(m.metallic_roughness_texture,
-                        materialTextures.metallicRoughness);
+                        materialTextures.metallicRoughness,
+                        materialTextures.metallicRoughnessSampler,
+                        materialTextures.metallicRoughnessCoordinates);
                 hasMaterialTextures |= decodeTextureView(prim.material->normal_texture,
-                        materialTextures.normal);
+                        materialTextures.normal, materialTextures.normalSampler,
+                        materialTextures.normalCoordinates);
                 hasMaterialTextures |= decodeTextureView(prim.material->emissive_texture,
-                        materialTextures.emissive);
+                        materialTextures.emissive, materialTextures.emissiveSampler,
+                        materialTextures.emissiveCoordinates);
                 materialTextures.normalScale = std::clamp(
                         prim.material->normal_texture.scale, 0.0f, 2.0f);
                 materialTextures.emissiveFactor = nova::Vec3(
@@ -2259,15 +2307,17 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             runtimePrimitive.sourceNormals.reserve(count);
             const auto& triangleIndices=mesh.getIndices();
             for(size_t vi=0;vi<count;vi++){
-                cgltf_float p[3]={0,0,0},n[3]={0,1,0},uv0[2]={0,0};
+                cgltf_float p[3]={0,0,0},n[3]={0,1,0},uv0[2]={0,0},uv1Values[2]={0,0};
                 if(!cgltf_accessor_read_float(pos,vi,p,3)){valid=false;break;}
                 if(norm)cgltf_accessor_read_float(norm,vi,n,3);
                 if(uv)cgltf_accessor_read_float(uv,vi,uv0,2);
+                if(uv1)cgltf_accessor_read_float(uv1,vi,uv1Values,2);
                 const nova::Vec3 sourcePosition(p[0],p[1],p[2]);
                 const nova::Vec3 sourceNormal(n[0],n[1],n[2]);
                 runtimePrimitive.sourcePositions.push_back(sourcePosition);
                 runtimePrimitive.sourceNormals.push_back(sourceNormal);
-                runtimePrimitive.baseMesh.addVertex(nova::Vertex(sourcePosition,sourceNormal,uv0[0],uv0[1]));
+                runtimePrimitive.baseMesh.addVertex(nova::Vertex(sourcePosition,sourceNormal,
+                        uv0[0],uv0[1],uv1Values[0],uv1Values[1]));
             }
             if(!valid||runtimePrimitive.sourcePositions.size()!=count){
                 gScene.removeObject(id);
@@ -2350,8 +2400,26 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if(defaultWeights&&defaultWeightCount)
                 runtimePrimitive.defaultMorphWeights.assign(defaultWeights,
                         defaultWeights+std::min(defaultWeightCount,prim.targets_count));
-            if(runtimePrimitive.defaultMorphWeights.size()<prim.targets_count)
-                runtimePrimitive.defaultMorphWeights.resize(prim.targets_count,0.0f);
+            if(runtimePrimitive.skinIndex >= 0 ||
+               !runtimePrimitive.morphTargets.empty() ||
+               !gltfRuntime->animations.empty()) {
+                nova::Mesh medium = nova::rendering::generateTriangleSubsetLod(
+                        runtimePrimitive.baseMesh, 2);
+                nova::Mesh coarse = nova::rendering::generateTriangleSubsetLod(
+                        runtimePrimitive.baseMesh, 4);
+                if (medium.isValid() && medium.triangleCount() <
+                    runtimePrimitive.baseMesh.triangleCount()) {
+                    runtimePrimitive.lodMeshes.push_back(std::move(medium));
+                    runtimePrimitive.lodDistances.push_back(18.0f);
+                }
+                if (coarse.isValid() && coarse.triangleCount() <
+                    runtimePrimitive.baseMesh.triangleCount() &&
+                    (runtimePrimitive.lodMeshes.empty() ||
+                     coarse.triangleCount() < runtimePrimitive.lodMeshes.back().triangleCount())) {
+                    runtimePrimitive.lodMeshes.push_back(std::move(coarse));
+                    runtimePrimitive.lodDistances.push_back(36.0f);
+                }
+            }
 
             gltfRuntime->primitives.push_back(std::move(runtimePrimitive));
             mesh=nova::gltf::deformPrimitive(*gltfRuntime,gltfRuntime->primitives.back());
@@ -2401,6 +2469,17 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
             object->material.roughness=roughness;
             object->material.metallic=metallic;
+            if (prim.material) {
+                object->material.alphaMode =
+                        prim.material->alpha_mode == cgltf_alpha_mode_mask
+                        ? nova::MaterialAlphaMode::Mask
+                        : prim.material->alpha_mode == cgltf_alpha_mode_blend
+                        ? nova::MaterialAlphaMode::Blend
+                        : nova::MaterialAlphaMode::Opaque;
+                object->material.alphaCutoff = std::clamp(
+                        prim.material->alpha_cutoff, 0.0f, 1.0f);
+                object->material.doubleSided = prim.material->double_sided != 0;
+            }
             if (hasMaterialTextures &&
                 !gRenderer.uploadMaterialTextures(id, materialTextures)) {
                 NOVA_LOG("GLB material textures could not be uploaded for object %u", id);
