@@ -40,7 +40,7 @@ public class Meshy3DCoreExtrudeTest {
         core.extrudeSelected(0.5f);
 
         assertEquals("A solid extrusion must remove the source cap",
-                9, core.getFaceCount());
+                10, core.getFaceCount());
         for (Meshy3DCore.Edge edge : core.getEdges()) {
             assertEquals("Every edge of a closed extruded cube must have exactly two incident faces",
                     2, edge.faces.size());
