@@ -29,6 +29,7 @@
 #include "../Geometry/MeshModeling.h"
 #include "../Geometry/SculptMesh.h"
 #include "../Geometry/GltfNodeTransform.h"
+#include "../Animation/GltfDeformation.h"
 #include <memory>
 #include "../VisualScripting/VisualScriptRuntime.h"
 #define CGLTF_IMPLEMENTATION
@@ -45,6 +46,7 @@ Renderer gRenderer;
 nova::Scene gScene;
 std::unordered_map<uint32_t, nova::Mesh> gCustomMeshes;
 std::unordered_map<uint32_t, std::vector<float>> gSculptMasks;
+std::unordered_map<uint32_t,std::shared_ptr<nova::gltf::AssetRuntime>> gGltfRuntimeAssets;
 std::unique_ptr<nova::SculptMesh> gSculptMesh;
 uint32_t gSculptMeshId = 0;
 bool gSculptMode = false;
