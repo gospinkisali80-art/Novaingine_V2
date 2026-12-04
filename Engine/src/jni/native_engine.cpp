@@ -117,6 +117,37 @@ void enqueueSculptJob(const SculptDabJob& job) {
     gSculptQueueCv.notify_one();
 }
 
+// Evaluate imported glTF clips on the CPU and stream deformed vertices into
+// existing GPU buffers. The source mesh and skin data remain immutable, so
+// each frame starts from the bind pose and cannot accumulate deformation drift.
+void updateGltfAnimationRuntime(float deltaTime,bool playing) {
+    for(auto& entry:gGltfRuntimeAssets){
+        if(!entry.second)continue;
+        nova::gltf::AssetRuntime& asset=*entry.second;
+        if(asset.animations.empty())continue;
+        if(playing){
+            nova::gltf::applyAnimation(asset,deltaTime,true);
+            asset.playing=true;
+        }else{
+            if(!asset.playing)continue;
+            asset.nodes=asset.bindPose;
+            nova::gltf::updateWorldMatrices(asset.nodes);
+            asset.animationTime=0.0f;
+            asset.playing=false;
+        }
+        for(const nova::gltf::PrimitiveRuntime& primitive:asset.primitives){
+            if(primitive.objectId==0)continue;
+            auto custom=gCustomMeshes.find(primitive.objectId);
+            if(custom==gCustomMeshes.end())continue;
+            nova::Mesh evaluated=nova::gltf::deformPrimitive(asset,primitive);
+            if(!evaluated.isValid())continue;
+            if(!gRenderer.updateMeshVertices(primitive.objectId,evaluated))
+                gRenderer.uploadMesh(primitive.objectId,evaluated);
+            custom->second=std::move(evaluated);
+        }
+    }
+}
+
 
 
 
@@ -771,6 +802,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         }
     }
 
+    if(!gPaused)updateGltfAnimationRuntime(dt,gPlayMode);
     if(gSculptMaskDirty.load(std::memory_order_acquire)) {
         std::unique_lock<std::mutex> dataLock(gSculptDataMutex,std::try_to_lock);
         if(dataLock.owns_lock()&&gSculptMesh&&gSculptMeshId!=0) {
