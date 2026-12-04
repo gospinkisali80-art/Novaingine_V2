@@ -2540,12 +2540,18 @@ Java_com_novaingine_v2_NativeBridge_nativeClearMeshyImported(
     if (!gInitialized) return -1;
 
     std::vector<uint32_t> removeIds;
+    for (const auto& asset : gGLBAssets) {
+        for (const auto& binding : asset.meshes) {
+            if (binding.objectId != 0 && std::find(removeIds.begin(), removeIds.end(), binding.objectId) == removeIds.end())
+                removeIds.push_back(binding.objectId);
+        }
+    }
     for (const nova::SceneObject& object : gScene.getObjects()) {
         if (object.name.rfind("Meshy3D: ", 0) == 0) {
             removeIds.push_back(object.id);
         }
     }
-    if (removeIds.empty()) return 0;
+    if (removeIds.empty() && gGLBAssets.empty()) return 0;
 
     recordUndo(true);
     for (uint32_t id : removeIds) {
@@ -2554,6 +2560,7 @@ Java_com_novaingine_v2_NativeBridge_nativeClearMeshyImported(
         gCustomMeshes.erase(id);
         gSculptMasks.erase(id);
     }
+    gGLBAssets.clear();
     gScene.deselect();
     return static_cast<jint>(removeIds.size());
 }
@@ -3566,6 +3573,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
 
     gCustomMeshes.clear();
     gSculptMasks.clear();
+    gGLBAssets.clear();
     gVisualScript = nova::VisualScript();
     gVisualScriptStarted = false;
     gUndoStack.clear();
@@ -3609,6 +3617,7 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     applyShowFlags(30); // shadows, sky, characters and statistics; editor grid off.
     gCustomMeshes.clear();
     gSculptMasks.clear();
+    gGLBAssets.clear();
     gRenderer.releaseAllMeshes();
     frameAllObjects();
     // Override the generic bounding-box view with the authored front-facing
