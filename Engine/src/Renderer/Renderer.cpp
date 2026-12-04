@@ -1896,10 +1896,18 @@ void Renderer::render(Scene& scene, Camera& camera) {
     renderShadowMap(scene, camera);
     renderScenePass(scene, camera);
 
-    if (settings_.useSelectionMask &&
-        settings_.showSelectionOutline &&
-        scene.selected() != nullptr) {
+    const bool hasVisibleSelection = settings_.useSelectionMask &&
+        settings_.showSelectionOutline && scene.selected() != nullptr;
+    if (hasVisibleSelection) {
         renderSelectionMask(scene, camera);
+    } else if (selectionTarget_.valid) {
+        // Never composite a mask from the previous selected actor. A stale mask
+        // was leaving an orange outline behind after deselection or object deletion.
+        glBindFramebuffer(GL_FRAMEBUFFER, selectionTarget_.framebuffer);
+        glViewport(0, 0, width_, height_);
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
     renderComposite();
