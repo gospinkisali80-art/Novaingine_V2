@@ -3403,6 +3403,7 @@ public final class MainActivity extends Activity
     public void onTogglePlay() {
         playMode = !playMode;
         if (playMode) {
+            engineSurface.setPlayMode(true);
             closeToolsDrawer();
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(true);
@@ -3432,6 +3433,7 @@ public final class MainActivity extends Activity
             }
             playStopButton.setVisibility(View.VISIBLE);
         } else {
+            engineSurface.setPlayMode(false);
             engineSurface.setEnginePaused(false);
             engineSurface.setPhysicsEnabled(false);
             editorToolbar.setVisibility(View.VISIBLE);
