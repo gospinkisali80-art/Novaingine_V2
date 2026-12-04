@@ -147,8 +147,19 @@ void updateGltfAnimationRuntime(float deltaTime,bool playing) {
             if(custom==gCustomMeshes.end())continue;
             nova::Mesh evaluated=nova::gltf::deformPrimitive(asset,primitive);
             if(!evaluated.isValid())continue;
-            if(!gRenderer.updateMeshVertices(primitive.objectId,evaluated))
+            if (!primitive.lodIndices.empty()) {
+                std::vector<MeshLodLevel> levels;
+                levels.push_back(MeshLodLevel{0.0f, evaluated, {}});
+                for (size_t lodIndex = 0; lodIndex < primitive.lodIndices.size(); ++lodIndex) {
+                    levels.push_back(MeshLodLevel{
+                        primitive.lodDistances[lodIndex], Mesh{},
+                        primitive.lodIndices[lodIndex]});
+                }
+                if (!gRenderer.updateMeshLODs(primitive.objectId, levels))
+                    gRenderer.uploadMesh(primitive.objectId, evaluated);
+            } else if(!gRenderer.updateMeshVertices(primitive.objectId,evaluated)) {
                 gRenderer.uploadMesh(primitive.objectId,evaluated);
+            }
             custom->second=std::move(evaluated);
         }
     }
@@ -2403,20 +2414,20 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if(runtimePrimitive.skinIndex >= 0 ||
                !runtimePrimitive.morphTargets.empty() ||
                !gltfRuntime->animations.empty()) {
-                nova::Mesh medium = nova::rendering::generateTriangleSubsetLod(
-                        runtimePrimitive.baseMesh, 2);
-                nova::Mesh coarse = nova::rendering::generateTriangleSubsetLod(
-                        runtimePrimitive.baseMesh, 4);
-                if (medium.isValid() && medium.triangleCount() <
-                    runtimePrimitive.baseMesh.triangleCount()) {
-                    runtimePrimitive.lodMeshes.push_back(std::move(medium));
+                std::vector<uint32_t> medium =
+                        nova::rendering::generateTriangleSubsetIndices(
+                                runtimePrimitive.baseMesh, 2);
+                std::vector<uint32_t> coarse =
+                        nova::rendering::generateTriangleSubsetIndices(
+                                runtimePrimitive.baseMesh, 4);
+                if (!medium.empty() && medium.size() < runtimePrimitive.baseMesh.indexCount()) {
+                    runtimePrimitive.lodIndices.push_back(std::move(medium));
                     runtimePrimitive.lodDistances.push_back(18.0f);
                 }
-                if (coarse.isValid() && coarse.triangleCount() <
-                    runtimePrimitive.baseMesh.triangleCount() &&
-                    (runtimePrimitive.lodMeshes.empty() ||
-                     coarse.triangleCount() < runtimePrimitive.lodMeshes.back().triangleCount())) {
-                    runtimePrimitive.lodMeshes.push_back(std::move(coarse));
+                if (!coarse.empty() && coarse.size() < runtimePrimitive.baseMesh.indexCount() &&
+                    (runtimePrimitive.lodIndices.empty() ||
+                     coarse.size() < runtimePrimitive.lodIndices.back().size())) {
+                    runtimePrimitive.lodIndices.push_back(std::move(coarse));
                     runtimePrimitive.lodDistances.push_back(36.0f);
                 }
             }
@@ -2464,6 +2475,15 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                     }
                     if (levels.size() > 1) gRenderer.setMeshLODs(id, levels);
                 }
+            } else if (!importedPrimitive.lodIndices.empty()) {
+                std::vector<MeshLodLevel> levels;
+                levels.push_back(MeshLodLevel{0.0f, mesh, {}});
+                for (size_t lodIndex = 0; lodIndex < importedPrimitive.lodIndices.size(); ++lodIndex) {
+                    levels.push_back(MeshLodLevel{
+                        importedPrimitive.lodDistances[lodIndex], Mesh{},
+                        importedPrimitive.lodIndices[lodIndex]});
+                }
+                if (levels.size() > 1) gRenderer.setMeshLODs(id, levels);
             }
 
             object->material.baseColor=nova::Vec3(color.r,color.g,color.b);

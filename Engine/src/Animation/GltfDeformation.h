@@ -270,6 +270,8 @@ struct PrimitiveRuntime {
     std::vector<JointInfluence> influences;
     std::vector<MorphTarget> morphTargets;
     std::vector<float> defaultMorphWeights;
+    std::vector<std::vector<uint32_t>> lodIndices;
+    std::vector<float> lodDistances;
 };
 
 struct AssetRuntime {
@@ -521,12 +523,111 @@ inline Mesh deformPrimitive(const AssetRuntime& asset,const PrimitiveRuntime& pr
         const JointInfluence influence=i<primitive.influences.size()?primitive.influences[i]:JointInfluence{};
         const DeformedVertex v=deformVertex(p,n,influence,jointMatrices,meshWorld,
                 primitive.objectOrigin,primitive.morphTargets,morphWeights,i);
-        output.addVertex(Vertex(v.position,v.normal,base[i].u,base[i].v));
+        output.addVertex(Vertex(v.position,v.normal,base[i].u,base[i].v,base[i].u1,base[i].v1));
     }
     for(size_t i=0;i+2<indices.size();i+=3)output.addTriangle(indices[i],indices[i+1],indices[i+2]);
     return output;
 }
 
+
+
+struct ImportedPlaybackValidation {
+    bool valid = false;
+    std::string message;
+    size_t clipsSampled = 0;
+    size_t primitiveSamples = 0;
+    float maximumPoseDelta = 0.0f;
+};
+
+inline ImportedPlaybackValidation validateImportedAnimationPlayback(AssetRuntime& asset) {
+    ImportedPlaybackValidation result;
+    const size_t savedClip = asset.activeAnimation;
+    const float savedTime = asset.animationTime;
+    const bool savedPlaying = asset.playing;
+    const std::vector<NodePose> savedNodes = asset.nodes;
+    auto restore = [&]() {
+        asset.activeAnimation = savedClip;
+        asset.animationTime = savedTime;
+        asset.playing = savedPlaying;
+        asset.nodes = savedNodes;
+    };
+    if (asset.animations.empty()) {
+        result.message = "No imported animation clips";
+        return result;
+    }
+    if (asset.primitives.empty()) {
+        result.message = "No imported mesh primitives to evaluate";
+        return result;
+    }
+
+    for (size_t clipIndex = 0; clipIndex < asset.animations.size(); ++clipIndex) {
+        const AnimationClip& clip = asset.animations[clipIndex];
+        if (clip.channels.empty()) continue;
+        asset.activeAnimation = clipIndex;
+        asset.animationTime = 0.0f;
+        asset.nodes = asset.bindPose;
+        asset.playing = true;
+        applyAnimation(asset, 0.0f, true);
+
+        std::vector<std::vector<Vec3>> baseline(asset.primitives.size());
+        bool clipEvaluated = false;
+        for (size_t pi = 0; pi < asset.primitives.size(); ++pi) {
+            const PrimitiveRuntime& primitive = asset.primitives[pi];
+            if (primitive.baseMesh.isEmpty()) continue;
+            Mesh basePose = deformPrimitive(asset, primitive);
+            if (!basePose.isValid()) {
+                restore();
+                result.message = "Imported clip produced an invalid bind-pose mesh";
+                return result;
+            }
+            baseline[pi].reserve(basePose.vertexCount());
+            for (const Vertex& vertex : basePose.getVertices())
+                baseline[pi].push_back(vertex.position);
+            clipEvaluated = true;
+        }
+
+        const float duration = std::max(clip.duration, 1.0e-4f);
+        const float fractions[3] = {0.25f, 0.5f, 0.75f};
+        for (float fraction : fractions) {
+            asset.animationTime = 0.0f;
+            asset.nodes = asset.bindPose;
+            applyAnimation(asset, duration * fraction, true);
+            for (size_t pi = 0; pi < asset.primitives.size(); ++pi) {
+                const PrimitiveRuntime& primitive = asset.primitives[pi];
+                if (primitive.baseMesh.isEmpty()) continue;
+                const Mesh pose = deformPrimitive(asset, primitive);
+                if (!pose.isValid() || pose.vertexCount() != baseline[pi].size()) {
+                    restore();
+                    result.message = "Imported clip produced an invalid deformed mesh";
+                    return result;
+                }
+                for (size_t vi = 0; vi < pose.vertexCount(); ++vi) {
+                    const Vertex& vertex = pose.getVertices()[vi];
+                    if (!std::isfinite(vertex.position.x) ||
+                        !std::isfinite(vertex.position.y) ||
+                        !std::isfinite(vertex.position.z) ||
+                        !std::isfinite(vertex.normal.x) ||
+                        !std::isfinite(vertex.normal.y) ||
+                        !std::isfinite(vertex.normal.z)) {
+                        restore();
+                        result.message = "Imported clip produced non-finite vertex data";
+                        return result;
+                    }
+                    result.maximumPoseDelta = std::max(result.maximumPoseDelta,
+                            length(vertex.position - baseline[pi][vi]));
+                }
+                ++result.primitiveSamples;
+            }
+        }
+        if (clipEvaluated) ++result.clipsSampled;
+    }
+    restore();
+    result.valid = result.clipsSampled > 0 && result.primitiveSamples > 0;
+    result.message = result.valid
+            ? "Imported animation clips sampled; deformed vertex streams are finite"
+            : "No imported clip channels could be evaluated against mesh primitives";
+    return result;
+}
 
 inline bool runSkeletalAnimationSmokeTest(std::string* error = nullptr) {
     auto fail = [&](const char* reason) {
