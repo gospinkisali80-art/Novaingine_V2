@@ -840,7 +840,10 @@ public final class Meshy3DCore {
                 float qx=pa[0]-x1,qy=pa[1]-y1;
                 float strokeT=(qx*ey-qy*ex)/denominator;
                 float edgeT=(qx*sy-qy*sx)/denominator;
-                if(strokeT<=1.0e-4f||strokeT>=0.9999f
+                // Knife strokes commonly begin or end exactly on a mesh
+                // boundary. Include segment endpoints; vertex hits are deduplicated
+                // below and degenerate same-vertex cuts are ignored.
+                if(strokeT< -1.0e-4f||strokeT>1.0001f
                         ||edgeT< -1.0e-4f||edgeT>1.0001f)continue;
                 float clamped=Math.max(0f,Math.min(1f,edgeT));
                 int existing=-1;
