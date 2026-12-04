@@ -209,6 +209,7 @@ public final class Meshy3DViewport extends View {
             // The viewport edits the object's actual mesh datablock. Keeping this
             // reference intact is what makes linked duplicates share real geometry.
             document=target.mesh;
+            selectionMode=document.getSelectMode();
             syncViewportFromCore();
         } else {
             // Non-mesh objects have no mesh datablock; retain the last mesh datablock
@@ -848,11 +849,30 @@ public final class Meshy3DViewport extends View {
     private RenderData buildRenderData() {
         RenderData data=new RenderData();
         if(meshEditMode) {
-            data.vertices=vertices;
-            data.faces=faces;
-            data.activeFaces=new boolean[faces.length];
-            data.wireFaces=new boolean[faces.length];
-            data.displayColors=new int[faces.length];
+            Meshy3DObjectScene.Object3D active=objectScene.getObject(objectSceneActiveId);
+            if(active==null||active.mesh==null||!"MESH".equals(active.type)){
+                data.vertices=new float[0][3];
+                data.faces=new int[0][];
+                data.activeFaces=new boolean[0];
+                data.wireFaces=new boolean[0];
+                data.displayColors=new int[0];
+                return data;
+            }
+            // Layout draws objects through their world transforms. Edit Mode used
+            // to draw the same mesh in raw local coordinates, so moved/rotated/
+            // scaled cubes jumped away from the camera and looked like they vanished.
+            float[][] localVertices=(document==active.mesh)?vertices:active.mesh.copyVertices();
+            int[][] activeFaces=(document==active.mesh)?faces:active.mesh.copyFaces();
+            data.vertices=new float[localVertices.length][3];
+            for(int i=0;i<localVertices.length;i++){
+                float[] world=objectScene.transformPoint(active.id,
+                        localVertices[i][0],localVertices[i][1],localVertices[i][2]);
+                System.arraycopy(world,0,data.vertices[i],0,3);
+            }
+            data.faces=activeFaces;
+            data.activeFaces=new boolean[activeFaces.length];
+            data.wireFaces=new boolean[activeFaces.length];
+            data.displayColors=new int[activeFaces.length];
             java.util.Arrays.fill(data.activeFaces,true);
             return data;
         }
@@ -1047,20 +1067,68 @@ public final class Meshy3DViewport extends View {
         uvCoordinates=null;
         invalidate();
     }
+    private boolean isEditableMeshObject(Meshy3DObjectScene.Object3D object) {
+        return object!=null&&"MESH".equals(object.type)&&object.mesh!=null
+                &&object.visible&&object.renderVisible
+                &&objectScene.isVisibleInViewport(object)
+                &&(!localViewActive||localViewObjectIds.contains(object.id));
+    }
+
+    /**
+     * Component editing must always be bound to a real visible mesh object.
+     * A camera/light can be the active Layout object; previously entering Face
+     * mode left meshVisible=false and the viewport returned early, making the
+     * cube appear to vanish until Add Cube created another object.
+     */
+    private boolean ensureEditableMeshActive() {
+        Meshy3DObjectScene.Object3D active=objectScene.getObject(objectSceneActiveId);
+        if(!isEditableMeshObject(active)){
+            active=null;
+            for(Meshy3DObjectScene.Object3D candidate:objectScene.getSelectedObjects()){
+                if(isEditableMeshObject(candidate)){active=candidate;break;}
+            }
+            if(active==null){
+                for(Meshy3DObjectScene.Object3D candidate:objectScene.getObjects()){
+                    if(isEditableMeshObject(candidate)){active=candidate;break;}
+                }
+            }
+            if(active==null)return false;
+            activateSceneObject(active.id);
+        } else if(document!=active.mesh) {
+            activateSceneObject(active.id);
+        } else {
+            objectSceneActiveId=active.id;
+            meshVisible=true;
+            selectionMode=document.getSelectMode();
+        }
+        return true;
+    }
+
     public void setMeshEditMode(boolean enabled){
+        if(enabled&&!ensureEditableMeshActive()){
+            meshEditMode=false;
+            meshVisible=false;
+            invalidate();
+            return;
+        }
         boolean entering=enabled&&!meshEditMode;
         if(meshEditMode!=enabled)syncCoreFromViewport();
         meshEditMode=enabled;
         if(enabled){
             showTopology=true;
+            selectionMode=document.getSelectMode();
             if(entering&&document.getSelectedCount()==0)document.selectAll();
         }
         invalidate();
     }
     public boolean isMeshEditMode(){return meshEditMode;}
     public void setSelectionMode(String mode){
-        // Persist the active object's current geometry before changing component
-        // selection. Selection-mode switches must never reload the startup cube.
+        // Resolve a mesh datablock before changing component selection. If Layout
+        // had a non-mesh active item, use the visible mesh instead of entering an
+        // empty Edit Mode or manufacturing another Cube to make the viewport return.
+        if(!ensureEditableMeshActive())return;
+        if(!meshEditMode)setMeshEditMode(true);
+        if(!meshEditMode)return;
         syncCoreFromViewport();
         if("Vertex".equalsIgnoreCase(mode))selectionMode=Meshy3DCore.SelectMode.VERTEX;
         else if("Edge".equalsIgnoreCase(mode))selectionMode=Meshy3DCore.SelectMode.EDGE;
@@ -1931,7 +1999,10 @@ public final class Meshy3DViewport extends View {
     private void drawEditComponentGizmo(Canvas canvas,float cx,float cy,float unit) {
         if(!meshEditMode||document.getSelectedCount()==0)return;
         float[] pivot=selectedComponentPivot();if(pivot==null)return;
-        float[] center=project(pivot[0],pivot[1],pivot[2],cx,cy,unit);
+        Meshy3DObjectScene.Object3D active=objectScene.getObject(objectSceneActiveId);
+        float[] worldPivot=active==null?pivot.clone()
+                :objectScene.transformPoint(active.id,pivot[0],pivot[1],pivot[2]);
+        float[] center=project(worldPivot[0],worldPivot[1],worldPivot[2],cx,cy,unit);
         float density=getResources().getDisplayMetrics().density;
         float length=58f*density;
         float[][] axes={{1,0,0},{0,1,0},{0,0,1}};
@@ -1939,8 +2010,11 @@ public final class Meshy3DViewport extends View {
         String[] labels={"X","Y","Z"};
         paint.setTextSize(11f*density);
         for(int axis=0;axis<3;axis++){
-            float[] end=project(pivot[0]+axes[axis][0],pivot[1]+axes[axis][1],
-                    pivot[2]+axes[axis][2],cx,cy,unit);
+            float[] axisEnd=active==null
+                    ?new float[]{pivot[0]+axes[axis][0],pivot[1]+axes[axis][1],pivot[2]+axes[axis][2]}
+                    :objectScene.transformPoint(active.id,pivot[0]+axes[axis][0],
+                            pivot[1]+axes[axis][1],pivot[2]+axes[axis][2]);
+            float[] end=project(axisEnd[0],axisEnd[1],axisEnd[2],cx,cy,unit);
             float dx=end[0]-center[0],dy=end[1]-center[1];
             float len=(float)Math.hypot(dx,dy);if(len<1f)continue;
             dx=dx/len*length;dy=dy/len*length;
@@ -1968,16 +2042,22 @@ public final class Meshy3DViewport extends View {
     private boolean beginEditComponentGizmo(float x,float y) {
         if(!meshEditMode||document.getSelectedCount()==0)return false;
         float[] pivot=selectedComponentPivot();if(pivot==null)return false;
+        Meshy3DObjectScene.Object3D active=objectScene.getObject(objectSceneActiveId);
+        float[] worldPivot=active==null?pivot.clone()
+                :objectScene.transformPoint(active.id,pivot[0],pivot[1],pivot[2]);
         float cx=getWidth()*.5f,cy=getHeight()*.49f;
         float unit=Math.max(1f,Math.min(getWidth(),getHeight())*.235f*zoom);
-        float[] center=project(pivot[0],pivot[1],pivot[2],cx,cy,unit);
+        float[] center=project(worldPivot[0],worldPivot[1],worldPivot[2],cx,cy,unit);
         float density=getResources().getDisplayMetrics().density;
         float hit=13f*density,handle=58f*density;
         int axis=-1;float nearest=Float.MAX_VALUE;
         if(Math.hypot(x-center[0],y-center[1])<=hit)axis=3; // free move in view plane
         for(int i=0;i<3&&axis<0;i++){
-            float[] end=project(pivot[0]+(i==0?1:0),pivot[1]+(i==1?1:0),
-                    pivot[2]+(i==2?1:0),cx,cy,unit);
+            float[] axisEnd=active==null
+                    ?new float[]{pivot[0]+(i==0?1:0),pivot[1]+(i==1?1:0),pivot[2]+(i==2?1:0)}
+                    :objectScene.transformPoint(active.id,pivot[0]+(i==0?1:0),
+                            pivot[1]+(i==1?1:0),pivot[2]+(i==2?1:0));
+            float[] end=project(axisEnd[0],axisEnd[1],axisEnd[2],cx,cy,unit);
             float dx=end[0]-center[0],dy=end[1]-center[1];
             float len=(float)Math.hypot(dx,dy);if(len<1f)continue;
             dx=dx/len*handle;dy=dy/len*handle;
