@@ -120,6 +120,7 @@ void enqueueSculptJob(const SculptDabJob& job) {
 
 bool gInitialized = false;
 bool gPaused = false;
+bool gPlayMode = false;
 bool gWorldSpace = true;
 bool gSnapEnabled = true;
 bool gPhysicsEnabled = false;
@@ -243,7 +244,7 @@ void applyShowFlags(int flags) {
     settings.showStatistics = (flags & 16) != 0;
     settings.showBounds = (flags & 32) != 0;
 
-    settings.showSelectionOutline = true;
+    settings.showSelectionOutline = !gPlayMode;
 
     gRenderer.setSettings(settings);
 }
@@ -904,6 +905,7 @@ Java_com_novaingine_v2_NativeBridge_nativeFly(
     if (gPhysicsEnabled) {
         nova::PhysicsWorld::step(
             gScene,
+            gCustomMeshes,
             gCamera,
             static_cast<float>(forward),
             static_cast<float>(right),
@@ -1147,6 +1149,16 @@ Java_com_novaingine_v2_NativeBridge_nativeSetPhysicsEnabled(
 
     NOVA_LOG("Character physics %s",
         gPhysicsEnabled ? "enabled" : "disabled");
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetPlayMode(JNIEnv*, jclass, jboolean playing) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gPlayMode = playing == JNI_TRUE;
+    RendererSettings settings = gRenderer.getSettings();
+    settings.showSelectionOutline = !gPlayMode;
+    gRenderer.setSettings(settings);
+    if (gPlayMode) gScene.deselect();
 }
 
 JNIEXPORT void JNICALL
