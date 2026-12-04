@@ -208,15 +208,46 @@ inline float sampleComponent(const AnimationSampler& sampler,float time,size_t c
 
 inline std::array<float,4> sampleQuaternion(const AnimationSampler& sampler,float time,
                                              const std::array<float,4>& fallback) {
+    if(sampler.components<4||sampler.times.empty())return fallback;
+    if(sampler.interpolation==2){
+        std::array<float,4> q{};
+        for(size_t i=0;i<4;i++)q[i]=sampleComponent(sampler,time,i);
+        float length=std::sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
+        if(length<1.0e-7f)return fallback;
+        for(float& v:q)v/=length;
+        return q;
+    }
+    const size_t count=sampler.times.size();
+    size_t right=1;
+    while(right<count&&sampler.times[right]<time)right++;
+    if(time<=sampler.times.front())right=0;
+    if(time>=sampler.times.back())right=count-1;
+    const size_t left=right==0?0:right-1;
+    std::array<float,4> a{},b{};
+    auto read=[&](size_t key,std::array<float,4>& q){
+        const size_t offset=key*sampler.components;
+        for(size_t i=0;i<4;i++)q[i]=offset+i<sampler.values.size()?sampler.values[offset+i]:0.0f;
+    };
+    read(left,a);read(right,b);
+    float t=0.0f;
+    if(left!=right){
+        const float span=sampler.times[right]-sampler.times[left];
+        t=span>1.0e-7f?std::clamp((time-sampler.times[left])/span,0.0f,1.0f):0.0f;
+    }
+    float cosine=0.0f;
+    for(size_t i=0;i<4;i++)cosine+=a[i]*b[i];
+    if(cosine<0.0f){cosine=-cosine;for(float& v:b)v=-v;}
     std::array<float,4> q{};
-    if(sampler.components<4)return fallback;
-    for(size_t i=0;i<4;i++)q[i]=sampleComponent(sampler,time,i);
-    float dotValue=0.0f;
-    for(size_t i=0;i<4;i++)dotValue+=q[i]*fallback[i];
-    // Component sampling already handles STEP and CUBICSPLINE. Normalize the
-    // result to maintain a valid rotation quaternion after interpolation.
+    if(cosine>0.9995f){
+        for(size_t i=0;i<4;i++)q[i]=a[i]+(b[i]-a[i])*t;
+    }else{
+        const float angle=std::acos(std::clamp(cosine,-1.0f,1.0f));
+        const float sine=std::sin(angle);
+        const float wa=std::sin((1.0f-t)*angle)/sine;
+        const float wb=std::sin(t*angle)/sine;
+        for(size_t i=0;i<4;i++)q[i]=a[i]*wa+b[i]*wb;
+    }
     float length=std::sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
-    (void)dotValue;
     if(length<1.0e-7f)return fallback;
     for(float& v:q)v/=length;
     return q;
@@ -242,6 +273,7 @@ struct PrimitiveRuntime {
 
 struct AssetRuntime {
     std::vector<NodePose> nodes;
+    std::vector<NodePose> bindPose;
     std::vector<Skin> skins;
     std::vector<PrimitiveRuntime> primitives;
     std::vector<AnimationClip> animations;
@@ -257,6 +289,7 @@ inline void resetNodePose(std::vector<NodePose>& destination,const std::vector<N
 inline void applyAnimation(AssetRuntime& asset,float deltaTime,bool playing) {
     if(asset.animations.empty()||asset.activeAnimation>=asset.animations.size())return;
     if(!playing)return;
+    if(!asset.bindPose.empty())asset.nodes=asset.bindPose;
     const AnimationClip& clip=asset.animations[asset.activeAnimation];
     if(clip.duration>1.0e-6f){
         asset.animationTime=std::fmod(std::max(0.0f,asset.animationTime+std::max(0.0f,deltaTime)),clip.duration);
@@ -266,12 +299,15 @@ inline void applyAnimation(AssetRuntime& asset,float deltaTime,bool playing) {
         const AnimationSampler& sampler=clip.samplers[channel.sampler];
         NodePose& node=asset.nodes[channel.node];
         if(channel.path==1&&sampler.components>=3){
+            node.usesMatrix=false;
             node.translation=Vec3(sampleComponent(sampler,asset.animationTime,0),
                                   sampleComponent(sampler,asset.animationTime,1),
                                   sampleComponent(sampler,asset.animationTime,2));
         }else if(channel.path==2&&sampler.components>=4){
+            node.usesMatrix=false;
             node.rotation=sampleQuaternion(sampler,asset.animationTime,node.rotation);
         }else if(channel.path==3&&sampler.components>=3){
+            node.usesMatrix=false;
             node.scale=Vec3(sampleComponent(sampler,asset.animationTime,0),
                             sampleComponent(sampler,asset.animationTime,1),
                             sampleComponent(sampler,asset.animationTime,2));
