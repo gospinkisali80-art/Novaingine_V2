@@ -1,0 +1,88 @@
+#include <cassert>
+#include <cmath>
+#include "../src/Animation/GltfDeformation.h"
+
+static bool near(float a,float b,float epsilon=1.0e-4f){
+    return std::fabs(a-b)<=epsilon;
+}
+
+int main(){
+    using namespace nova;
+    using namespace nova::gltf;
+
+    Mat4 joint;
+    joint.m[12]=2.0f;
+    JointInfluence one;
+    one.joints[0]=0;
+    one.weights[0]=1.0f;
+    const DeformedVertex skinned=deformVertex(
+        Vec3(1,0,0),Vec3(0,1,0),one,{joint},Mat4{},Vec3(),
+        {},{},0);
+    assert(near(skinned.position.x,3.0f));
+    assert(near(skinned.position.y,0.0f));
+    assert(near(skinned.normal.y,1.0f));
+
+    Mat4 jointB;
+    jointB.m[13]=4.0f;
+    JointInfluence blended;
+    blended.joints[0]=0;blended.weights[0]=0.25f;
+    blended.joints[1]=1;blended.weights[1]=0.75f;
+    const DeformedVertex blend=deformVertex(
+        Vec3(0,0,0),Vec3(0,0,1),blended,{joint,jointB},Mat4{},Vec3(),
+        {},{},0);
+    assert(near(blend.position.x,0.5f));
+    assert(near(blend.position.y,3.0f));
+
+    MorphTarget morph;
+    morph.positionDeltas.push_back(Vec3(0,0,2));
+    morph.normalDeltas.push_back(Vec3(0,1,0));
+    const DeformedVertex morphed=deformVertex(
+        Vec3(1,0,0),Vec3(0,0,1),JointInfluence{}, {},
+        Mat4{},Vec3(),{morph},{0.5f},0);
+    assert(near(morphed.position.x,1.0f));
+    assert(near(morphed.position.z,1.0f));
+    assert(morphed.normal.y>0.4f&&morphed.normal.z>0.8f);
+
+    NodePose root;
+    root.translation=Vec3(3,0,0);
+    NodePose child;
+    child.parent=0;
+    child.translation=Vec3(0,2,0);
+    std::vector<NodePose> nodes{root,child};
+    updateWorldMatrices(nodes);
+    const Vec3 childOrigin=transformPoint(nodes[1].world,Vec3());
+    assert(near(childOrigin.x,3.0f)&&near(childOrigin.y,2.0f));
+
+    AssetRuntime asset;
+    asset.nodes={root};
+    asset.bindPose=asset.nodes;
+    AnimationSampler sampler;
+    sampler.times={0.0f,1.0f};
+    sampler.values={0.0f,0.0f,0.0f, 2.0f,0.0f,0.0f};
+    sampler.components=3;
+    sampler.interpolation=0;
+    AnimationClip clip;
+    clip.duration=1.0f;
+    clip.samplers.push_back(sampler);
+    clip.channels.push_back(AnimationChannel{0,0,1});
+    asset.animations.push_back(clip);
+    asset.playing=true;
+    applyAnimation(asset,0.5f,true);
+    assert(near(asset.nodes[0].translation.x,1.0f));
+    applyAnimation(asset,0.25f,true);
+    assert(near(asset.nodes[0].translation.x,0.5f));
+
+    AnimationSampler step;
+    step.times={0.0f,1.0f};step.values={1.0f,5.0f};
+    step.components=1;step.interpolation=1;
+    assert(near(sampleComponent(step,0.8f,0),1.0f));
+
+    AnimationSampler cubic;
+    cubic.times={0.0f,1.0f};
+    cubic.components=1;cubic.interpolation=2;
+    // [in,value,out] triplet per key: smoothstep 0 -> 1 with zero tangents.
+    cubic.values={0.0f,0.0f,0.0f, 0.0f,1.0f,0.0f};
+    assert(near(sampleComponent(cubic,0.5f,0),0.5f));
+
+    return 0;
+}
