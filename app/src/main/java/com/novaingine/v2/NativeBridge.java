@@ -151,6 +151,7 @@ public final class NativeBridge {
 
     public static native int nativeAddPrimitive(int primitive, String name, float x, float y, float z, float sx, float sy, float sz, float r, float g, float b);
 
+    public static native float[] nativeGetRendererMetrics();
     public static native int nativeGetFps();
 
     public static native int nativeGetDrawCalls();
