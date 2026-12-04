@@ -239,6 +239,49 @@ public:
         return true;
     }
 
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> serializeHierarchy(
+        const World& world) const {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> links;
+        for (const auto& childEntry : entities_) {
+            const HierarchyComponent* hierarchy = world.get<HierarchyComponent>(childEntry.second.entity);
+            if (!hierarchy || !hierarchy->parent) continue;
+            std::uint32_t parentId = 0;
+            for (const auto& parentEntry : entities_) {
+                if (parentEntry.second.entity == hierarchy->parent) {
+                    parentId = parentEntry.first;
+                    break;
+                }
+            }
+            if (parentId != 0) links.emplace_back(childEntry.first, parentId);
+        }
+        std::sort(links.begin(), links.end());
+        return links;
+    }
+
+    void clearHierarchy(World& world) {
+        for (const auto& entry : entities_) {
+            if (auto* hierarchy = world.get<HierarchyComponent>(entry.second.entity)) {
+                hierarchy->parent = Entity{};
+                hierarchy->children.clear();
+            }
+        }
+    }
+
+    bool restoreHierarchy(
+        World& world,
+        const std::vector<std::pair<std::uint32_t, std::uint32_t>>& links) {
+        clearHierarchy(world);
+        for (const auto& link : links) {
+            const Entity child = entityForLegacyId(link.first);
+            const Entity parent = entityForLegacyId(link.second);
+            if (!child || !parent || !setParent(world, child, parent)) {
+                clearHierarchy(world);
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool buildRenderScene(World& world, nova::Scene& output) const {
         struct OrderedObject {
             std::size_t order;
