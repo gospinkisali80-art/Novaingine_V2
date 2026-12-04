@@ -1249,6 +1249,7 @@ public final class Meshy3DViewport extends View {
         invalidate();
     }
     public void insetSelected(float amount){document.insetSelected(amount);syncViewportFromCore();}
+    public void insetSelectedIndividual(float amount){document.insetSelectedIndividual(amount);syncViewportFromCore();}
     public void bevelSelected(float amount){bevelSelected(amount,1);}
     public void bevelSelected(float amount,int segments){
         document.bevelSelectedEdges(amount,segments);
