@@ -535,53 +535,84 @@ public final class Meshy3DViewport extends View {
         if(onObjectSelectionChanged!=null)onObjectSelectionChanged.run();
     }
 
+    /** Two-sided Moller-Trumbore intersection in camera space; returns positive ray depth. */
+    private static float rayTriangleDepth(float[] origin,float[] direction,
+            float[] a,float[] b,float[] c) {
+        float e1x=b[0]-a[0],e1y=b[1]-a[1],e1z=b[2]-a[2];
+        float e2x=c[0]-a[0],e2y=c[1]-a[1],e2z=c[2]-a[2];
+        float px=direction[1]*e2z-direction[2]*e2y;
+        float py=direction[2]*e2x-direction[0]*e2z;
+        float pz=direction[0]*e2y-direction[1]*e2x;
+        float determinant=e1x*px+e1y*py+e1z*pz;
+        if(Math.abs(determinant)<1e-7f)return Float.POSITIVE_INFINITY;
+        float inverse=1f/determinant;
+        float tx=origin[0]-a[0],ty=origin[1]-a[1],tz=origin[2]-a[2];
+        float u=(tx*px+ty*py+tz*pz)*inverse;
+        if(u<0f||u>1f)return Float.POSITIVE_INFINITY;
+        float qx=ty*e1z-tz*e1y,qy=tz*e1x-tx*e1z,qz=tx*e1y-ty*e1x;
+        float v=(direction[0]*qx+direction[1]*qy+direction[2]*qz)*inverse;
+        if(v<0f||u+v>1f)return Float.POSITIVE_INFINITY;
+        float distance=(e2x*qx+e2y*qy+e2z*qz)*inverse;
+        return distance>0.01f?distance:Float.POSITIVE_INFINITY;
+    }
+
+    /** Selects the nearest actual 3D surface under the finger, not a flat screen-space overlap. */
     private void selectObjectAt(float x,float y,boolean additive) {
-        float cx=getWidth()*.5f,cy=getHeight()*.49f,unit=Math.min(getWidth(),getHeight())*.235f*zoom;
+        if(getWidth()<=0||getHeight()<=0)return;
+        updateProjectionCameraDistance();
+        float cx=getWidth()*.5f,cy=getHeight()*.49f;
+        float unit=Math.max(1f,Math.min(getWidth(),getHeight())*.235f*zoom);
+        float[] rayOrigin={0f,0f,projectionDistance};
+        float[] rayDirection={(x-cx)/unit,-(y-cy)/unit,-1f};
         Meshy3DObjectScene.Object3D best=null;
-        float bestDepth=Float.MAX_VALUE,bestMarkerDistance=Float.MAX_VALUE;
+        float bestDepth=Float.POSITIVE_INFINITY,bestMarkerDistance=Float.POSITIVE_INFINITY;
+        float markerRadius=22f*getResources().getDisplayMetrics().density;
         for(Meshy3DObjectScene.Object3D object:objectScene.getObjects()) {
             if(!objectScene.isVisibleInViewport(object)||!object.renderVisible||!object.selectable
                     ||(localViewActive&&!localViewObjectIds.contains(object.id)))continue;
-            if(object.mesh==null){
+            if(object.mesh==null) {
                 float[] center=objectScene.transformPoint(object.id,0,0,0);
                 float[] screen=project(center[0],center[1],center[2],cx,cy,unit);
-                float radius=Math.max(20f,object.displaySize*15f*getResources().getDisplayMetrics().density);
-                float distance=(screen[0]-x)*(screen[0]-x)+(screen[1]-y)*(screen[1]-y);
-                if(distance<=radius*radius&&distance<bestMarkerDistance){best=object;bestMarkerDistance=distance;}
+                float dx=screen[0]-x,dy=screen[1]-y;
+                float distance=dx*dx+dy*dy;
+                float depth=projectionDistance-cameraPoint(center[0],center[1],center[2])[2];
+                float radius=Math.max(markerRadius,object.displaySize*15f*getResources().getDisplayMetrics().density);
+                if(distance<=radius*radius&&depth>0f&&depth<bestDepth
+                        &&distance<bestMarkerDistance) {
+                    best=object;bestDepth=depth;bestMarkerDistance=distance;
+                }
                 continue;
             }
             Meshy3DCore renderMesh=object.mesh;
-            if(!object.modifiers.isEmpty()){
-                try{renderMesh=Meshy3DModifierEvaluator.evaluate(object);}
-                catch(RuntimeException modifierError){
-                    modifierEvaluationWarning=object.name+": "+(modifierError.getMessage()==null?"Modifier evaluation failed.":modifierError.getMessage());
+            if(!object.modifiers.isEmpty()) {
+                try { renderMesh=Meshy3DModifierEvaluator.evaluate(object); }
+                catch(RuntimeException modifierError) {
+                    modifierEvaluationWarning=object.name+": "+(modifierError.getMessage()==null
+                            ?"Modifier evaluation failed.":modifierError.getMessage());
                     renderMesh=object.mesh;
                 }
             }
-            float[][] meshVertices=renderMesh==document?vertices:renderMesh.copyVertices();
-            int[][] meshFaces=renderMesh==document?faces:renderMesh.copyFaces();
-            float[][] screenVertices=new float[meshVertices.length][3];
-            for(int i=0;i<meshVertices.length;i++){
-                float[] world=objectScene.transformPoint(object.id,meshVertices[i][0],meshVertices[i][1],meshVertices[i][2]);
-                screenVertices[i]=project(world[0],world[1],world[2],cx,cy,unit);
+            float[][] meshVertices=renderMesh.copyVertices();
+            int[][] meshFaces=renderMesh.copyFaces();
+            float[][] cameraVertices=new float[meshVertices.length][3];
+            for(int i=0;i<meshVertices.length;i++) {
+                float[] world=objectScene.transformPoint(object.id,
+                        meshVertices[i][0],meshVertices[i][1],meshVertices[i][2]);
+                cameraVertices[i]=cameraPoint(world[0],world[1],world[2]);
             }
-            for(int[] face:meshFaces){
+            for(int[] face:meshFaces) {
                 if(face.length<3)continue;
-                float[] polyX=new float[face.length],polyY=new float[face.length];
-                float worldX=0,worldY=0,worldZ=0;
-                for(int i=0;i<face.length;i++){
-                    int id=face[i];float[] p=screenVertices[id];polyX[i]=p[0];polyY[i]=p[1];
-                    float[] source=meshVertices[id];float[] world=objectScene.transformPoint(object.id,source[0],source[1],source[2]);
-                    worldX+=world[0]/face.length;worldY+=world[1]/face.length;worldZ+=world[2]/face.length;
-                }
-                if(pointInsidePolygon(x,y,polyX,polyY)){
-                    float depth=projectionDistance-cameraPoint(worldX,worldY,worldZ)[2];
-                    if(depth<bestDepth){best=object;bestDepth=depth;}
+                int first=face[0];
+                for(int triangle=1;triangle<face.length-1;triangle++) {
+                    float depth=rayTriangleDepth(rayOrigin,rayDirection,
+                            cameraVertices[first],cameraVertices[face[triangle]],
+                            cameraVertices[face[triangle+1]]);
+                    if(depth<bestDepth) { best=object;bestDepth=depth; }
                 }
             }
         }
-        if(best==null){
-            if(!additive){
+        if(best==null) {
+            if(!additive) {
                 objectScene.deselectAllObjects();objectSceneActiveId=null;meshVisible=false;
                 invalidate();
                 if(onObjectSelectionChanged!=null)onObjectSelectionChanged.run();
@@ -2773,13 +2804,18 @@ public final class Meshy3DViewport extends View {
                     lastPinchCenterX=centerX;lastPinchCenterY=centerY;
                 } else {
                     float dx=event.getX()-lastX, dy=event.getY()-lastY;
-                    if(Math.abs(event.getX()-downX)+Math.abs(event.getY()-downY)>4*d) moved=true;
-                    if(viewportNavigationMode==1) panByPixels(dx,dy);
-                    else {
-                        yaw-=dx*0.008f;
-                        pitch=Math.max(-1.35f,Math.min(1.35f,pitch+dy*0.008f));
+                    float touchSlop=Math.max(8f*d,
+                            android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop());
+                    if(Math.hypot(event.getX()-downX,event.getY()-downY)>touchSlop)moved=true;
+                    // A tap must remain a tap. Orbit/pan begins only after a deliberate drag.
+                    if(moved) {
+                        if(viewportNavigationMode==1)panByPixels(dx,dy);
+                        else {
+                            yaw-=dx*0.008f;
+                            pitch=Math.max(-1.35f,Math.min(1.35f,pitch+dy*0.008f));
+                        }
+                        invalidate();
                     }
-                    invalidate();
                 }
                 lastX=event.getX(); lastY=event.getY(); return true;
             case MotionEvent.ACTION_POINTER_UP:
@@ -2787,6 +2823,7 @@ public final class Meshy3DViewport extends View {
                 if(event.getPointerCount()>1){
                     int index=event.getActionIndex()==0?1:0;
                     lastX=event.getX(index); lastY=event.getY(index);
+                    downX=lastX;downY=lastY;moved=false;
                 }
                 return true;
             case MotionEvent.ACTION_UP:
