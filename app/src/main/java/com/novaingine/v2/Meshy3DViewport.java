@@ -1244,7 +1244,11 @@ public final class Meshy3DViewport extends View {
         invalidate();
     }
     public void insetSelected(float amount){document.insetSelected(amount);syncViewportFromCore();}
-    public void bevelSelected(float amount){document.bevelSelectedEdges(amount);syncViewportFromCore();}
+    public void bevelSelected(float amount){bevelSelected(amount,1);}
+    public void bevelSelected(float amount,int segments){
+        document.bevelSelectedEdges(amount,segments);
+        syncViewportFromCore();
+    }
     public void loopCutSelected(float factor){document.loopCutSelected(factor);syncViewportFromCore();}
     public void subdivideSelected(){document.subdivide();syncViewportFromCore();}
     public void subdivideCatmullClark(int levels){document.subdivideCatmullClark(levels);syncViewportFromCore();}
