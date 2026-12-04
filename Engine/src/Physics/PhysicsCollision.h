@@ -130,20 +130,20 @@ inline Contact sphereAabb(const Sphere& sphere, const Aabb& box) {
     const float dz = std::min(sphere.center.z - box.minimum.z,
                               box.maximum.z - sphere.center.z);
     if (dx <= dy && dx <= dz) {
-        const bool positive = sphere.center.x - box.minimum.x <
-                              box.maximum.x - sphere.center.x;
-        return {Vec3(positive ? 1.0f : -1.0f, 0, 0), sphere.center,
+        const bool nearerMinimum = sphere.center.x - box.minimum.x <
+                                   box.maximum.x - sphere.center.x;
+        return {Vec3(nearerMinimum ? -1.0f : 1.0f, 0, 0), sphere.center,
                 radius + dx, true};
     }
     if (dy <= dz) {
-        const bool positive = sphere.center.y - box.minimum.y <
-                              box.maximum.y - sphere.center.y;
-        return {Vec3(0, positive ? 1.0f : -1.0f, 0), sphere.center,
+        const bool nearerMinimum = sphere.center.y - box.minimum.y <
+                                   box.maximum.y - sphere.center.y;
+        return {Vec3(0, nearerMinimum ? -1.0f : 1.0f, 0), sphere.center,
                 radius + dy, true};
     }
-    const bool positive = sphere.center.z - box.minimum.z <
-                          box.maximum.z - sphere.center.z;
-    return {Vec3(0, 0, positive ? 1.0f : -1.0f), sphere.center,
+    const bool nearerMinimum = sphere.center.z - box.minimum.z <
+                               box.maximum.z - sphere.center.z;
+    return {Vec3(0, 0, nearerMinimum ? -1.0f : 1.0f), sphere.center,
             radius + dz, true};
 }
 
