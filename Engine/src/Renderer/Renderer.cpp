@@ -448,7 +448,8 @@ void main() {
     result = clamp(result, 0.0, 1.0);
     result = pow(result, vec3(1.0 / 2.2));
 
-    fragColor = vec4(result, materialAlpha);
+    float outputAlpha = uAlphaMode == 2 ? materialAlpha : 1.0;
+    fragColor = vec4(result, outputAlpha);
 }
 )";
 
@@ -1749,7 +1750,8 @@ void Renderer::renderShadowMap(
     const rendering::Frustum lightFrustum =
             rendering::Frustum::fromViewProjection(lightVP);
     for (const SceneObject& object : scene.getObjects()) {
-        if (!object.visible || !object.castsShadow) continue;
+        if (!object.visible || !object.castsShadow ||
+            object.material.alphaMode == MaterialAlphaMode::Blend) continue;
         selectMeshLOD(object, camera);
         if (!ensureObjectGPU(object)) continue;
 

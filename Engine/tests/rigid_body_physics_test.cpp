@@ -147,6 +147,32 @@ int main() {
                                       springScene.find(springIdA)->transform.position);
     assert(springLength < 3.0f);
 
+
+    // Two fast moving spheres sweep through the same point in one 1/60 s
+    // interval. Continuous dynamic-pair collision must stop them meeting
+    // at the same location and apply an opposing normal impulse.
+    Scene fastPairScene;
+    Transform fastLeft, fastRight;
+    fastLeft.position = Vec3(-2.0f, 8.0f, 0.0f);
+    fastRight.position = Vec3(2.0f, 8.0f, 0.0f);
+    const uint32_t fastA = fastPairScene.addObject(
+            "Fast A", PrimitiveType::Sphere, fastLeft, Color());
+    const uint32_t fastB = fastPairScene.addObject(
+            "Fast B", PrimitiveType::Sphere, fastRight, Color());
+    fastPairScene.find(fastA)->isStatic = false;
+    fastPairScene.find(fastB)->isStatic = false;
+    RigidBodyWorld fastWorld;
+    assert(fastWorld.setCollider(fastA, physics::ColliderType::Sphere, 0.5f));
+    assert(fastWorld.setCollider(fastB, physics::ColliderType::Sphere, 0.5f));
+    assert(fastWorld.setVelocity(fastA, Vec3(240.0f, 0.0f, 0.0f)));
+    assert(fastWorld.setVelocity(fastB, Vec3(-240.0f, 0.0f, 0.0f)));
+    fastWorld.step(fastPairScene, 1.0f / 60.0f);
+    const Vec3 fastSeparation = fastPairScene.find(fastB)->transform.position -
+                                fastPairScene.find(fastA)->transform.position;
+    assert(length(fastSeparation) >= 0.95f);
+    assert(fastWorld.bodyState(fastA)->velocity.x < 1.0f);
+    assert(fastWorld.bodyState(fastB)->velocity.x > -1.0f);
+
     physics.reset();
     assert(physics.bodyState(boxId) == nullptr);
     return 0;
