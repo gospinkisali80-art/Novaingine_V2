@@ -44,14 +44,26 @@ public:
         float halfHeight = 0.5f;
     };
 
+    enum class ConstraintType : uint8_t { Distance, Spring, BallSocket, Fixed, Hinge, Slider };
+
     struct DistanceConstraint {
         uint32_t bodyA = 0;
         uint32_t bodyB = 0;
         Vec3 localAnchorA;
         Vec3 localAnchorB;
+        Vec3 localAxisA{1.0f,0.0f,0.0f};
+        Vec3 localAxisB{1.0f,0.0f,0.0f};
+        Vec3 referenceRotation;
         float restLength = 1.0f;
         float stiffness = 0.85f;
         float damping = 0.08f;
+        float minimumLimit = -180.0f;
+        float maximumLimit = 180.0f;
+        float motorSpeed = 0.0f;
+        float maximumMotorForce = 0.0f;
+        ConstraintType type = ConstraintType::Distance;
+        bool limitsEnabled = false;
+        bool motorEnabled = false;
         bool enabled = true;
     };
 
@@ -101,7 +113,12 @@ public:
         if (c.bodyA == 0 || c.bodyB == 0 || c.bodyA == c.bodyB ||
             !std::isfinite(c.restLength) || c.restLength < 0.0f ||
             !std::isfinite(c.stiffness) || !std::isfinite(c.damping) ||
-            !finite(c.localAnchorA) || !finite(c.localAnchorB)) return false;
+            !std::isfinite(c.minimumLimit) || !std::isfinite(c.maximumLimit) ||
+            !std::isfinite(c.motorSpeed) || !std::isfinite(c.maximumMotorForce) ||
+            !finite(c.localAnchorA) || !finite(c.localAnchorB) ||
+            !finite(c.localAxisA) || !finite(c.localAxisB) ||
+            !finite(c.referenceRotation) || c.maximumLimit < c.minimumLimit ||
+            c.maximumMotorForce < 0.0f) return false;
         DistanceConstraint copy = c;
         copy.stiffness = std::clamp(copy.stiffness, 0.0f, 1.0f);
         copy.damping = std::clamp(copy.damping, 0.0f, 1.0f);
@@ -453,33 +470,85 @@ private:
     }
 
     void solveDistanceConstraints(Scene& scene) {
-        for (const DistanceConstraint& constraint : constraints_) {
-            if (!constraint.enabled) continue;
-            SceneObject* a = scene.find(constraint.bodyA);
-            SceneObject* b = scene.find(constraint.bodyB);
-            if (!a || !b || a->isStatic || b->isStatic) continue;
+        for (const DistanceConstraint& c : constraints_) {
+            if (!c.enabled) continue;
+            SceneObject* a = scene.find(c.bodyA);
+            SceneObject* b = scene.find(c.bodyB);
+            if (!a || !b) continue;
             BodyState& bodyA = bodies_[a->id];
             BodyState& bodyB = bodies_[b->id];
-            const Vec3 anchorA = a->transform.position +
-                    rotate(constraint.localAnchorA, a->transform.rotation);
-            const Vec3 anchorB = b->transform.position +
-                    rotate(constraint.localAnchorB, b->transform.rotation);
+            const float invA = a->isStatic ? 0.0f : 1.0f / bodyA.mass;
+            const float invB = b->isStatic ? 0.0f : 1.0f / bodyB.mass;
+            const float invSum = invA + invB;
+            if (invSum <= 0.0f) continue;
+            const Vec3 anchorA = a->transform.position + rotate(c.localAnchorA, a->transform.rotation);
+            const Vec3 anchorB = b->transform.position + rotate(c.localAnchorB, b->transform.rotation);
             const Vec3 delta = anchorB - anchorA;
             const float distance = length(delta);
-            if (distance < 1.0e-6f) continue;
-            const Vec3 axis = delta / distance;
-            const float error = distance - constraint.restLength;
-            const float invA = 1.0f / bodyA.mass;
-            const float invB = 1.0f / bodyB.mass;
-            const float sum = invA + invB;
-            if (sum <= 0.0f) continue;
-            const Vec3 correction = axis * (error * constraint.stiffness / sum);
-            a->transform.position = a->transform.position + correction * invA;
-            b->transform.position = b->transform.position - correction * invB;
-            const float speed = dot(bodyB.velocity - bodyA.velocity, axis);
-            const Vec3 damping = axis * (speed * constraint.damping / sum);
-            bodyA.velocity = bodyA.velocity + damping * invA;
-            bodyB.velocity = bodyB.velocity - damping * invB;
+            const Vec3 axis = distance > 1.0e-6f ? delta / distance : Vec3(1,0,0);
+            Vec3 linearError;
+            if (c.type == ConstraintType::Distance || c.type == ConstraintType::Spring) {
+                const float error = distance - c.restLength;
+                const float factor = c.type == ConstraintType::Spring ? c.stiffness * 0.35f : c.stiffness;
+                linearError = axis * error * factor;
+            } else if (c.type == ConstraintType::Slider) {
+                Vec3 slideAxis = normalize(rotate(c.localAxisA, a->transform.rotation));
+                if (length(slideAxis) < 1.0e-5f) slideAxis = Vec3(1,0,0);
+                const float along = dot(delta, slideAxis);
+                float allowed = along;
+                if (c.limitsEnabled) allowed = std::clamp(along, c.minimumLimit, c.maximumLimit);
+                linearError = (delta - slideAxis * allowed) * c.stiffness;
+                if (c.motorEnabled && c.maximumMotorForce > 0.0f) {
+                    const float speed = dot(bodyB.velocity - bodyA.velocity, slideAxis);
+                    const float impulse = std::clamp(c.motorSpeed - speed, -c.maximumMotorForce, c.maximumMotorForce);
+                    if (!a->isStatic) bodyA.velocity = bodyA.velocity - slideAxis * (impulse * invA);
+                    if (!b->isStatic) bodyB.velocity = bodyB.velocity + slideAxis * (impulse * invB);
+                }
+            } else {
+                linearError = delta * c.stiffness;
+            }
+            const Vec3 correction = linearError / invSum;
+            if (!a->isStatic) a->transform.position = a->transform.position + correction * invA;
+            if (!b->isStatic) b->transform.position = b->transform.position - correction * invB;
+            const float relativeSpeed = dot(bodyB.velocity - bodyA.velocity, axis);
+            const Vec3 damping = axis * (relativeSpeed * c.damping / invSum);
+            if (!a->isStatic) bodyA.velocity = bodyA.velocity + damping * invA;
+            if (!b->isStatic) bodyB.velocity = bodyB.velocity - damping * invB;
+
+            if (c.type == ConstraintType::Fixed || c.type == ConstraintType::Hinge) {
+                const Vec3 axisA = normalize(rotate(c.localAxisA, a->transform.rotation));
+                const Vec3 axisB = normalize(rotate(c.localAxisB, b->transform.rotation));
+                if (c.type == ConstraintType::Fixed) {
+                    Vec3 error = (b->transform.rotation - a->transform.rotation) - c.referenceRotation;
+                    for (int component=0; component<3; ++component) {
+                        float* value = component==0 ? &error.x : component==1 ? &error.y : &error.z;
+                        while (*value > 180.0f) *value -= 360.0f;
+                        while (*value < -180.0f) *value += 360.0f;
+                    }
+                    const Vec3 angularCorrection = error * (c.stiffness / invSum);
+                    if (!a->isStatic) a->transform.rotation = a->transform.rotation + angularCorrection * invA;
+                    if (!b->isStatic) b->transform.rotation = b->transform.rotation - angularCorrection * invB;
+                } else {
+                    Vec3 hingeAxis = length(axisA) > 1.0e-5f ? axisA : Vec3(1,0,0);
+                    const Vec3 misalignment = cross(axisA, axisB) * (57.2957795f * c.stiffness / invSum);
+                    if (!a->isStatic) a->transform.rotation = a->transform.rotation + misalignment * invA;
+                    if (!b->isStatic) b->transform.rotation = b->transform.rotation - misalignment * invB;
+                    if (c.limitsEnabled) {
+                        const Vec3 relative = b->transform.rotation - a->transform.rotation - c.referenceRotation;
+                        const float angle = dot(relative, hingeAxis);
+                        const float clamped = std::clamp(angle, c.minimumLimit, c.maximumLimit);
+                        const Vec3 limitCorrection = hingeAxis * ((angle-clamped) * c.stiffness / invSum);
+                        if (!a->isStatic) a->transform.rotation = a->transform.rotation + limitCorrection * invA;
+                        if (!b->isStatic) b->transform.rotation = b->transform.rotation - limitCorrection * invB;
+                    }
+                    if (c.motorEnabled && c.maximumMotorForce > 0.0f) {
+                        const float speed = dot(bodyB.angularVelocity - bodyA.angularVelocity, hingeAxis);
+                        const float torque = std::clamp(c.motorSpeed-speed, -c.maximumMotorForce, c.maximumMotorForce);
+                        if (!a->isStatic) bodyA.angularVelocity = bodyA.angularVelocity - hingeAxis * (torque * invA);
+                        if (!b->isStatic) bodyB.angularVelocity = bodyB.angularVelocity + hingeAxis * (torque * invB);
+                    }
+                }
+            }
         }
     }
 
