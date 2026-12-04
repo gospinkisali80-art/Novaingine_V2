@@ -28,6 +28,7 @@
 #include "../Geometry/MeshSculptor.h"
 #include "../Geometry/MeshModeling.h"
 #include "../Geometry/SculptMesh.h"
+#include "../Geometry/GltfNodeTransform.h"
 #include <memory>
 #include "../VisualScripting/VisualScriptRuntime.h"
 #define CGLTF_IMPLEMENTATION
@@ -1764,45 +1765,10 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         }
     }
 
-    auto transformPosition=[](const cgltf_float* m,const cgltf_float* p,float* out){
-        const float x=p[0],y=p[1],z=p[2];
-        const float w=m[3]*x+m[7]*y+m[11]*z+m[15];
-        const float invW=std::fabs(w)>1.0e-8f?1.0f/w:1.0f;
-        out[0]=(m[0]*x+m[4]*y+m[8]*z+m[12])*invW;
-        out[1]=(m[1]*x+m[5]*y+m[9]*z+m[13])*invW;
-        out[2]=(m[2]*x+m[6]*y+m[10]*z+m[14])*invW;
-    };
-    auto transformNormal=[](const cgltf_float* m,const cgltf_float* n){
-        // glTF matrices are column-major. Normals use the inverse-transpose
-        // 3x3 matrix so non-uniform node scaling does not skew lighting.
-        const float a=m[0],b=m[4],cc=m[8];
-        const float d=m[1],e=m[5],f=m[9];
-        const float g=m[2],h=m[6],i=m[10];
-        const float c00=e*i-f*h,c01=f*g-d*i,c02=d*h-e*g;
-        const float c10=cc*h-b*i,c11=a*i-cc*g,c12=b*g-a*h;
-        const float c20=b*f-cc*e,c21=cc*d-a*f,c22=a*e-b*d;
-        const float det=a*c00+b*c01+cc*c02;
-        nova::Vec3 result;
-        if(std::fabs(det)>1.0e-8f){
-            const float invDet=1.0f/det;
-            result=nova::Vec3(
-                (c00*n[0]+c01*n[1]+c02*n[2])*invDet,
-                (c10*n[0]+c11*n[1]+c12*n[2])*invDet,
-                (c20*n[0]+c21*n[1]+c22*n[2])*invDet
-            );
-        }else{
-            result=nova::Vec3(
-                a*n[0]+b*n[1]+cc*n[2],
-                d*n[0]+e*n[1]+f*n[2],
-                g*n[0]+h*n[1]+i*n[2]
-            );
-        }
-        return nova::normalize(result);
-    };
-
     for (size_t mi = 0; mi < instances.size() && imported < 200; ++mi) {
         const GlbMeshInstance& instance=instances[mi];
         if(!instance.mesh)continue;
+        const bool reverseWinding=nova::gltf::NodeTransform::reversesWinding(instance.world);
         const cgltf_mesh& src = *instance.mesh;
         for (cgltf_size pi = 0; pi < src.primitives_count && imported < 200; ++pi) {
             const cgltf_primitive& prim = src.primitives[pi];
@@ -1834,7 +1800,9 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 cgltf_float sample[3]={0,0,0};
                 float world[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos,i,sample,3)) { valid=false; break; }
-                transformPosition(instance.world,sample,world);
+                const nova::Vec3 worldPoint=nova::gltf::NodeTransform::position(
+                        instance.world,nova::Vec3(sample[0],sample[1],sample[2]));
+                world[0]=worldPoint.x;world[1]=worldPoint.y;world[2]=worldPoint.z;
                 for(int axis=0;axis<3;axis++) {
                     minP[axis]=std::min(minP[axis],world[axis]);
                     maxP[axis]=std::max(maxP[axis],world[axis]);
@@ -1851,10 +1819,14 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0};
                 float world[3]={0,0,0};
                 if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
-                transformPosition(instance.world,p,world);
+                const nova::Vec3 worldPoint=nova::gltf::NodeTransform::position(
+                        instance.world,nova::Vec3(p[0],p[1],p[2]));
+                world[0]=worldPoint.x;world[1]=worldPoint.y;world[2]=worldPoint.z;
                 if (norm) cgltf_accessor_read_float(norm, i, n, 3);
                 if (uv) cgltf_accessor_read_float(uv, i, t, 2);
-                nova::Vec3 worldNormal=norm?transformNormal(instance.world,n):nova::Vec3(0,1,0);
+                const nova::Vec3 worldNormal=norm
+                        ?nova::gltf::NodeTransform::normal(instance.world,nova::Vec3(n[0],n[1],n[2]))
+                        :nova::Vec3(0,1,0);
                 mesh.addVertex(nova::Vertex(nova::Vec3(
                     world[0]-centerX,world[1]-centerY,world[2]-centerZ
                 ),worldNormal,t[0],t[1]));
@@ -1868,6 +1840,7 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                     cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
                     cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
                     if (a>=count || b>=count || d>=count) { valid=false; break; }
+                    if(reverseWinding)std::swap(b,d);
                     mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
                 }
             } else {
