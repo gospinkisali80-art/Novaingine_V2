@@ -285,6 +285,171 @@ void applyShowFlags(int flags) {
     gRenderer.setSettings(settings);
 }
 
+
+bool decodeBase64ImagePayload(const std::string& encoded, std::vector<uint8_t>& output) {
+    static const int8_t lookup[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1, -1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+    };
+    output.clear();
+    uint32_t accumulator = 0;
+    int bits = 0;
+    for (unsigned char ch : encoded) {
+        if (ch == '=') break;
+        const int value = lookup[ch];
+        if (value < 0) {
+            if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t') continue;
+            return false;
+        }
+        accumulator = (accumulator << 6) | static_cast<uint32_t>(value);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            output.push_back(static_cast<uint8_t>((accumulator >> bits) & 0xFFu));
+            if (output.size() > 16u * 1024u * 1024u) return false;
+        }
+    }
+    return !output.empty();
+}
+
+bool readGltfImageBytes(const cgltf_image& image, const std::string& gltfPath,
+                        std::vector<uint8_t>& bytes) {
+    bytes.clear();
+    if (image.buffer_view) {
+        const uint8_t* data = cgltf_buffer_view_data(image.buffer_view);
+        const size_t size = static_cast<size_t>(image.buffer_view->size);
+        if (!data || size == 0 || size > 16u * 1024u * 1024u) return false;
+        bytes.assign(data, data + size);
+        return true;
+    }
+    if (!image.uri) return false;
+    std::string uri = image.uri;
+    if (uri.rfind("data:", 0) == 0) {
+        const size_t comma = uri.find(',');
+        if (comma == std::string::npos ||
+            uri.substr(0, comma).find(";base64") == std::string::npos) return false;
+        return decodeBase64ImagePayload(uri.substr(comma + 1), bytes);
+    }
+    if (uri.find("://") != std::string::npos) return false;
+    const cgltf_size decodedLength = cgltf_decode_uri(uri.data());
+    uri.resize(decodedLength);
+    const size_t slash = gltfPath.find_last_of("/\\");
+    const std::string directory = slash == std::string::npos
+            ? std::string() : gltfPath.substr(0, slash + 1);
+    const std::string imagePath = directory + uri;
+    std::ifstream file(imagePath, std::ios::binary);
+    if (!file) return false;
+    file.seekg(0, std::ios::end);
+    const std::streamoff size = file.tellg();
+    if (size <= 0 || size > 16 * 1024 * 1024) return false;
+    file.seekg(0, std::ios::beg);
+    bytes.resize(static_cast<size_t>(size));
+    file.read(reinterpret_cast<char*>(bytes.data()), size);
+    return file.good();
+}
+
+bool decodeImageRgba(JNIEnv* env, const std::vector<uint8_t>& encoded,
+                     nova::TexturePixels& output) {
+    if (!env || encoded.empty() || encoded.size() > 16u * 1024u * 1024u ||
+        encoded.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return false;
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(encoded.size()));
+    if (!bytes) return false;
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(encoded.size()),
+            reinterpret_cast<const jbyte*>(encoded.data()));
+    jclass factory = env->FindClass("android/graphics/BitmapFactory");
+    if (!factory || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(bytes);
+        return false;
+    }
+    jmethodID decode = env->GetStaticMethodID(factory, "decodeByteArray",
+            "([BII)Landroid/graphics/Bitmap;");
+    if (!decode || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(factory);
+        env->DeleteLocalRef(bytes);
+        return false;
+    }
+    jobject bitmap = env->CallStaticObjectMethod(factory, decode, bytes, 0,
+            static_cast<jint>(encoded.size()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        bitmap = nullptr;
+    }
+    env->DeleteLocalRef(factory);
+    env->DeleteLocalRef(bytes);
+    if (!bitmap) return false;
+
+    jclass bitmapClass = env->GetObjectClass(bitmap);
+    jmethodID getWidth = env->GetMethodID(bitmapClass, "getWidth", "()I");
+    jmethodID getHeight = env->GetMethodID(bitmapClass, "getHeight", "()I");
+    jmethodID getPixels = env->GetMethodID(bitmapClass, "getPixels", "([IIIIIII)V");
+    if (!getWidth || !getHeight || !getPixels) {
+        env->DeleteLocalRef(bitmapClass);
+        env->DeleteLocalRef(bitmap);
+        return false;
+    }
+    const jint width = env->CallIntMethod(bitmap, getWidth);
+    const jint height = env->CallIntMethod(bitmap, getHeight);
+    if (env->ExceptionCheck() || width <= 0 || height <= 0 ||
+        width > 8192 || height > 8192 ||
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > 16000000u) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(bitmapClass);
+        env->DeleteLocalRef(bitmap);
+        return false;
+    }
+    jintArray argb = env->NewIntArray(width * height);
+    if (!argb) {
+        env->DeleteLocalRef(bitmapClass);
+        env->DeleteLocalRef(bitmap);
+        return false;
+    }
+    env->CallVoidMethod(bitmap, getPixels, argb, 0, width, 0, 0, width, height);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(argb);
+        env->DeleteLocalRef(bitmapClass);
+        env->DeleteLocalRef(bitmap);
+        return false;
+    }
+    std::vector<jint> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
+    env->GetIntArrayRegion(argb, 0, width * height, pixels.data());
+    env->DeleteLocalRef(argb);
+    env->DeleteLocalRef(bitmapClass);
+    env->DeleteLocalRef(bitmap);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+
+    output.width = width;
+    output.height = height;
+    output.rgba.resize(pixels.size() * 4u);
+    for (size_t i = 0; i < pixels.size(); ++i) {
+        const uint32_t color = static_cast<uint32_t>(pixels[i]);
+        output.rgba[i * 4u + 0u] = static_cast<uint8_t>((color >> 16) & 0xFFu);
+        output.rgba[i * 4u + 1u] = static_cast<uint8_t>((color >> 8) & 0xFFu);
+        output.rgba[i * 4u + 2u] = static_cast<uint8_t>(color & 0xFFu);
+        output.rgba[i * 4u + 3u] = static_cast<uint8_t>((color >> 24) & 0xFFu);
+    }
+    return output.valid();
+}
+
 void setCameraDirection(const nova::Vec3& direction) {
     nova::Vec3 dir = nova::normalize(direction);
 
