@@ -12,6 +12,7 @@
 #include "../Scene/Scene.h"
 #include "ShaderProgram.h"
 #include "MaterialTextures.h"
+#include "FrustumCulling.h"
 using namespace nova;
 
 struct RendererSettings {
@@ -32,17 +33,23 @@ struct RendererSettings {
     float outlineThickness = 2.0f;
 
     int shadowResolution = 1024;
+    bool enableFrustumCulling = true;
+    bool enableLod = true;
 };
 
 struct RendererStatistics {
     float fps = 0.0f;
     float frameTimeMs = 0.0f;
+    float cpuRenderTimeMs = 0.0f;
+    float shadowPassTimeMs = 0.0f;
+    float scenePassTimeMs = 0.0f;
 
     uint32_t drawCalls = 0;
     uint32_t triangles = 0;
     uint32_t vertices = 0;
     uint32_t visibleObjects = 0;
     uint32_t shadowDrawCalls = 0;
+    uint32_t culledObjects = 0;
 
     uint64_t gpuMemoryBytes = 0;
 };
@@ -56,6 +63,9 @@ struct GPUBuffer {
     GLsizei indexCount = 0;
     GLsizei edgeIndexCount = 0;
     GLsizei vertexCount = 0;
+    Vec3 localBoundsMinimum;
+    Vec3 localBoundsMaximum;
+    bool hasBounds = false;
 
     bool valid = false;
 };
