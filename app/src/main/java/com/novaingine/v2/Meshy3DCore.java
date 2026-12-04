@@ -920,7 +920,91 @@ public final class Meshy3DCore {
         return splitCount;
     }
 
-    public void insetSelected(float amount){
+    /** Region inset shares inner vertices across adjacent selected faces. */
+    public void insetSelected(float amount) {
+        insetSelected(amount,false);
+    }
+
+    public void insetSelectedIndividual(float amount) {
+        insetSelected(amount,true);
+    }
+
+    public void insetSelected(float amount,boolean individual) {
+        if(individual){
+            insetSelectedIndividualInternal(amount);
+            return;
+        }
+        if(selectedFaces.isEmpty())return;
+        amount=Math.max(0.001f,Math.min(0.95f,amount));
+        HashSet<Integer> selectedIds=new HashSet<>();
+        HashSet<Integer> regionVertices=new HashSet<>();
+        for(int fi=selectedFaces.nextSetBit(0);fi>=0;fi=selectedFaces.nextSetBit(fi+1)){
+            if(fi>=faces.size())continue;
+            selectedIds.add(fi);
+            for(int id:faces.get(fi).vertices)regionVertices.add(id);
+        }
+        if(selectedIds.isEmpty())return;
+
+        // Average the selected-face centroids at each shared vertex. This moves
+        // one shared inner vertex per source vertex, preserving continuity over
+        // adjacent faces instead of creating cracks between independently inset faces.
+        float[][] targetSums=new float[vertices.size()][3];
+        int[] targetCounts=new int[vertices.size()];
+        for(int fi:selectedIds){
+            int[] polygon=faces.get(fi).vertices;
+            float[] center=new float[3];
+            for(int id:polygon)for(int axis=0;axis<3;axis++)
+                center[axis]+=vertices.get(id)[axis]/polygon.length;
+            for(int id:polygon){
+                for(int axis=0;axis<3;axis++)targetSums[id][axis]+=center[axis];
+                targetCounts[id]++;
+            }
+        }
+        HashMap<Integer,Integer> innerIds=new HashMap<>();
+        for(int id:regionVertices){
+            float[] p=vertices.get(id);
+            float inverse=1f/Math.max(1,targetCounts[id]);
+            int inner=vertices.size();
+            vertices.add(new float[]{
+                    p[0]+(targetSums[id][0]*inverse-p[0])*amount,
+                    p[1]+(targetSums[id][1]*inverse-p[1])*amount,
+                    p[2]+(targetSums[id][2]*inverse-p[2])*amount});
+            innerIds.put(id,inner);
+        }
+
+        ArrayList<Face> out=new ArrayList<>(faces.size()+selectedIds.size()*2);
+        ArrayList<Integer> insetCaps=new ArrayList<>();
+        for(int fi=0;fi<faces.size();fi++){
+            Face face=faces.get(fi);
+            if(!selectedIds.contains(fi)){
+                out.add(face);
+                continue;
+            }
+            int[] source=face.vertices,inner=new int[source.length];
+            for(int j=0;j<source.length;j++)inner[j]=innerIds.get(source[j]);
+            insetCaps.add(out.size());
+            out.add(new Face(inner));
+        }
+        // Side walls belong only to the outside boundary of the selected region.
+        for(Edge edge:edges){
+            int selectedAdjacent=0;
+            for(int fi:edge.faces)if(selectedIds.contains(fi))selectedAdjacent++;
+            if(selectedAdjacent==1&&innerIds.containsKey(edge.a)&&innerIds.containsKey(edge.b))
+                out.add(new Face(edge.a,edge.b,innerIds.get(edge.b),innerIds.get(edge.a)));
+        }
+
+        faces.clear();faces.addAll(out);
+        faceUvs=null;islands.clear();selectedUvIsland=-1;
+        clearSelection();rebuildEdges();
+        for(int faceIndex:insetCaps){
+            selectedFaces.set(faceIndex);
+            faces.get(faceIndex).selected=true;
+            for(int id:faces.get(faceIndex).vertices)selectedVertices.set(id);
+        }
+        revision++;
+    }
+
+    private void insetSelectedIndividualInternal(float amount){
         if(selectedFaces.isEmpty())return;
         amount=Math.max(0.001f,Math.min(0.95f,amount));
         ArrayList<Face> out=new ArrayList<>();
@@ -947,6 +1031,7 @@ public final class Meshy3DCore {
                         inner[(j+1)%corners.length],inner[j]));
         }
         faces.clear();faces.addAll(out);
+        faceUvs=null;islands.clear();selectedUvIsland=-1;
         clearSelection();rebuildEdges();
         // Keep the new inset face selected so the next Extrude operation can
         // push it inward and create a recessed cavity (for example, a cup).
@@ -1935,9 +2020,24 @@ public final class Meshy3DCore {
         cache.put(key,id);return id;
     }
     public void bevelSelectedEdges(float width){
-        if(selectedEdges.isEmpty())return;
         width=Math.max(.001f,Math.min(.49f,width));
-        HashSet<Long> selected=new HashSet<>();for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){Edge e=edges.get(i);selected.add(edgeKey(e.a,e.b));}
+        HashSet<Long> selected=new HashSet<>();
+        if(!selectedEdges.isEmpty()){
+            for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
+                Edge e=edges.get(i);selected.add(edgeKey(e.a,e.b));
+            }
+        }else if(!selectedFaces.isEmpty()){
+            for(Edge edge:edges){
+                int selectedAdjacent=0;
+                for(int faceIndex:edge.faces)if(selectedFaces.get(faceIndex))selectedAdjacent++;
+                if(selectedAdjacent==1)selected.add(edgeKey(edge.a,edge.b));
+            }
+        }else if(!selectedVertices.isEmpty()){
+            for(Edge edge:edges)
+                if(selectedVertices.get(edge.a)&&selectedVertices.get(edge.b))
+                    selected.add(edgeKey(edge.a,edge.b));
+        }
+        if(selected.isEmpty())return;
         HashMap<Long,HashMap<Integer,int[]>> bevelCorners=new HashMap<>();ArrayList<Face> out=new ArrayList<>();
         for(int fi=0;fi<faces.size();fi++){
             int[] old=faces.get(fi).vertices;ArrayList<Integer> ring=new ArrayList<>();
@@ -1959,7 +2059,9 @@ public final class Meshy3DCore {
             Iterator<int[]> it=byFace.values().iterator();int[] a=it.next(),b=it.next();
             out.add(new Face(a[0],a[1],b[1],b[0]));
         }
-        faces.clear();faces.addAll(out);clearSelection();rebuildEdges();revision++;
+        faces.clear();faces.addAll(out);
+        faceUvs=null;islands.clear();selectedUvIsland=-1;
+        clearSelection();rebuildEdges();revision++;
     }
     public void setTexturePixels(int[] pixels,int width,int height){
         if(pixels==null||width<1||height<1||pixels.length!=width*height)return;
