@@ -59,7 +59,7 @@ public final class Meshy3DModifierEvaluator {
                     requireUvSafeMesh(result,"Bevel");
                     result.clearSelection();
                     for(int edge=0;edge<result.getEdgeCount();edge++)result.selectEdge(edge,edge>0);
-                    result.bevelSelectedEdges(modifier.value);
+                    result.bevelSelectedEdges(modifier.value,modifier.levels);
                     break;
                 case "SOLIDIFY":
                     requireUvSafeMesh(result,"Solidify");
