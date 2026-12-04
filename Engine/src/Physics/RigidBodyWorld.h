@@ -11,6 +11,7 @@
 #include "../Scene/Scene.h"
 #include "../Geometry/Mesh.h"
 #include "PhysicsCollision.h"
+#include "PhysicsAcceleration.h"
 
 namespace nova {
 
@@ -58,6 +59,7 @@ public:
         bodies_.clear();
         colliders_.clear();
         constraints_.clear();
+        triangleBvhs_.clear();
         accumulator_ = 0.0f;
     }
 
@@ -185,6 +187,8 @@ private:
     std::unordered_map<uint32_t, BodyState> bodies_;
     std::unordered_map<uint32_t, Collider> colliders_;
     std::vector<DistanceConstraint> constraints_;
+    struct CachedTriangleBvh { size_t vertexCount=0; size_t indexCount=0; physics::StaticTriangleBvh tree; };
+    std::unordered_map<uint32_t, CachedTriangleBvh> triangleBvhs_;
     float accumulator_ = 0.0f;
 
     static bool finite(const Vec3& value) {
