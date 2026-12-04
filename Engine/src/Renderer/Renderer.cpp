@@ -1245,9 +1245,10 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
 
     auto previousBuffer = gpuBuffers_.find(objectId);
     if (previousBuffer != gpuBuffers_.end()) {
-        if (statistics_.gpuMemoryBytes >= static_cast<uint64_t>(previousBuffer->second.vertexCount) * sizeof(nova::Vertex)) {
-            // The full buffer memory is subtracted below from stored counts.
-        }
+        if (statistics_.gpuMemoryBytes >= previousBuffer->second.memoryBytes)
+            statistics_.gpuMemoryBytes -= previousBuffer->second.memoryBytes;
+        else
+            statistics_.gpuMemoryBytes = 0;
         releaseGPUBuffer(previousBuffer->second);
         gpuBuffers_.erase(previousBuffer);
     }
@@ -1342,12 +1343,11 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
     }
     buffer.valid = true;
 
+    buffer.memoryBytes = vertices.size() * sizeof(nova::Vertex) +
+            indices.size() * sizeof(uint32_t) +
+            edges.size() * sizeof(uint32_t);
     gpuBuffers_[objectId] = buffer;
-
-    statistics_.gpuMemoryBytes +=
-        vertices.size() * sizeof(nova::Vertex) +
-        indices.size() * sizeof(uint32_t) +
-        edges.size() * sizeof(uint32_t);
+    statistics_.gpuMemoryBytes += buffer.memoryBytes;
 
     return true;
 }
@@ -1447,6 +1447,10 @@ void Renderer::releaseMesh(uint32_t objectId) {
     auto found = gpuBuffers_.find(objectId);
     if (found == gpuBuffers_.end()) return;
 
+    if (statistics_.gpuMemoryBytes >= found->second.memoryBytes)
+        statistics_.gpuMemoryBytes -= found->second.memoryBytes;
+    else
+        statistics_.gpuMemoryBytes = 0;
     releaseGPUBuffer(found->second);
     gpuBuffers_.erase(found);
 }
