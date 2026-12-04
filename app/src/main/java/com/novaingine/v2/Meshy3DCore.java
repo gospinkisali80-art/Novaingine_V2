@@ -308,6 +308,48 @@ public final class Meshy3DCore {
         }
         revision++;
     }
+    /** Connects two non-adjacent selected vertices by splitting every shared polygon. */
+    public int connectSelectedVertices(){
+        if(selectedVertices.cardinality()<2)return 0;
+        ArrayList<Face> out=new ArrayList<>(faces.size()+2);
+        int splitCount=0;
+        for(Face face:faces){
+            int[] polygon=face.vertices;
+            int first=-1,second=-1,count=0;
+            for(int i=0;i<polygon.length;i++)if(selectedVertices.get(polygon[i])){
+                if(first<0)first=i;
+                else if(second<0)second=i;
+                count++;
+            }
+            if(count!=2||first<0||second<0
+                    ||(first+1)%polygon.length==second
+                    ||(second+1)%polygon.length==first){
+                out.add(face);
+                continue;
+            }
+            ArrayList<Integer> pathA=new ArrayList<>(),pathB=new ArrayList<>();
+            for(int i=first;;i=(i+1)%polygon.length){
+                pathA.add(polygon[i]);if(i==second)break;
+            }
+            for(int i=second;;i=(i+1)%polygon.length){
+                pathB.add(polygon[i]);if(i==first)break;
+            }
+            if(pathA.size()<3||pathB.size()<3){
+                out.add(face);
+                continue;
+            }
+            out.add(new Face(pathA.stream().mapToInt(Integer::intValue).toArray()));
+            out.add(new Face(pathB.stream().mapToInt(Integer::intValue).toArray()));
+            splitCount++;
+        }
+        if(splitCount>0){
+            faces.clear();faces.addAll(out);
+            faceUvs=null;islands.clear();selectedUvIsland=-1;
+            clearSelection();rebuildEdges();revision++;
+        }
+        return splitCount;
+    }
+
     public void markSelectedSeams(boolean clear){
         if(clear){for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){Edge e=edges.get(i);seams.remove(edgeKey(e.a,e.b));}}
         else for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){Edge e=edges.get(i);seams.add(edgeKey(e.a,e.b));}
@@ -1328,28 +1370,96 @@ public final class Meshy3DCore {
         }faces.clear();faces.addAll(out);clearSelection();rebuildEdges();revision++;
     }
     public void mergeSelectedByDistance(float threshold){
-        if(selectedVertices.cardinality()<2)return;
-        int[] map=new int[vertices.size()];for(int i=0;i<map.length;i++)map[i]=i;
-        for(int a=selectedVertices.nextSetBit(0);a>=0;a=selectedVertices.nextSetBit(a+1))
-            for(int b=selectedVertices.nextSetBit(a+1);b>=0;b=selectedVertices.nextSetBit(b+1)){
-                float[] p=vertices.get(a),q=vertices.get(b);
-                if(Math.hypot(Math.hypot(p[0]-q[0],p[1]-q[1]),p[2]-q[2])<=threshold)map[b]=a;
+        if(!Float.isFinite(threshold)||threshold<=0f||selectedVertices.cardinality()<2)return;
+        int vertexCount=vertices.size();
+        int[] parent=new int[vertexCount];
+        for(int i=0;i<vertexCount;i++)parent[i]=i;
+        float thresholdSquared=threshold*threshold;
+        HashMap<Long,ArrayList<Integer>> buckets=new HashMap<>();
+        for(int id=selectedVertices.nextSetBit(0);id>=0;id=selectedVertices.nextSetBit(id+1)){
+            float[] p=vertices.get(id);
+            int cx=(int)Math.floor(p[0]/threshold);
+            int cy=(int)Math.floor(p[1]/threshold);
+            int cz=(int)Math.floor(p[2]/threshold);
+            for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++)for(int dz=-1;dz<=1;dz++){
+                long key=mergeCellKey(cx+dx,cy+dy,cz+dz);
+                ArrayList<Integer> candidates=buckets.get(key);
+                if(candidates==null)continue;
+                for(int other:candidates){
+                    float[] q=vertices.get(other);
+                    float x=p[0]-q[0],y=p[1]-q[1],z=p[2]-q[2];
+                    if(x*x+y*y+z*z<=thresholdSquared)
+                        mergeUnion(parent,id,other);
+                }
             }
+            buckets.computeIfAbsent(mergeCellKey(cx,cy,cz),ignored->new ArrayList<>()).add(id);
+        }
+
+        int[] mapped=new int[vertexCount];
+        for(int i=0;i<vertexCount;i++)
+            mapped[i]=selectedVertices.get(i)?mergeFind(parent,i):i;
+        ArrayList<Face> mergedFaces=new ArrayList<>(faces.size());
         for(Face face:faces){
             ArrayList<Integer> ids=new ArrayList<>();
-            for(int id:face.vertices){int mapped=map[id];if(ids.isEmpty()||ids.get(ids.size()-1)!=mapped)ids.add(mapped);}
+            for(int id:face.vertices){
+                int value=mapped[id];
+                if(ids.isEmpty()||ids.get(ids.size()-1)!=value)ids.add(value);
+            }
             if(ids.size()>1&&ids.get(0).equals(ids.get(ids.size()-1)))ids.remove(ids.size()-1);
-            int[] result=new int[ids.size()];for(int i=0;i<result.length;i++)result[i]=ids.get(i);face.vertices=result;
+            LinkedHashSet<Integer> unique=new LinkedHashSet<>(ids);
+            if(unique.size()<3)continue;
+            int[] polygon=new int[unique.size()];
+            int k=0;for(int id:unique)polygon[k++]=id;
+            mergedFaces.add(new Face(polygon));
         }
-        faces.removeIf(face->face.vertices.length<3);
-        boolean[] used=new boolean[vertices.size()];for(Face face:faces)for(int id:face.vertices)used[id]=true;
-        int[] compact=new int[vertices.size()];Arrays.fill(compact,-1);ArrayList<float[]> kept=new ArrayList<>();ArrayList<Float> keptMask=new ArrayList<>();
-        for(int i=0;i<vertices.size();i++)if(used[i]){compact[i]=kept.size();kept.add(vertices.get(i));keptMask.add(i<sculptMask.length?sculptMask[i]:0f);}
-        for(Face face:faces)for(int i=0;i<face.vertices.length;i++)face.vertices[i]=compact[face.vertices[i]];
-        vertices.clear();vertices.addAll(kept);sculptMask=new float[keptMask.size()];for(int i=0;i<sculptMask.length;i++)sculptMask[i]=keptMask.get(i);faceUvs=null;islands.clear();clearSelection();rebuildEdges();revision++;
+
+        boolean[] used=new boolean[vertexCount];
+        for(Face face:mergedFaces)for(int id:face.vertices)used[id]=true;
+        int[] compact=new int[vertexCount];Arrays.fill(compact,-1);
+        ArrayList<float[]> kept=new ArrayList<>();
+        ArrayList<Float> keptMask=new ArrayList<>();
+        for(int i=0;i<vertexCount;i++)if(used[i]&&mapped[i]==i){
+            compact[i]=kept.size();kept.add(vertices.get(i).clone());
+            float mask=0f;
+            for(int selected=selectedVertices.nextSetBit(0);selected>=0;selected=selectedVertices.nextSetBit(selected+1))
+                if(mergeFind(parent,selected)==i&&selected<sculptMask.length)
+                    mask=Math.max(mask,sculptMask[selected]);
+            if(i<sculptMask.length)mask=Math.max(mask,sculptMask[i]);
+            keptMask.add(mask);
+        }
+        // Non-selected vertices can only be roots themselves; compact any root
+        // that survived as a face reference.
+        for(Face face:mergedFaces)for(int i=0;i<face.vertices.length;i++){
+            int root=face.vertices[i];
+            if(compact[root]<0){
+                compact[root]=kept.size();kept.add(vertices.get(root).clone());
+                keptMask.add(root<sculptMask.length?sculptMask[root]:0f);
+            }
+            face.vertices[i]=compact[root];
+        }
+        vertices.clear();vertices.addAll(kept);
+        faces.clear();faces.addAll(mergedFaces);
+        sculptMask=new float[keptMask.size()];
+        for(int i=0;i<sculptMask.length;i++)sculptMask[i]=keptMask.get(i);
+        faceUvs=null;islands.clear();selectedUvIsland=-1;
+        clearSelection();rebuildEdges();revision++;
     }
-    public float[][] copyVertices(){float[][] out=new float[vertices.size()][3];for(int i=0;i<out.length;i++)System.arraycopy(vertices.get(i),0,out[i],0,3);return out;}
-    public int[][] copyFaces(){int[][] out=new int[faces.size()][];for(int i=0;i<out.length;i++)out[i]=faces.get(i).vertices.clone();return out;}
+
+    private static long mergeCellKey(int x,int y,int z){
+        return ((long)x*73856093L)^((long)y*19349663L)^((long)z*83492791L);
+    }
+    private static int mergeFind(int[] parent,int id){
+        int root=id;
+        while(parent[root]!=root)root=parent[root];
+        while(parent[id]!=id){int next=parent[id];parent[id]=root;id=next;}
+        return root;
+    }
+    private static void mergeUnion(int[] parent,int a,int b){
+        int ra=mergeFind(parent,a),rb=mergeFind(parent,b);
+        if(ra==rb)return;
+        if(ra<rb)parent[rb]=ra;else parent[ra]=rb;
+    }
+
     public void setFaceUvs(float[][][] uvs){
         if(uvs==null){faceUvs=null;islands.clear();selectedUvIsland=-1;revision++;return;}
         if(uvs.length!=faces.size())throw new IllegalArgumentException("UV face count must match mesh face count");
