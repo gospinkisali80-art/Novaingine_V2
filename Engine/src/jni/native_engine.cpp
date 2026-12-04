@@ -1380,7 +1380,9 @@ Java_com_novaingine_v2_NativeBridge_nativeSetSelectedCollider(
     nova::SceneObject* selected = gScene.selected();
     if (!gInitialized || selected == nullptr || colliderType < 0 || colliderType > 3)
         return JNI_FALSE;
-    if (colliderType == 3 && gCustomMeshes.find(selected->id) == gCustomMeshes.end())
+    if (colliderType == 3 &&
+        (selected->isStatic == false ||
+         gCustomMeshes.find(selected->id) == gCustomMeshes.end()))
         return JNI_FALSE;
     return gRigidBodyWorld.setCollider(selected->id,
             static_cast<nova::physics::ColliderType>(colliderType),
