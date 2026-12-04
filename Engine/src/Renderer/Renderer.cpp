@@ -1659,10 +1659,6 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
     materialTextures_[objectId] = gpu;
     return true;
 }
-    statistics_.gpuMemoryBytes += gpu.memoryBytes;
-    materialTextures_[objectId] = gpu;
-    return true;
-}
 
 void Renderer::releaseMaterialTextures(uint32_t objectId) {
     auto found = materialTextures_.find(objectId);
