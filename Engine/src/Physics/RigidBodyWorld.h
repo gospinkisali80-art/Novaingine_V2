@@ -254,7 +254,7 @@ private:
         const float radiusScale = std::max(std::fabs(object.transform.scale.x),
                                            std::fabs(object.transform.scale.z));
         const float halfHeight = collider.halfHeight * std::fabs(object.transform.scale.y);
-        const Vec3 axis = rotatePoint(Vec3(0.0f, halfHeight, 0.0f), object.transform.rotation);
+        const Vec3 axis = rotate(Vec3(0.0f, halfHeight, 0.0f), object.transform.rotation);
         return {object.transform.position - axis, object.transform.position + axis,
                 collider.radius * radiusScale};
     }
@@ -265,9 +265,9 @@ private:
         if (ca.type == physics::ColliderType::Sphere && cb.type == physics::ColliderType::Sphere)
             return physics::sphereSphere(sphereFor(a, ca), sphereFor(b, cb));
         if (ca.type == physics::ColliderType::Sphere && cb.type == physics::ColliderType::Box)
-            return physics::sphereAabb(sphereFor(a, ca), collisionBounds(boundsFor(b)));
+            return physics::sphereAabb(sphereFor(a, ca), collisionBounds(worldBounds(b)));
         if (ca.type == physics::ColliderType::Box && cb.type == physics::ColliderType::Sphere) {
-            physics::Contact hit = physics::sphereAabb(sphereFor(b, cb), collisionBounds(boundsFor(a)));
+            physics::Contact hit = physics::sphereAabb(sphereFor(b, cb), collisionBounds(worldBounds(a)));
             hit.normal = hit.normal * -1.0f;
             return hit;
         }
@@ -280,7 +280,7 @@ private:
         }
         Vec3 normal;
         float penetration = 0.0f;
-        if (!contact(boundsFor(a), boundsFor(b), normal, penetration)) return {};
+        if (!contact(worldBounds(a), worldBounds(b), normal, penetration)) return {};
         return {normal, (a.transform.position + b.transform.position) * 0.5f,
                 penetration, true};
     }
