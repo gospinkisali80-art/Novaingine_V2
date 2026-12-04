@@ -31,6 +31,10 @@
 #include "../Geometry/SculptMesh.h"
 #include <memory>
 #include "../VisualScripting/VisualScriptRuntime.h"
+#include "../Core/Engine.h"
+#include "../Core/NativeTypeRegistration.h"
+#include "../Renderer/RendererSubsystem.h"
+#include "../Scene/SceneCompatibilitySubsystem.h"
 #define CGLTF_IMPLEMENTATION
 #include "../ThirdParty/cgltf.h"
 
@@ -44,6 +48,38 @@ std::mutex engineMutex;
 Renderer gRenderer;
 nova::Scene gScene;
 std::unordered_map<uint32_t, nova::Mesh> gCustomMeshes;
+nova::core::Engine gCoreEngine;
+bool gRendererSubsystemRegistered = false;
+bool gSceneCompatibilityRegistered = false;
+
+bool initializeCoreEngine() {
+    try {
+        nova::core::registerNovaEngineTypes(gCoreEngine.reflection());
+        if (!gRendererSubsystemRegistered) {
+            if (!gCoreEngine.registerSubsystem(
+                    std::make_unique<nova::core::RendererSubsystem>(gRenderer))) {
+                NOVA_LOG("Could not register Renderer subsystem");
+                return false;
+            }
+            gRendererSubsystemRegistered = true;
+        }
+        if (!gSceneCompatibilityRegistered) {
+            if (!gCoreEngine.registerSubsystem(
+                    std::make_unique<nova::core::SceneCompatibilitySubsystem>(gScene, gCustomMeshes))) {
+                NOVA_LOG("Could not register legacy Scene compatibility subsystem");
+                return false;
+            }
+            gSceneCompatibilityRegistered = true;
+        }
+        return gCoreEngine.initialize(2);
+    } catch (const std::exception& error) {
+        NOVA_LOG("Core engine initialization exception: %s", error.what());
+        return false;
+    } catch (...) {
+        NOVA_LOG("Core engine initialization failed with an unknown exception");
+        return false;
+    }
+}
 std::unordered_map<uint32_t, std::vector<float>> gSculptMasks;
 std::unique_ptr<nova::SculptMesh> gSculptMesh;
 uint32_t gSculptMeshId = 0;
@@ -1149,8 +1185,8 @@ Java_com_novaingine_v2_NativeBridge_nativeInit(
 
     nova::SceneFactory::buildDefaultScene(gScene);
 
-    if (!gRenderer.initialize()) {
-        NOVA_LOG("Renderer initialization failed");
+    if (!initializeCoreEngine()) {
+        NOVA_LOG("Core engine or renderer subsystem initialization failed");
         gInitialized = false;
         return;
     }
@@ -1241,6 +1277,13 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
                 gSculptMeshDirty.store(false,std::memory_order_release);
             }
         }
+    }
+
+    // Synchronize the legacy editor scene into the engine-owned ECS and
+    // update registered subsystems before the existing renderer consumes it.
+    if (!gCoreEngine.update(dt)) {
+        NOVA_LOG("Core engine subsystem update failed");
+        return;
     }
 
     gRenderer.beginFrame();
