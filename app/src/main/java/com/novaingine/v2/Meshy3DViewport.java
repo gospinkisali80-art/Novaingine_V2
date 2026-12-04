@@ -1505,6 +1505,8 @@ public final class Meshy3DViewport extends View {
     private float currentStrokePressure=1f;
     private float smoothedStrokePressure=1f;
     private boolean sculptStrokeChanged;
+    private boolean sculptStrokeGeometryChanged;
+    private boolean sculptStrokeMaskChanged;
     private int[][] strokeAdjacency;
     private boolean moved;
     private float downX, downY;
@@ -2763,9 +2765,9 @@ public final class Meshy3DViewport extends View {
         Meshy3DObjectScene.Object3D active=objectScene.getActiveObject();
         if(active==null||active.mesh==null)throw new IllegalStateException("Select a mesh object before voxel remeshing.");
         Meshy3DSculptRemesher.Result result=Meshy3DSculptRemesher.remesh(
-                active.mesh.copyVertices(),active.mesh.copyFaces(),resolution);
+                active.mesh.copyVertices(),active.mesh.copyFaces(),active.mesh.getSculptMask(),resolution);
         active.mesh.replaceGeometry(result.vertices,result.faces);
-        active.mesh.setSculptMask(new float[result.vertices.length]);
+        active.mesh.setSculptMask(result.mask);
         document=active.mesh;
         syncViewportFromCore();
         objectSceneActiveId=active.id;
@@ -3040,10 +3042,15 @@ public final class Meshy3DViewport extends View {
             float[] average=needsNeighborAverage?neighborAverage[i]:null;
             int neighborCount=strokeAdjacency[i].length;
             boolean boundary=boundaryVertices!=null&&boundaryVertices[i];
-            Meshy3DSculptBrushKernel.apply(sculptBrush,v,normal,average,neighborCount,
+            boolean changed=Meshy3DSculptBrushKernel.apply(sculptBrush,v,normal,average,neighborCount,
                     strokePlanePoint,strokePlaneNormal,dragWorld,towardCenterWorld,radialWorld,
                     dx,dy,distance,brushPx,worldRadius,dragX,dragY,brushAmount,
                     effectiveInfluence,sign,boundary,vertexMask,i);
+            if(changed){
+                sculptStrokeChanged=true;
+                if(sculptBrush==7||sculptBrush==11)sculptStrokeMaskChanged=true;
+                else sculptStrokeGeometryChanged=true;
+            }
         }
         // Transform the evaluated world-space deformation back into the active
         // mesh's local coordinates. This keeps GLB objects with rotation, scale,
@@ -3101,6 +3108,8 @@ public final class Meshy3DViewport extends View {
                     if(onSculptStrokeStart!=null)onSculptStrokeStart.run();
                     strokeActive=true;
                     sculptStrokeChanged=false;
+                    sculptStrokeGeometryChanged=false;
+                    sculptStrokeMaskChanged=false;
                     smoothedStrokePressure=smoothSculptPressure(event.getPressure());
                     strokeX=previousStrokeX=event.getX();
                     strokeY=previousStrokeY=event.getY();
@@ -3269,7 +3278,7 @@ public final class Meshy3DViewport extends View {
                 }
                 if(polyBuildMode){if(!moved)addPolyBuildPoint(event.getX(),event.getY());performClick();return true;}
                 if(sculpting){
-                    if(dynamicTopologyEnabled && sculptStrokeChanged) {
+                    if(dynamicTopologyEnabled && sculptStrokeGeometryChanged) {
                         try { voxelRemeshActiveMesh(dynamicTopologyResolution); }
                         catch(IllegalArgumentException | IllegalStateException remeshError) {
                             android.util.Log.w("Meshy3D","Dynamic topology remesh skipped: "+remeshError.getMessage());
@@ -3277,6 +3286,8 @@ public final class Meshy3DViewport extends View {
                         }
                     } else syncCoreFromViewport();
                     sculptStrokeChanged=false;
+                    sculptStrokeGeometryChanged=false;
+                    sculptStrokeMaskChanged=false;
                 }
                 if(!moved && !sculpting){
                     float radius=Math.max(13*d,Math.min(22*d,getHeight()*.16f));
@@ -3297,6 +3308,9 @@ public final class Meshy3DViewport extends View {
                 lastPinchDistance=0; performClick(); return true;
             case MotionEvent.ACTION_CANCEL:
                 if(sculpting && strokeActive)syncCoreFromViewport();
+                sculptStrokeChanged=false;
+                sculptStrokeGeometryChanged=false;
+                sculptStrokeMaskChanged=false;
                 knifeStrokeActive=false;
                 strokeActive=false; lastPinchDistance=0;
                 objectSurfaceDragPending=false;objectSurfaceDragging=false;
