@@ -282,7 +282,10 @@ public:
         return true;
     }
 
-    bool buildRenderScene(World& world, nova::Scene& output) const {
+    bool buildRenderScene(
+        World& world,
+        const std::unordered_map<std::uint32_t, nova::Mesh>& resources,
+        nova::Scene& output) const {
         struct OrderedObject {
             std::size_t order;
             nova::SceneObject object;
@@ -295,7 +298,9 @@ public:
             if (entities_.find(link.legacyId) == entities_.end()) return;
             const TransformComponent* transform = world.get<TransformComponent>(entity);
             const MaterialComponent* material = world.get<MaterialComponent>(entity);
-            if (!transform || !material) return;
+            const MeshComponent* mesh = world.get<MeshComponent>(entity);
+            if (!transform || !material || !mesh) return;
+            if (mesh->customGeometry && !resolveMesh(entity, world, resources)) return;
 
             nova::SceneObject object;
             object.id = link.legacyId;
