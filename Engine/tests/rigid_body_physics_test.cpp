@@ -43,8 +43,8 @@ int main() {
     physics.step(scene, 1.0f / 60.0f);
     assert(box->transform.position.x > oldX);
 
-    assert(physics.setCollider(boxId, physics::ColliderType::Sphere, 0.45f));
-    assert(!physics.setCollider(boxId, physics::ColliderType::Capsule, -0.1f, 0.8f));
+    assert(physics.setCollider(boxId, nova::physics::ColliderType::Sphere, 0.45f));
+    assert(!physics.setCollider(boxId, nova::physics::ColliderType::Capsule, -0.1f, 0.8f));
     assert(physics.setAngularVelocity(boxId, Vec3(0.0f, 1.0f, 0.0f)));
     const float oldRotationY = box->transform.rotation.y;
     physics.step(scene, 1.0f / 60.0f);
