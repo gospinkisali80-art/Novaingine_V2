@@ -760,6 +760,63 @@ private:
             }
         }
 
+        // Swept dynamic-vs-dynamic sphere proxies prevent two fast bodies
+        // crossing one another between discrete broadphase samples.
+        for (size_t i = 0; i < dynamicObjects.size(); ++i) {
+            SceneObject& a = *dynamicObjects[i];
+            const auto previousA = previousPositions.find(a.id);
+            if (previousA == previousPositions.end()) continue;
+            const Collider colliderA = colliderFor(a.id);
+            const Vec3 scaleA(std::fabs(a.transform.scale.x),
+                              std::fabs(a.transform.scale.y),
+                              std::fabs(a.transform.scale.z));
+            float radiusA = colliderA.radius * std::max(scaleA.x, std::max(scaleA.y, scaleA.z));
+            if (colliderA.type == physics::ColliderType::Capsule)
+                radiusA += colliderA.halfHeight * scaleA.y;
+            else if (colliderA.type == physics::ColliderType::Box)
+                radiusA = length(Vec3(scaleA.x*0.5f, scaleA.y*0.5f, scaleA.z*0.5f));
+            radiusA = std::max(radiusA, 0.01f);
+            for (size_t j = i + 1; j < dynamicObjects.size(); ++j) {
+                SceneObject& b = *dynamicObjects[j];
+                const auto previousB = previousPositions.find(b.id);
+                if (previousB == previousPositions.end()) continue;
+                const Collider colliderB = colliderFor(b.id);
+                const Vec3 scaleB(std::fabs(b.transform.scale.x),
+                                  std::fabs(b.transform.scale.y),
+                                  std::fabs(b.transform.scale.z));
+                float radiusB = colliderB.radius * std::max(scaleB.x, std::max(scaleB.y, scaleB.z));
+                if (colliderB.type == physics::ColliderType::Capsule)
+                    radiusB += colliderB.halfHeight * scaleB.y;
+                else if (colliderB.type == physics::ColliderType::Box)
+                    radiusB = length(Vec3(scaleB.x*0.5f, scaleB.y*0.5f, scaleB.z*0.5f));
+                radiusB = std::max(radiusB, 0.01f);
+                const auto hit = physics::sweptSphereSphere(
+                        physics::Sphere{previousA->second, radiusA}, a.transform.position,
+                        physics::Sphere{previousB->second, radiusB}, b.transform.position);
+                if (!hit.hit) continue;
+                const Vec3 endA = a.transform.position;
+                const Vec3 endB = b.transform.position;
+                const float time = std::max(0.0f, hit.time - 0.0005f);
+                a.transform.position = previousA->second + (endA-previousA->second)*time;
+                b.transform.position = previousB->second + (endB-previousB->second)*time;
+                BodyState& bodyA = bodies_[a.id];
+                BodyState& bodyB = bodies_[b.id];
+                const float invA = 1.0f / bodyA.mass;
+                const float invB = 1.0f / bodyB.mass;
+                const float invSum = invA + invB;
+                const float normalSpeed = dot(bodyA.velocity-bodyB.velocity, hit.normal);
+                if (normalSpeed < 0.0f && invSum > 0.0f) {
+                    const float restitution = std::min(bodyA.restitution, bodyB.restitution);
+                    const float impulseMagnitude = -(1.0f+restitution)*normalSpeed/invSum;
+                    const Vec3 impulse = hit.normal * impulseMagnitude;
+                    bodyA.velocity = bodyA.velocity + impulse*invA;
+                    bodyB.velocity = bodyB.velocity - impulse*invB;
+                }
+                const float separation = 0.001f;
+                a.transform.position = a.transform.position - hit.normal*(separation*invA/invSum);
+                b.transform.position = b.transform.position + hit.normal*(separation*invB/invSum);
+            }
+        }
         for (int iteration = 0; iteration < SOLVER_ITERATIONS; ++iteration) {
             for (SceneObject* dynamicObject : dynamicObjects) {
                 BodyState& body = bodies_[dynamicObject->id];
