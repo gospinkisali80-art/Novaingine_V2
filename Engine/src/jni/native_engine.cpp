@@ -22,6 +22,7 @@
 #include "../Scene/Scene.h"
 #include "../Scene/SceneFactory.h"
 #include "../Renderer/Renderer.h"
+#include "../Renderer/MeshLodGenerator.h"
 #include "../Physics/PhysicsWorld.h"
 #include "../Physics/RigidBodyWorld.h"
 #include "../Geometry/Mesh.h"
@@ -2368,6 +2369,42 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                 continue;
             }
             gCustomMeshes[id] = mesh;
+
+            // Static, non-deforming imports get two simplified render LODs.
+            // Skeleton and morph assets remain at full detail until their
+            // deformed vertex streams have matching LOD data.
+            const nova::gltf::PrimitiveRuntime& importedPrimitive =
+                    gltfRuntime->primitives.back();
+            if (gltfRuntime->animations.empty() &&
+                importedPrimitive.skinIndex < 0 &&
+                importedPrimitive.morphTargets.empty()) {
+                const nova::Bounds& bounds = mesh.getBounds();
+                const nova::Vec3 extent = bounds.extent();
+                const float longestAxis = std::max(extent.x,
+                        std::max(extent.y, extent.z)) * 2.0f;
+                if (longestAxis > 1.0e-4f) {
+                    std::vector<MeshLodLevel> levels;
+                    levels.push_back(MeshLodLevel{0.0f, mesh});
+                    nova::Mesh medium = nova::rendering::generateVertexClusterLod(
+                            mesh, longestAxis * 0.018f);
+                    if (medium.isValid() &&
+                        medium.vertexCount() < mesh.vertexCount() * 9 / 10 &&
+                        medium.triangleCount() < mesh.triangleCount()) {
+                        levels.push_back(MeshLodLevel{18.0f, std::move(medium)});
+                    }
+                    const nova::Mesh& mediumSource = levels.size() > 1
+                            ? levels.back().mesh : mesh;
+                    nova::Mesh coarse = nova::rendering::generateVertexClusterLod(
+                            mesh, longestAxis * 0.045f);
+                    if (coarse.isValid() &&
+                        coarse.vertexCount() < mediumSource.vertexCount() * 9 / 10 &&
+                        coarse.triangleCount() < mediumSource.triangleCount()) {
+                        levels.push_back(MeshLodLevel{36.0f, std::move(coarse)});
+                    }
+                    if (levels.size() > 1) gRenderer.setMeshLODs(id, levels);
+                }
+            }
+
             object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
             object->material.roughness=roughness;
             object->material.metallic=metallic;
