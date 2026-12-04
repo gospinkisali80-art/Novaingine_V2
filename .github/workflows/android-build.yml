@@ -8,7 +8,7 @@ on:
       - main
       - master
       - integration/chatgpt-bridge-foundation
-      - integration/chatgpt-bridge-foundation
+      - meshynova-integration-upgrade
 
 permissions:
   contents: read
