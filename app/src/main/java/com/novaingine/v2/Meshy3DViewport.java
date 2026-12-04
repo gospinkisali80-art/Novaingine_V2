@@ -1492,27 +1492,35 @@ public final class Meshy3DViewport extends View {
         final float cx=width*0.5f, cy=height*0.49f;
         final float unit=Math.min(width,height)*0.235f*zoom;
 
-        // Perspective floor grid with Blender-like red X and green Y ground axes.
+        // Extended Blender-style modelling grid: 240 x 240 world units.
+        // Adaptive spacing keeps the grid legible at both overview and close-up zoom.
         if (showFloorGrid) {
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1f);
-        for(int i=-12;i<=12;i++){
-            int grid=i==0?0xFF6B747D:0xFF3B424A;
-            paint.setColor(grid);
-            float[] a=project(i*0.5f,-1.12f,-6,cx,cy,unit);
-            float[] b=project(i*0.5f,-1.12f,6,cx,cy,unit);
-            canvas.drawLine(a[0],a[1],b[0],b[1],paint);
-            float[] c=project(-6,-1.12f,i*0.5f,cx,cy,unit);
-            float[] d=project(6,-1.12f,i*0.5f,cx,cy,unit);
-            canvas.drawLine(c[0],c[1],d[0],d[1],paint);
-        }
-        paint.setStrokeWidth(2.0f);
-        paint.setColor(0xFFB34E50);
-        float[] x1=project(-6,-1.115f,0,cx,cy,unit), x2=project(6,-1.115f,0,cx,cy,unit);
-        canvas.drawLine(x1[0],x1[1],x2[0],x2[1],paint);
-        paint.setColor(0xFF55A879);
-        float[] y1=project(0,-1.11f,-6,cx,cy,unit), y2=project(0,-1.11f,6,cx,cy,unit);
-        canvas.drawLine(y1[0],y1[1],y2[0],y2[1],paint);
+            final float gridHalfExtent = 120.0f;
+            final float gridStep = zoom < 0.38f ? 2.0f : (zoom > 2.15f ? 0.5f : 1.0f);
+            final int gridSteps = Math.round(gridHalfExtent / gridStep);
+            final float gridPlaneY = -1.12f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(0.65f, 0.85f * getResources().getDisplayMetrics().density));
+            for (int i = -gridSteps; i <= gridSteps; i++) {
+                final float coordinate = i * gridStep;
+                final boolean major = Math.abs(Math.round(coordinate)) % 10 == 0;
+                paint.setColor(major ? 0xFF59636E : 0xFF343C45);
+                float[] a = project(coordinate, gridPlaneY, -gridHalfExtent, cx, cy, unit);
+                float[] b = project(coordinate, gridPlaneY, gridHalfExtent, cx, cy, unit);
+                canvas.drawLine(a[0], a[1], b[0], b[1], paint);
+                float[] c = project(-gridHalfExtent, gridPlaneY, coordinate, cx, cy, unit);
+                float[] d = project(gridHalfExtent, gridPlaneY, coordinate, cx, cy, unit);
+                canvas.drawLine(c[0], c[1], d[0], d[1], paint);
+            }
+            paint.setStrokeWidth(2.2f * getResources().getDisplayMetrics().density);
+            paint.setColor(0xFFB34E50);
+            float[] x1 = project(-gridHalfExtent, gridPlaneY - 0.005f, 0, cx, cy, unit);
+            float[] x2 = project(gridHalfExtent, gridPlaneY - 0.005f, 0, cx, cy, unit);
+            canvas.drawLine(x1[0], x1[1], x2[0], x2[1], paint);
+            paint.setColor(0xFF55A879);
+            float[] y1 = project(0, gridPlaneY - 0.006f, -gridHalfExtent, cx, cy, unit);
+            float[] y2 = project(0, gridPlaneY - 0.006f, gridHalfExtent, cx, cy, unit);
+            canvas.drawLine(y1[0], y1[1], y2[0], y2[1], paint);
         }
 
         RenderData renderData=buildRenderData();
