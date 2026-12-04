@@ -805,7 +805,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
     }
 
     if (!gPaused) {
-        if (gPlayMode) gRigidBodyWorld.step(gScene, dt);
+        if (gPlayMode) gRigidBodyWorld.step(gScene, gCustomMeshes, dt);
         updateGltfAnimationRuntime(dt, gPlayMode);
     }
     if(gSculptMaskDirty.load(std::memory_order_acquire)) {
@@ -1213,6 +1213,20 @@ Java_com_novaingine_v2_NativeBridge_nativeSetSelectedStatic(
     selected->isStatic = isStatic == JNI_TRUE;
     if (selected->isStatic) gRigidBodyWorld.removeBody(selected->id);
     return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetSelectedCollider(
+    JNIEnv*, jclass, jint colliderType, jfloat radius, jfloat halfHeight
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    nova::SceneObject* selected = gScene.selected();
+    if (!gInitialized || selected == nullptr || colliderType < 0 || colliderType > 3)
+        return JNI_FALSE;
+    return gRigidBodyWorld.setCollider(selected->id,
+            static_cast<nova::physics::ColliderType>(colliderType),
+            static_cast<float>(radius), static_cast<float>(halfHeight))
+            ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
