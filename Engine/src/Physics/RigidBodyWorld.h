@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,6 +37,10 @@ public:
     void reset() {
         bodies_.clear();
         accumulator_ = 0.0f;
+    }
+
+    void removeBody(uint32_t objectId) {
+        bodies_.erase(objectId);
     }
 
     bool setBodyProperties(uint32_t objectId, float mass,
@@ -167,13 +172,6 @@ private:
             normal = Vec3(0, 0, centerA.z >= centerB.z ? 1.0f : -1.0f);
         }
         return true;
-    }
-
-    static void resolve(SceneObject& a, BodyState& bodyA,
-                        SceneObject* b, BodyState* bodyB) {
-        const Aabb boundsA = worldBounds(a);
-        const Aabb boundsB = b ? worldBounds(*b) : worldBounds(*static_cast<SceneObject*>(nullptr));
-        (void)boundsB;
     }
 
     static void solvePair(SceneObject& a, BodyState& bodyA,
