@@ -283,6 +283,175 @@ struct AssetRuntime {
     bool playing=false;
 };
 
+
+struct AssetValidation {
+    bool valid = true;
+    std::string message = "OK";
+    size_t nodeCount = 0;
+    size_t skinCount = 0;
+    size_t jointCount = 0;
+    size_t primitiveCount = 0;
+    size_t animationCount = 0;
+};
+
+inline AssetValidation validateAssetRuntime(const AssetRuntime& asset) {
+    AssetValidation result;
+    result.nodeCount = asset.nodes.size();
+    result.skinCount = asset.skins.size();
+    result.primitiveCount = asset.primitives.size();
+    result.animationCount = asset.animations.size();
+    auto fail = [&](const char* message) {
+        result.valid = false;
+        result.message = message;
+    };
+
+    if (asset.nodes.size() != asset.bindPose.size()) {
+        fail("node hierarchy does not match bind pose");
+        return result;
+    }
+    std::vector<uint8_t> state(asset.nodes.size(), 0);
+    auto visit = [&](auto&& self, size_t index) -> bool {
+        if (state[index] == 2) return true;
+        if (state[index] == 1) return false;
+        state[index] = 1;
+        const int parent = asset.nodes[index].parent;
+        if (parent >= 0) {
+            if (static_cast<size_t>(parent) >= asset.nodes.size() ||
+                !self(self, static_cast<size_t>(parent))) return false;
+        }
+        state[index] = 2;
+        return true;
+    };
+    for (size_t i = 0; i < asset.nodes.size(); ++i) {
+        if (!visit(visit, i)) {
+            fail("node hierarchy contains an invalid parent or cycle");
+            return result;
+        }
+    }
+    for (const Skin& skin : asset.skins) {
+        if (!skin.inverseBindMatrices.empty() &&
+            skin.inverseBindMatrices.size() != skin.jointNodes.size()) {
+            fail("skin inverse-bind matrix count does not match joint count");
+            return result;
+        }
+        result.jointCount += skin.jointNodes.size();
+        for (int joint : skin.jointNodes) {
+            if (joint < 0 || static_cast<size_t>(joint) >= asset.nodes.size()) {
+                fail("skin references an invalid joint node");
+                return result;
+            }
+        }
+    }
+    for (const PrimitiveRuntime& primitive : asset.primitives) {
+        if (!primitive.baseMesh.isValid()) {
+            fail("animated primitive has invalid base mesh data");
+            return result;
+        }
+        const size_t vertexCount = primitive.baseMesh.vertexCount();
+        if (primitive.nodeIndex < -1 ||
+            (primitive.nodeIndex >= 0 &&
+             static_cast<size_t>(primitive.nodeIndex) >= asset.nodes.size())) {
+            fail("primitive references an invalid node");
+            return result;
+        }
+        if (primitive.skinIndex < -1 ||
+            (primitive.skinIndex >= 0 &&
+             static_cast<size_t>(primitive.skinIndex) >= asset.skins.size())) {
+            fail("primitive references an invalid skin");
+            return result;
+        }
+        if (!primitive.sourcePositions.empty() &&
+            primitive.sourcePositions.size() != vertexCount) {
+            fail("source position count does not match primitive vertices");
+            return result;
+        }
+        if (!primitive.sourceNormals.empty() &&
+            primitive.sourceNormals.size() != vertexCount) {
+            fail("source normal count does not match primitive vertices");
+            return result;
+        }
+        if (!primitive.influences.empty() &&
+            primitive.influences.size() != vertexCount) {
+            fail("joint influence count does not match primitive vertices");
+            return result;
+        }
+        if (primitive.defaultMorphWeights.size() > primitive.morphTargets.size()) {
+            fail("default morph weight count exceeds available targets");
+            return result;
+        }
+        for (const MorphTarget& target : primitive.morphTargets) {
+            if ((!target.positionDeltas.empty() &&
+                 target.positionDeltas.size() != vertexCount) ||
+                (!target.normalDeltas.empty() &&
+                 target.normalDeltas.size() != vertexCount)) {
+                fail("morph target vertex count does not match primitive");
+                return result;
+            }
+        }
+        for (const JointInfluence& influence : primitive.influences) {
+            for (size_t slot = 0; slot < influence.weights.size(); ++slot) {
+                if (!std::isfinite(influence.weights[slot]) ||
+                    influence.weights[slot] < 0.0f) {
+                    fail("joint influence contains an invalid weight");
+                    return result;
+                }
+                if (influence.weights[slot] > 0.0f && primitive.skinIndex >= 0) {
+                    const Skin& skin = asset.skins[static_cast<size_t>(primitive.skinIndex)];
+                    if (influence.joints[slot] >= skin.jointNodes.size()) {
+                        fail("joint influence index exceeds skin joint count");
+                        return result;
+                    }
+                }
+            }
+        }
+    }
+    for (const AnimationClip& clip : asset.animations) {
+        for (const AnimationSampler& sampler : clip.samplers) {
+            if (sampler.components == 0 || sampler.times.empty()) {
+                fail("animation sampler has no keys or components");
+                return result;
+            }
+            for (size_t i = 0; i < sampler.times.size(); ++i) {
+                if (!std::isfinite(sampler.times[i]) ||
+                    (i > 0 && sampler.times[i] <= sampler.times[i - 1])) {
+                    fail("animation key times must be finite and strictly increasing");
+                    return result;
+                }
+            }
+            const size_t interpolationFactor = sampler.interpolation == 2 ? 3u : 1u;
+            const size_t expected = sampler.times.size() *
+                    sampler.components * interpolationFactor;
+            if (sampler.values.size() != expected) {
+                fail("animation sampler output size is inconsistent with its keys");
+                return result;
+            }
+        }
+        for (const AnimationChannel& channel : clip.channels) {
+            if (channel.sampler >= clip.samplers.size() ||
+                channel.node >= asset.nodes.size() ||
+                channel.path < 1 || channel.path > 4) {
+                fail("animation channel references an invalid sampler, node or path");
+                return result;
+            }
+            const size_t components = clip.samplers[channel.sampler].components;
+            if ((channel.path == 1 || channel.path == 3) && components != 3) {
+                fail("translation and scale channels require three components");
+                return result;
+            }
+            if (channel.path == 2 && components != 4) {
+                fail("rotation channels require four quaternion components");
+                return result;
+            }
+        }
+    }
+    if (asset.activeAnimation >= asset.animations.size() &&
+        !asset.animations.empty()) {
+        fail("active animation index is out of range");
+        return result;
+    }
+    return result;
+}
+
 inline void resetNodePose(std::vector<NodePose>& destination,const std::vector<NodePose>& bindPose) {
     destination=bindPose;
 }
