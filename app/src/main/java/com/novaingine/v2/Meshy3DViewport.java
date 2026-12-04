@@ -2681,7 +2681,10 @@ public final class Meshy3DViewport extends View {
         float unit=Math.max(1,Math.min(getWidth(),getHeight())*.235f*zoom);
         float brushPx=Math.max(4f,Math.min(getWidth(),getHeight())*sculptRadius*.55f);
         float worldRadius=brushPx/unit;
-        float amount=sculptStrength*sculptPressure*Math.max(.05f,eventPressure)*worldRadius*.32f;
+        float pressureSample=Float.isFinite(eventPressure)&&eventPressure>0.05f
+                ?Math.min(1f,eventPressure):1f;
+        float effectiveStrength=sculptStrength*sculptPressure*pressureSample;
+        float amount=effectiveStrength*worldRadius*.32f;
         float[][] normals=calculateVertexNormals();
         java.util.ArrayList<java.util.HashSet<Integer>> neighbors=new java.util.ArrayList<>();
         for(int i=0;i<vertices.length;i++)neighbors.add(new java.util.HashSet<>());
@@ -2722,7 +2725,7 @@ public final class Meshy3DViewport extends View {
                 case 19: // Slide Relax: relax while preserving most normal displacement.
                 case 24: // Simplify: stronger local relaxation.
                     if(!adjacent.isEmpty()){
-                        float blend=(sculptBrush==24?.42f:sculptBrush==19?.18f:.30f)*weight*sculptStrength;
+                        float blend=(sculptBrush==24?.42f:sculptBrush==19?.18f:.30f)*weight*effectiveStrength;
                         float ox=ax-v[0],oy=ay-v[1],oz=az-v[2];
                         if(sculptBrush==19){float dot=ox*nx+oy*ny+oz*nz;ox-=nx*dot;oy-=ny*dot;oz-=nz*dot;}
                         v[0]+=ox*blend;v[1]+=oy*blend;v[2]+=oz*blend;
@@ -2735,14 +2738,14 @@ public final class Meshy3DViewport extends View {
                 case 23: // Nudge: stroke-direction translation.
                     float factor=sculptBrush==14?.55f:sculptBrush==16?.65f:sculptBrush==23?.8f:1f;
                     if(sculptBrush==17){
-                        float angle=(dragX-dragY)*.003f*sculptStrength*weight;
+                        float angle=(dragX-dragY)*.003f*effectiveStrength*weight;
                         float ox=v[0]-strokePlanePoint[0],oy=v[1]-strokePlanePoint[1],oz=v[2]-strokePlanePoint[2];
                         float co=(float)Math.cos(angle),si=(float)Math.sin(angle);
                         v[0]=strokePlanePoint[0]+ox*co-oy*si;v[1]=strokePlanePoint[1]+ox*si+oy*co;
                     }else{
-                        v[0]+=dragWorld[0]*factor*weight*sculptStrength;
-                        v[1]+=dragWorld[1]*factor*weight*sculptStrength;
-                        v[2]+=dragWorld[2]*factor*weight*sculptStrength;
+                        v[0]+=dragWorld[0]*factor*weight*effectiveStrength;
+                        v[1]+=dragWorld[1]*factor*weight*effectiveStrength;
+                        v[2]+=dragWorld[2]*factor*weight*effectiveStrength;
                         if(sculptBrush==15){v[0]+=nx*strength*.9f;v[1]+=ny*strength*.9f;v[2]+=nz*strength*.9f;}
                         if(sculptBrush==16&& !adjacent.isEmpty()){v[0]+=(ax-v[0])*.08f*weight;v[1]+=(ay-v[1])*.08f*weight;v[2]+=(az-v[2])*.08f*weight;}
                     }break;
@@ -2755,7 +2758,7 @@ public final class Meshy3DViewport extends View {
                 case 9: // Scrape: only remove material above the plane.
                 case 20: // Multiplane scrape: stronger plane projection.
                     if(sculptBrush==5||planeDistance>0){
-                        float f=(sculptBrush==20?.85f:.55f)*weight*sculptStrength;
+                        float f=(sculptBrush==20?.85f:.55f)*weight*effectiveStrength;
                         v[0]-=strokePlaneNormal[0]*planeDistance*f;
                         v[1]-=strokePlaneNormal[1]*planeDistance*f;
                         v[2]-=strokePlaneNormal[2]*planeDistance*f;
@@ -2768,17 +2771,17 @@ public final class Meshy3DViewport extends View {
                     float pin=(1f-pinch)*strength*.35f;
                     v[0]+=(strokePlanePoint[0]-v[0])*pin;v[1]+=(strokePlanePoint[1]-v[1])*pin;v[2]+=(strokePlanePoint[2]-v[2])*pin;break;
                 case 7: // Mask.
-                    vertexMask[i]=Math.min(1f,mask+weight*sculptStrength*.75f);break;
+                    vertexMask[i]=Math.min(1f,mask+weight*effectiveStrength*.75f);break;
                 case 8: // Clay: build volume while gently flattening toward plane.
                     v[0]+=nx*strength*.78f*sign-strokePlaneNormal[0]*planeDistance*weight*.10f;
                     v[1]+=ny*strength*.78f*sign-strokePlaneNormal[1]*planeDistance*weight*.10f;
                     v[2]+=nz*strength*.78f*sign-strokePlaneNormal[2]*planeDistance*weight*.10f;break;
                 case 10: // Layer: fixed plane-height accumulation.
                     float layer=Math.max(-worldRadius*.45f,Math.min(worldRadius*.45f,planeDistance));
-                    float layerMove=(worldRadius*.18f-layer)*weight*sculptStrength*sign;
+                    float layerMove=(worldRadius*.18f-layer)*weight*effectiveStrength*sign;
                     v[0]+=nx*layerMove;v[1]+=ny*layerMove;v[2]+=nz*layerMove;break;
                 case 11: // Unmask.
-                    vertexMask[i]=Math.max(0,mask-weight*sculptStrength*.85f);break;
+                    vertexMask[i]=Math.max(0,mask-weight*effectiveStrength*.85f);break;
                 case 12: // Blob: rounded radial volume.
                     float blob=(float)Math.sqrt(Math.max(0,1-(distance/brushPx)*(distance/brushPx)));
                     v[0]+=nx*strength*blob*1.65f*sign;v[1]+=ny*strength*blob*1.65f*sign;v[2]+=nz*strength*blob*1.65f*sign;break;
