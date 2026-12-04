@@ -2584,6 +2584,31 @@ public final class Meshy3DViewport extends View {
         return vertices.length;
     }
 
+    private boolean dynamicTopologyEnabled;
+    private int dynamicTopologyResolution=36;
+
+    public void setDynamicTopologyEnabled(boolean enabled,int resolution) {
+        dynamicTopologyEnabled=enabled;
+        dynamicTopologyResolution=Math.max(20,Math.min(64,resolution));
+    }
+    public boolean isDynamicTopologyEnabled(){return dynamicTopologyEnabled;}
+
+    /** Rebuilds the active object's mesh as a closed voxel surface, preserving its object transform and material. */
+    public int voxelRemeshActiveMesh(int resolution) {
+        Meshy3DObjectScene.Object3D active=objectScene.getActiveObject();
+        if(active==null||active.mesh==null)throw new IllegalStateException("Select a mesh object before voxel remeshing.");
+        Meshy3DSculptRemesher.Result result=Meshy3DSculptRemesher.remesh(
+                active.mesh.copyVertices(),active.mesh.copyFaces(),resolution);
+        active.mesh.replaceGeometry(result.vertices,result.faces);
+        active.mesh.setSculptMask(new float[result.vertices.length]);
+        document=active.mesh;
+        syncViewportFromCore();
+        objectSceneActiveId=active.id;
+        meshVisible=true;
+        invalidate();
+        return result.vertices.length;
+    }
+
     public void setSculptStrokeMethod(int method){sculptStrokeMethod=Math.max(0,Math.min(2,method));}
 
     public void setSculptSettings(boolean enabled, int brush, float radius, float strength,
@@ -2818,6 +2843,13 @@ public final class Meshy3DViewport extends View {
                 }
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
+                // A second finger must never turn an active sculpt stroke into camera navigation.
+                if(sculpting && strokeActive) {
+                    syncCoreFromViewport();
+                    strokeActive=false;
+                    lastPinchDistance=0;
+                    return true;
+                }
                 lastPinchDistance=pointerDistance(event);
                 if(event.getPointerCount()>=2){
                     lastPinchCenterX=(event.getX(0)+event.getX(1))*.5f;
@@ -2938,7 +2970,15 @@ public final class Meshy3DViewport extends View {
                     return true;
                 }
                 if(polyBuildMode){if(!moved)addPolyBuildPoint(event.getX(),event.getY());performClick();return true;}
-                if(sculpting){syncCoreFromViewport();}
+                if(sculpting){
+                    if(dynamicTopologyEnabled && strokeActive) {
+                        try { voxelRemeshActiveMesh(dynamicTopologyResolution); }
+                        catch(IllegalArgumentException | IllegalStateException remeshError) {
+                            android.util.Log.w("Meshy3D","Dynamic topology remesh skipped: "+remeshError.getMessage());
+                            syncCoreFromViewport();
+                        }
+                    } else syncCoreFromViewport();
+                }
                 if(!moved && !sculpting){
                     float radius=Math.max(13*d,Math.min(22*d,getHeight()*.16f));
                     float gx=getWidth()-34*d, gy=Math.max(radius*.5f,Math.min(48*d,getHeight()*.22f));
@@ -2957,7 +2997,10 @@ public final class Meshy3DViewport extends View {
                 }
                 lastPinchDistance=0; performClick(); return true;
             case MotionEvent.ACTION_CANCEL:
-                strokeActive=false; lastPinchDistance=0; return true;
+                if(sculpting && strokeActive)syncCoreFromViewport();
+                strokeActive=false; lastPinchDistance=0;
+                objectSurfaceDragPending=false;objectSurfaceDragging=false;
+                return true;
         }
         return true;
     }
