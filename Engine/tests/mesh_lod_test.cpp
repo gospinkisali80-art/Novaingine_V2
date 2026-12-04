@@ -29,7 +29,7 @@ int main() {
     }
     assert(grid.isValid());
 
-    const Mesh lod = rendering::generateVertexClusterLod(grid, 0.16f);
+    const Mesh lod = rendering::generateVertexClusterLod(grid, 0.30f);
     assert(lod.isValid());
     assert(lod.vertexCount() < grid.vertexCount());
     assert(lod.triangleCount() < grid.triangleCount());
