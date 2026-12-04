@@ -197,9 +197,9 @@ public:
             const Vec3 a = transformPoint(object, vertices[ia].position);
             const Vec3 b = transformPoint(object, vertices[ib].position);
             const Vec3 c = transformPoint(object, vertices[ic].position);
-            const Vec3 ab = b - a, ac = c - a;
-            const float ny = ab.z * ac.x - ab.x * ac.z;
-            if (upwardFacing ? ny <= 1.0e-7f : ny >= -1.0e-7f) continue;
+            // Do not rely on triangle winding here. Blender exports can contain
+            // either winding; the topmost intersecting triangle is the floor and
+            // the bottommost is the underside/ceiling candidate.
             if (!pointInsideTriangleXZ(x, z, a, b, c)) continue;
 
             const float denominator = (b.z - c.z) * (a.x - c.x) +
