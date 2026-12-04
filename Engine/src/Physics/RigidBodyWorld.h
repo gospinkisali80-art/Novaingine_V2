@@ -272,9 +272,9 @@ private:
             return hit;
         }
         if (ca.type == physics::ColliderType::Capsule && cb.type == physics::ColliderType::Box)
-            return physics::capsuleAabb(capsuleFor(a, ca), collisionBounds(boundsFor(b)));
+            return physics::capsuleAabb(capsuleFor(a, ca), collisionBounds(worldBounds(b)));
         if (ca.type == physics::ColliderType::Box && cb.type == physics::ColliderType::Capsule) {
-            physics::Contact hit = physics::capsuleAabb(capsuleFor(b, cb), collisionBounds(boundsFor(a)));
+            physics::Contact hit = physics::capsuleAabb(capsuleFor(b, cb), collisionBounds(worldBounds(a)));
             hit.normal = hit.normal * -1.0f;
             return hit;
         }
@@ -339,7 +339,7 @@ private:
     }
 
     static Vec3 meshWorldPoint(const SceneObject& object, const Vec3& point) {
-        return rotatePoint(Vec3(point.x * object.transform.scale.x,
+        return rotate(Vec3(point.x * object.transform.scale.x,
                                 point.y * object.transform.scale.y,
                                 point.z * object.transform.scale.z),
                            object.transform.rotation) + object.transform.position;
@@ -391,9 +391,9 @@ private:
             bodyMinimum = sphere.center - Vec3(sphere.radius, sphere.radius, sphere.radius);
             bodyMaximum = sphere.center + Vec3(sphere.radius, sphere.radius, sphere.radius);
         }
-        if (bodyMaximum.x < meshBounds.min.x || bodyMinimum.x > meshBounds.max.x ||
-            bodyMaximum.y < meshBounds.min.y || bodyMinimum.y > meshBounds.max.y ||
-            bodyMaximum.z < meshBounds.min.z || bodyMinimum.z > meshBounds.max.z) return;
+        if (bodyMaximum.x < meshBounds.minimum.x || bodyMinimum.x > meshBounds.maximum.x ||
+            bodyMaximum.y < meshBounds.minimum.y || bodyMinimum.y > meshBounds.maximum.y ||
+            bodyMaximum.z < meshBounds.minimum.z || bodyMinimum.z > meshBounds.maximum.z) return;
 
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
             const uint32_t ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
@@ -423,9 +423,9 @@ private:
             BodyState& bodyA = bodies_[a->id];
             BodyState& bodyB = bodies_[b->id];
             const Vec3 anchorA = a->transform.position +
-                    rotatePoint(constraint.localAnchorA, a->transform.rotation);
+                    rotate(constraint.localAnchorA, a->transform.rotation);
             const Vec3 anchorB = b->transform.position +
-                    rotatePoint(constraint.localAnchorB, b->transform.rotation);
+                    rotate(constraint.localAnchorB, b->transform.rotation);
             const Vec3 delta = anchorB - anchorA;
             const float distance = length(delta);
             if (distance < 1.0e-6f) continue;
