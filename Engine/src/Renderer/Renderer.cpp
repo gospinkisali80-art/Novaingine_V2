@@ -390,8 +390,8 @@ void main() {
     vec3 result = ambient + direct;
     vec3 emissiveSample = uHasEmissiveMap == 1
             ? texture(uEmissiveMap, vUV).rgb : vec3(1.0);
-    vec3 emissive = pow(clamp(uEmissiveFactor * emissiveSample,
-                              vec3(0.0), vec3(1.0)), vec3(2.2));
+    vec3 emissive = uEmissiveFactor *
+            pow(clamp(emissiveSample, vec3(0.0), vec3(1.0)), vec3(2.2));
     result += emissive;
 
     // Preserve the existing editor unlit and lighting-only view modes.
@@ -1399,16 +1399,20 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
         return false;
     }
     releaseMaterialTextures(objectId);
-    materialTextures_[objectId] = gpu;
-    statistics_.gpuMemoryBytes +=
-            textures.baseColor.rgba.size() + textures.normal.rgba.size() +
+    gpu.memoryBytes = textures.baseColor.rgba.size() + textures.normal.rgba.size() +
             textures.metallicRoughness.rgba.size() + textures.emissive.rgba.size();
+    statistics_.gpuMemoryBytes += gpu.memoryBytes;
+    materialTextures_[objectId] = gpu;
     return true;
 }
 
 void Renderer::releaseMaterialTextures(uint32_t objectId) {
     auto found = materialTextures_.find(objectId);
     if (found == materialTextures_.end()) return;
+    if (statistics_.gpuMemoryBytes >= found->second.memoryBytes)
+        statistics_.gpuMemoryBytes -= found->second.memoryBytes;
+    else
+        statistics_.gpuMemoryBytes = 0;
     GLuint textures[] = {found->second.baseColor, found->second.normal,
                          found->second.metallicRoughness, found->second.emissive};
     for (GLuint texture : textures) {
