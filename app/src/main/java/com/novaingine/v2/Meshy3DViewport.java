@@ -2985,8 +2985,6 @@ public final class Meshy3DViewport extends View {
         if(strokeAdjacency==null||strokeAdjacency.length!=vertices.length)
             strokeAdjacency=buildSculptAdjacency();
         float[] dragWorld=cameraVectorToWorld(dragX/unit,-dragY/unit,0);
-        float[] towardCenterWorld=cameraVectorToWorld(-0f-dx/unit,dy/unit,0);
-        float[] radialWorld=cameraVectorToWorld(dx/unit,-dy/unit,0);
         float sign=sculptSubtract?-1f:1f;
         boolean needsNeighborAverage=sculptBrush==1||sculptBrush==16
                 ||sculptBrush==19||sculptBrush==24;
@@ -3009,6 +3007,8 @@ public final class Meshy3DViewport extends View {
             float[] screen=project(v[0],v[1],v[2],cx,cy,unit);
             float sx=screen[0],sy=screen[1];
             float dx=sx-x,dy=sy-y;
+            float[] towardCenterWorld=cameraVectorToWorld(-dx/unit,dy/unit,0);
+            float[] radialWorld=cameraVectorToWorld(dx/unit,-dy/unit,0);
             if(sculptSymmetry!=0){
                 float[] local=vertices[i];
                 float mx=local[0],my=local[1],mz=local[2];
@@ -3033,7 +3033,7 @@ public final class Meshy3DViewport extends View {
             float weight=falloff*(sculptBrush==11?mask:1-mask);
             if(weight<=0.0001f)continue;
             float effectiveInfluence=weight*effectiveStrength;
-            float amount=worldRadius*.32f*effectiveInfluence;
+            float brushAmount=worldRadius*.32f*effectiveInfluence;
             float planeDistance=(v[0]-strokePlanePoint[0])*strokePlaneNormal[0]
                     +(v[1]-strokePlanePoint[1])*strokePlaneNormal[1]
                     +(v[2]-strokePlanePoint[2])*strokePlaneNormal[2];
@@ -3042,7 +3042,7 @@ public final class Meshy3DViewport extends View {
             boolean boundary=boundaryVertices!=null&&boundaryVertices[i];
             Meshy3DSculptBrushKernel.apply(sculptBrush,v,normal,average,neighborCount,
                     strokePlanePoint,strokePlaneNormal,dragWorld,towardCenterWorld,radialWorld,
-                    dx,dy,distance,brushPx,worldRadius,dragX,dragY,amount,
+                    dx,dy,distance,brushPx,worldRadius,dragX,dragY,brushAmount,
                     effectiveInfluence,sign,boundary,vertexMask,i);
         }
         // Transform the evaluated world-space deformation back into the active
