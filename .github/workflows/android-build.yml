@@ -8,6 +8,7 @@ on:
       - main
       - master
       - integration/chatgpt-bridge-foundation
+      - meshy3d-novaingine-feature-integration
       - integration/chatgpt-bridge-foundation
 
 permissions:
