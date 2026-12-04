@@ -1767,6 +1767,97 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
         }
     }
 
+    auto gltfRuntime=std::make_shared<nova::gltf::AssetRuntime>();
+    gltfRuntime->nodes.resize(data->nodes_count);
+    for(cgltf_size ni=0;ni<data->nodes_count;ni++){
+        const cgltf_node& srcNode=data->nodes[ni];
+        nova::gltf::NodePose& node=gltfRuntime->nodes[ni];
+        node.parent=srcNode.parent?static_cast<int>(cgltf_node_index(data,srcNode.parent)):-1;
+        if(srcNode.has_translation)
+            node.translation=nova::Vec3(srcNode.translation[0],srcNode.translation[1],srcNode.translation[2]);
+        if(srcNode.has_scale)
+            node.scale=nova::Vec3(srcNode.scale[0],srcNode.scale[1],srcNode.scale[2]);
+        if(srcNode.has_rotation)
+            node.rotation={{srcNode.rotation[0],srcNode.rotation[1],srcNode.rotation[2],srcNode.rotation[3]}};
+        node.usesMatrix=srcNode.has_matrix!=0;
+        cgltf_node_transform_local(&srcNode,node.matrixLocal.m);
+        const cgltf_float* weights=srcNode.weights;
+        cgltf_size weightCount=srcNode.weights_count;
+        if((!weights||weightCount==0)&&srcNode.mesh){
+            weights=srcNode.mesh->weights;
+            weightCount=srcNode.mesh->weights_count;
+        }
+        if(weights&&weightCount){
+            node.morphWeights.assign(weights,weights+weightCount);
+        }
+    }
+    nova::gltf::updateWorldMatrices(gltfRuntime->nodes);
+    gltfRuntime->skins.reserve(data->skins_count);
+    for(cgltf_size si=0;si<data->skins_count;si++){
+        const cgltf_skin& sourceSkin=data->skins[si];
+        nova::gltf::Skin skin;
+        skin.jointNodes.reserve(sourceSkin.joints_count);
+        skin.inverseBindMatrices.resize(sourceSkin.joints_count);
+        for(cgltf_size ji=0;ji<sourceSkin.joints_count;ji++){
+            const int jointNode=sourceSkin.joints[ji]
+                    ?static_cast<int>(cgltf_node_index(data,sourceSkin.joints[ji])):-1;
+            skin.jointNodes.push_back(jointNode);
+            if(sourceSkin.inverse_bind_matrices&&ji<sourceSkin.inverse_bind_matrices->count){
+                cgltf_float matrix[16]={};
+                if(cgltf_accessor_read_float(sourceSkin.inverse_bind_matrices,ji,matrix,16)){
+                    std::copy(matrix,matrix+16,skin.inverseBindMatrices[ji].m);
+                }
+            }
+        }
+        gltfRuntime->skins.push_back(std::move(skin));
+    }
+    gltfRuntime->animations.reserve(data->animations_count);
+    for(cgltf_size ai=0;ai<data->animations_count;ai++){
+        const cgltf_animation& sourceAnimation=data->animations[ai];
+        nova::gltf::AnimationClip clip;
+        clip.name=sourceAnimation.name?sourceAnimation.name:"Animation "+std::to_string(ai+1);
+        clip.samplers.reserve(sourceAnimation.samplers_count);
+        for(cgltf_size si=0;si<sourceAnimation.samplers_count;si++){
+            const cgltf_animation_sampler& sourceSampler=sourceAnimation.samplers[si];
+            nova::gltf::AnimationSampler sampler;
+            if(!sourceSampler.input||!sourceSampler.output)continue;
+            sampler.times.resize(sourceSampler.input->count);
+            for(cgltf_size ti=0;ti<sourceSampler.input->count;ti++){
+                cgltf_float t=0.0f;
+                if(!cgltf_accessor_read_float(sourceSampler.input,ti,&t,1))t=0.0f;
+                sampler.times[ti]=t;
+                clip.duration=std::max(clip.duration,t);
+            }
+            const cgltf_size floatCount=cgltf_accessor_unpack_floats(sourceSampler.output,nullptr,0);
+            if(floatCount==0||sampler.times.empty())continue;
+            sampler.values.resize(floatCount);
+            if(cgltf_accessor_unpack_floats(sourceSampler.output,sampler.values.data(),floatCount)!=floatCount)
+                continue;
+            sampler.interpolation=sourceSampler.interpolation==cgltf_interpolation_type_step?1
+                    :sourceSampler.interpolation==cgltf_interpolation_type_cubic_spline?2:0;
+            const size_t factor=sampler.interpolation==2?3u:1u;
+            const size_t denominator=sampler.times.size()*factor;
+            if(denominator==0||floatCount%denominator!=0)continue;
+            sampler.components=floatCount/denominator;
+            if(sampler.components==0)continue;
+            clip.samplers.push_back(std::move(sampler));
+        }
+        for(cgltf_size ci=0;ci<sourceAnimation.channels_count;ci++){
+            const cgltf_animation_channel& sourceChannel=sourceAnimation.channels[ci];
+            if(!sourceChannel.sampler||!sourceChannel.target_node)continue;
+            const cgltf_size samplerIndex=cgltf_animation_sampler_index(&sourceAnimation,sourceChannel.sampler);
+            const cgltf_size nodeIndex=cgltf_node_index(data,sourceChannel.target_node);
+            if(samplerIndex>=clip.samplers.size()||nodeIndex>=gltfRuntime->nodes.size())continue;
+            clip.channels.push_back(nova::gltf::AnimationChannel{
+                static_cast<size_t>(samplerIndex),static_cast<size_t>(nodeIndex),
+                static_cast<int>(sourceChannel.target_path)
+            });
+        }
+        if(!clip.samplers.empty()&&!clip.channels.empty())
+            gltfRuntime->animations.push_back(std::move(clip));
+    }
+    gltfRuntime->bindPose=gltfRuntime->nodes;
+
     for (size_t mi = 0; mi < instances.size() && imported < 200; ++mi) {
         const GlbMeshInstance& instance=instances[mi];
         if(!instance.mesh)continue;
