@@ -66,6 +66,32 @@ public class Meshy3DCoreModelingToolsTest {
     }
 
     @Test
+    public void loopCutCanStartFromASelectedQuadFace() {
+        Meshy3DCore core = twoQuadStrip();
+        core.selectFace(0,false);
+        int before = core.getFaceCount();
+
+        core.loopCutSelected(0.5f);
+
+        assertTrue("A selected quad face should provide a valid loop-cut seed",
+                core.getFaceCount() > before);
+    }
+
+    @Test
+    public void bevelSegmentsAddIntermediateRoundedRings() {
+        Meshy3DCore oneSegment = new Meshy3DCore();
+        oneSegment.selectFace(0,false);
+        oneSegment.bevelSelectedEdges(0.1f,1);
+
+        Meshy3DCore threeSegments = new Meshy3DCore();
+        threeSegments.selectFace(0,false);
+        threeSegments.bevelSelectedEdges(0.1f,3);
+
+        assertTrue("Three bevel segments should create more bevel faces than one segment",
+                threeSegments.getFaceCount() > oneSegment.getFaceCount());
+    }
+
+    @Test
     public void knifeSegmentSplitsCrossedVisibleQuad() {
         Meshy3DCore core = new Meshy3DCore();
         core.replaceGeometry(
