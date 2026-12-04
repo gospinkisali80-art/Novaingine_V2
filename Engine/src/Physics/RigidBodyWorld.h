@@ -209,8 +209,185 @@ private:
         return true;
     }
 
-    static void solvePair(SceneObject& a, BodyState& bodyA,
+
+    Collider colliderFor(uint32_t id) const {
+        const auto found = colliders_.find(id);
+        return found == colliders_.end() ? Collider{} : found->second;
+    }
+
+    static physics::Aabb collisionBounds(const Aabb& value) {
+        return {value.minimum, value.maximum};
+    }
+
+    static physics::Sphere sphereFor(const SceneObject& object, const Collider& collider) {
+        const float scale = std::max(std::fabs(object.transform.scale.x),
+                std::max(std::fabs(object.transform.scale.y), std::fabs(object.transform.scale.z)));
+        return {object.transform.position, collider.radius * scale};
+    }
+
+    static physics::Capsule capsuleFor(const SceneObject& object, const Collider& collider) {
+        const float radiusScale = std::max(std::fabs(object.transform.scale.x),
+                                           std::fabs(object.transform.scale.z));
+        const float halfHeight = collider.halfHeight * std::fabs(object.transform.scale.y);
+        const Vec3 axis = rotatePoint(Vec3(0.0f, halfHeight, 0.0f), object.transform.rotation);
+        return {object.transform.position - axis, object.transform.position + axis,
+                collider.radius * radiusScale};
+    }
+
+    physics::Contact shapeContact(const SceneObject& a, const SceneObject& b) const {
+        const Collider ca = colliderFor(a.id);
+        const Collider cb = colliderFor(b.id);
+        if (ca.type == physics::ColliderType::Sphere && cb.type == physics::ColliderType::Sphere)
+            return physics::sphereSphere(sphereFor(a, ca), sphereFor(b, cb));
+        if (ca.type == physics::ColliderType::Sphere && cb.type == physics::ColliderType::Box)
+            return physics::sphereAabb(sphereFor(a, ca), collisionBounds(boundsFor(b)));
+        if (ca.type == physics::ColliderType::Box && cb.type == physics::ColliderType::Sphere) {
+            physics::Contact hit = physics::sphereAabb(sphereFor(b, cb), collisionBounds(boundsFor(a)));
+            hit.normal = hit.normal * -1.0f;
+            return hit;
+        }
+        if (ca.type == physics::ColliderType::Capsule && cb.type == physics::ColliderType::Box)
+            return physics::capsuleAabb(capsuleFor(a, ca), collisionBounds(boundsFor(b)));
+        if (ca.type == physics::ColliderType::Box && cb.type == physics::ColliderType::Capsule) {
+            physics::Contact hit = physics::capsuleAabb(capsuleFor(b, cb), collisionBounds(boundsFor(a)));
+            hit.normal = hit.normal * -1.0f;
+            return hit;
+        }
+        Vec3 normal;
+        float penetration = 0.0f;
+        if (!contact(boundsFor(a), boundsFor(b), normal, penetration)) return {};
+        return {normal, (a.transform.position + b.transform.position) * 0.5f,
+                penetration, true};
+    }
+
+    static void resolveShapeContact(SceneObject& a, BodyState& bodyA,
+                                    SceneObject* b, BodyState* bodyB,
+                                    const physics::Contact& hit) {
+        if (!hit.hit || hit.penetration <= 0.0f) return;
+        const float invA = 1.0f / bodyA.mass;
+        const float invB = bodyB ? 1.0f / bodyB->mass : 0.0f;
+        const float invSum = invA + invB;
+        if (invSum <= 0.0f) return;
+        const float correction = std::max(hit.penetration - 0.001f, 0.0f) * 0.82f / invSum;
+        a.transform.position = a.transform.position + hit.normal * (correction * invA);
+        if (b && bodyB)
+            b->transform.position = b->transform.position - hit.normal * (correction * invB);
+
+        const Vec3 velocityB = bodyB ? bodyB->velocity : Vec3();
+        const Vec3 relative = bodyA.velocity - velocityB;
+        const float normalSpeed = dot(relative, hit.normal);
+        if (normalSpeed >= 0.0f) return;
+        const float restitutionB = bodyB ? bodyB->restitution : 0.0f;
+        const float impulseMagnitude = -(1.0f + std::min(bodyA.restitution, restitutionB)) *
+                                       normalSpeed / invSum;
+        const Vec3 normalImpulse = hit.normal * impulseMagnitude;
+        bodyA.velocity = bodyA.velocity + normalImpulse * invA;
+        if (bodyB) bodyB->velocity = bodyB->velocity - normalImpulse * invB;
+
+        const Vec3 rA = hit.point - a.transform.position;
+        const float inertiaA = 1.0f / std::max(bodyA.mass * 0.4f, 0.01f);
+        bodyA.angularVelocity = bodyA.angularVelocity +
+                cross(rA, normalImpulse) * (inertiaA * 0.08f);
+
+        const Vec3 velocityAfter = bodyA.velocity - (bodyB ? bodyB->velocity : Vec3());
+        Vec3 tangent = velocityAfter - hit.normal * dot(velocityAfter, hit.normal);
+        const float tangentLength = length(tangent);
+        if (tangentLength > 1.0e-6f) {
+            tangent = tangent / tangentLength;
+            const float frictionB = bodyB ? bodyB->friction : 0.8f;
+            float jt = -dot(velocityAfter, tangent) / invSum;
+            const float maxJt = impulseMagnitude *
+                    std::sqrt(std::max(0.0f, bodyA.friction * frictionB));
+            jt = std::clamp(jt, -maxJt, maxJt);
+            const Vec3 frictionImpulse = tangent * jt;
+            bodyA.velocity = bodyA.velocity + frictionImpulse * invA;
+            bodyA.angularVelocity = bodyA.angularVelocity +
+                    cross(rA, frictionImpulse) * inertiaA;
+            if (bodyB) {
+                bodyB->velocity = bodyB->velocity - frictionImpulse * invB;
+                const Vec3 rB = hit.point - b->transform.position;
+                bodyB->angularVelocity = bodyB->angularVelocity -
+                        cross(rB, frictionImpulse) *
+                        (1.0f / std::max(bodyB->mass * 0.4f, 0.01f));
+            }
+        }
+    }
+
+    static Vec3 meshWorldPoint(const SceneObject& object, const Vec3& point) {
+        return rotatePoint(Vec3(point.x * object.transform.scale.x,
+                                point.y * object.transform.scale.y,
+                                point.z * object.transform.scale.z),
+                           object.transform.rotation) + object.transform.position;
+    }
+
+    void solveMeshCollision(SceneObject& dynamicObject, BodyState& body,
+                            const SceneObject& meshObject, const Mesh& mesh) {
+        const Collider collider = colliderFor(dynamicObject.id);
+        physics::Sphere sphere = sphereFor(dynamicObject, collider);
+        physics::Capsule capsule = capsuleFor(dynamicObject, collider);
+        if (collider.type == physics::ColliderType::Box) {
+            const Vec3 half(std::fabs(dynamicObject.transform.scale.x) * 0.5f,
+                            std::fabs(dynamicObject.transform.scale.y) * 0.5f,
+                            std::fabs(dynamicObject.transform.scale.z) * 0.5f);
+            sphere.radius = length(half);
+        }
+        const auto& vertices = mesh.getVertices();
+        const auto& indices = mesh.getIndices();
+        for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const uint32_t ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+            if (ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size()) continue;
+            const physics::Triangle triangle{
+                meshWorldPoint(meshObject, vertices[ia].position),
+                meshWorldPoint(meshObject, vertices[ib].position),
+                meshWorldPoint(meshObject, vertices[ic].position)};
+            const physics::Contact hit = collider.type == physics::ColliderType::Capsule
+                    ? physics::capsuleTriangle(capsule, triangle)
+                    : physics::sphereTriangle(sphere, triangle);
+            resolveShapeContact(dynamicObject, body, nullptr, nullptr, hit);
+            sphere.center = dynamicObject.transform.position;
+            capsule.a = capsule.a + (dynamicObject.transform.position - sphere.center);
+            capsule.b = capsule.b + (dynamicObject.transform.position - sphere.center);
+        }
+    }
+
+    void solveDistanceConstraints(Scene& scene) {
+        for (const DistanceConstraint& constraint : constraints_) {
+            if (!constraint.enabled) continue;
+            SceneObject* a = scene.find(constraint.bodyA);
+            SceneObject* b = scene.find(constraint.bodyB);
+            if (!a || !b || a->isStatic || b->isStatic) continue;
+            BodyState& bodyA = bodies_[a->id];
+            BodyState& bodyB = bodies_[b->id];
+            const Vec3 anchorA = a->transform.position +
+                    rotatePoint(constraint.localAnchorA, a->transform.rotation);
+            const Vec3 anchorB = b->transform.position +
+                    rotatePoint(constraint.localAnchorB, b->transform.rotation);
+            const Vec3 delta = anchorB - anchorA;
+            const float distance = length(delta);
+            if (distance < 1.0e-6f) continue;
+            const Vec3 axis = delta / distance;
+            const float error = distance - constraint.restLength;
+            const float invA = 1.0f / bodyA.mass;
+            const float invB = 1.0f / bodyB.mass;
+            const float sum = invA + invB;
+            if (sum <= 0.0f) continue;
+            const Vec3 correction = axis * (error * constraint.stiffness / sum);
+            a->transform.position = a->transform.position + correction * invA;
+            b->transform.position = b->transform.position - correction * invB;
+            const float speed = dot(bodyB.velocity - bodyA.velocity, axis);
+            const Vec3 damping = axis * (speed * constraint.damping / sum);
+            bodyA.velocity = bodyA.velocity + damping * invA;
+            bodyB.velocity = bodyB.velocity - damping * invB;
+        }
+    }
+
+    void solvePair(SceneObject& a, BodyState& bodyA,
                           SceneObject* b, BodyState* bodyB) {
+        if (b != nullptr) {
+            const physics::Contact hit = shapeContact(a, *b);
+            resolveShapeContact(a, bodyA, b, bodyB, hit);
+            return;
+        }
         const Aabb boundsA = worldBounds(a);
         Aabb boundsB;
         float inverseMassB = 0.0f;
