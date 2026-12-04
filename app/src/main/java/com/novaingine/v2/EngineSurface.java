@@ -406,6 +406,10 @@ public final class EngineSurface extends GLSurfaceView
         return NativeBridge.nativeSetSelectedStatic(isStatic);
     }
 
+    public boolean setSelectedCollider(int type, float radius, float halfHeight) {
+        return NativeBridge.nativeSetSelectedCollider(type, radius, halfHeight);
+    }
+
     public void setPlayMode(boolean playing) {
         queueEvent(() -> NativeBridge.nativeSetPlayMode(playing));
     }
