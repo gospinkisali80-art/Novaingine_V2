@@ -752,7 +752,7 @@ private:
             }
             if (earliest.hit) {
                 dynamicObject->transform.position = previous->second +
-                        (end - previous->second) * std::max(0.0f, earliest.time - 0.0005f);
+                        (end - previous->second) * std::max(0.0f, earliest.time - 0.00001f);
                 const float normalSpeed = dot(body.velocity, earliest.normal);
                 if (normalSpeed < 0.0f)
                     body.velocity = body.velocity - earliest.normal *
@@ -796,7 +796,7 @@ private:
                 if (!hit.hit) continue;
                 const Vec3 endA = a.transform.position;
                 const Vec3 endB = b.transform.position;
-                const float time = std::max(0.0f, hit.time - 0.0005f);
+                const float time = std::max(0.0f, hit.time - 0.00001f);
                 a.transform.position = previousA->second + (endA-previousA->second)*time;
                 b.transform.position = previousB->second + (endB-previousB->second)*time;
                 BodyState& bodyA = bodies_[a.id];
