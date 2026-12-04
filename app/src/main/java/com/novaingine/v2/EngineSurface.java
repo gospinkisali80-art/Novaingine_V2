@@ -124,6 +124,13 @@ public final class EngineSurface extends GLSurfaceView
         }
     }
 
+    public void getGlbAnimationDiagnostics(java.util.function.Consumer<String[]> callback) {
+        queueEvent(() -> {
+            String[] report = NativeBridge.nativeGetGLBAnimationDiagnostics();
+            if (callback != null) post(() -> callback.accept(report));
+        });
+    }
+
     public void importGlb(String path, java.util.function.IntConsumer callback) {
         queueEvent(() -> {
             int imported = NativeBridge.nativeImportGlb(path);
