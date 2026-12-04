@@ -152,5 +152,22 @@ inline Mesh generateTriangleSubsetLod(const Mesh& source, size_t triangleStride)
     return output;
 }
 
+
+inline std::vector<uint32_t> generateTriangleSubsetIndices(
+        const Mesh& source, size_t triangleStride) {
+    std::vector<uint32_t> result;
+    if (!source.isValid() || triangleStride < 2) return result;
+    const auto& indices = source.getIndices();
+    const size_t triangles = indices.size() / 3;
+    result.reserve(((triangles + triangleStride - 1) / triangleStride) * 3);
+    for (size_t triangle = 0; triangle < triangles; triangle += triangleStride) {
+        const size_t offset = triangle * 3;
+        result.push_back(indices[offset]);
+        result.push_back(indices[offset + 1]);
+        result.push_back(indices[offset + 2]);
+    }
+    return result;
+}
+
 } // namespace rendering
 } // namespace nova

@@ -58,6 +58,9 @@ struct RendererStatistics {
 struct MeshLodLevel {
     float switchDistance = 0.0f;
     Mesh mesh;
+    // Optional index-only LOD. It reuses the full-detail vertex stream, which
+    // keeps joint/morph vertex indices stable and avoids duplicate CPU vertices.
+    std::vector<uint32_t> triangleIndices;
 };
 
 struct GPUBuffer {
