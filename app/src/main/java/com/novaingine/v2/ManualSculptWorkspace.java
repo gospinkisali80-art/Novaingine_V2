@@ -748,6 +748,8 @@ public final class ManualSculptWorkspace extends FrameLayout {
 
     private void handleWorkspaceItem(String item) {
         if (meshyViewport == null) return;
+        if (!"Knife".equalsIgnoreCase(item) && meshyViewport.isKnifeMode())
+            meshyViewport.setKnifeMode(false);
         if ("Cube".equalsIgnoreCase(item)) {
             for(Meshy3DObjectScene.Object3D object:meshyViewport.getObjectScene().getObjects()) {
                 if(object.name.equalsIgnoreCase(item)){meshyViewport.selectSceneObject(object.id);
@@ -1056,10 +1058,13 @@ public final class ManualSculptWorkspace extends FrameLayout {
                         status.setText("Modeling | "+Math.round(segments)+"-segment bevel applied");
                     }));
                 } else if ("Knife".equals(item)) {
-                    checkpointMeshEdit();
                     try{
-                        meshyViewport.setKnifeMode(true);
-                        status.setText("Modeling | Knife active — drag across a visible face to cut");
+                        boolean enabled=!meshyViewport.isKnifeMode();
+                        if(enabled)checkpointMeshEdit();
+                        meshyViewport.setKnifeMode(enabled);
+                        status.setText(enabled
+                                ?"Modeling | Knife active — drag across a visible face to cut; select another tool to exit"
+                                :"Modeling | Knife cancelled");
                     }catch(Exception error){showObjectOperationError(error);}
                 } else if ("Loop Cut".equals(item)) {
                     showAmountDialog("Loop cut position",0.05f,0.95f,value->{
