@@ -707,6 +707,7 @@ float gCameraSpeed = 3.0f;
 
 struct SceneSnapshot {
     std::vector<nova::SceneObject> objects;
+    std::vector<std::pair<uint32_t, uint32_t>> hierarchyParents;
     std::unordered_map<uint32_t, nova::Mesh> customMeshes;
     std::unordered_map<uint32_t, std::vector<float>> sculptMasks;
     std::vector<nova::glb::Asset> glbAssets;
@@ -730,6 +731,9 @@ constexpr size_t MAX_CUSTOM_MESH_UNDO_STEPS = 12;
 SceneSnapshot captureScene(bool includeCustomMeshes = false) {
     SceneSnapshot snapshot;
     snapshot.objects = gScene.getObjects();
+    if (gCoreEngine.running()) {
+        snapshot.hierarchyParents = gSceneAdapter.serializeHierarchy(gCoreEngine.world());
+    }
     snapshot.includesCustomMeshes = includeCustomMeshes;
     if (includeCustomMeshes) {
         snapshot.customMeshes = gCustomMeshes;
@@ -807,9 +811,14 @@ void restoreScene(const SceneSnapshot& snapshot) {
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
     synchronizeCoreScene();
+    if (gCoreEngine.running() &&
+        !gSceneAdapter.restoreHierarchy(gCoreEngine.world(), snapshot.hierarchyParents)) {
+        NOVA_LOG("Failed to restore hierarchy from undo snapshot");
+    }
 }
 
 bool applyUndo(bool undo) {
+    synchronizeCoreScene();
     std::vector<SceneSnapshot>& source = undo ? gUndoStack : gRedoStack;
     std::vector<SceneSnapshot>& destination = undo ? gRedoStack : gUndoStack;
     if (source.empty()) return false;
@@ -1697,7 +1706,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file) return JNI_FALSE;
     file << std::setprecision(9);
-    file << "NOVA_PROJECT 5\n";
+    file << "NOVA_PROJECT 6\n";
     file << gScene.objectCount() << " " << gScene.selectedId() << " "
          << gSculptMeshId << "\n";
     file << gCamera.position.x << " " << gCamera.position.y << " " << gCamera.position.z << " "
@@ -1715,6 +1724,14 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
              << o.material.baseColor.x << " " << o.material.baseColor.y << " " << o.material.baseColor.z << " "
              << o.material.roughness << " " << o.material.metallic << " "
              << o.visible << " " << o.castsShadow << " " << o.isStatic << "\n";
+    }
+
+    const auto hierarchyLinks = gCoreEngine.running()
+        ? gSceneAdapter.serializeHierarchy(gCoreEngine.world())
+        : std::vector<std::pair<uint32_t, uint32_t>>{};
+    file << hierarchyLinks.size() << "\n";
+    for (const auto& link : hierarchyLinks) {
+        file << link.first << " " << link.second << "\n";
     }
 
     file << gCustomMeshes.size() << "\n";
@@ -1830,10 +1847,11 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     uint32_t selectedId = 0, sculptMeshId = 0;
     if (!(file >> magic >> version)) return JNI_FALSE;
     const bool legacy = magic == "NOVA_SCENE" && version == 1;
-    const bool current = magic == "NOVA_PROJECT" && (version >= 2 && version <= 5);
-    const bool projectHasGLB = magic == "NOVA_PROJECT" && (version >= 3 && version <= 5);
-    const bool projectV4 = magic == "NOVA_PROJECT" && (version == 4 || version == 5);
-    const bool projectV5 = magic == "NOVA_PROJECT" && version == 5;
+    const bool current = magic == "NOVA_PROJECT" && (version >= 2 && version <= 6);
+    const bool projectHasGLB = magic == "NOVA_PROJECT" && (version >= 3 && version <= 6);
+    const bool projectV4 = magic == "NOVA_PROJECT" && (version == 4 || version == 5 || version == 6);
+    const bool projectV5 = magic == "NOVA_PROJECT" && (version == 5 || version == 6);
+    const bool projectV6 = magic == "NOVA_PROJECT" && version == 6;
     if (!legacy && !current) return JNI_FALSE;
     if (!(file >> objectCount) || objectCount > 10000) return JNI_FALSE;
     if (current && !(file >> selectedId >> sculptMeshId)) return JNI_FALSE;
@@ -1873,6 +1891,33 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
             return JNI_FALSE;
         o.primitive = static_cast<nova::PrimitiveType>(primitive);
         if (!loadedScene.addObject(o)) return JNI_FALSE;
+    }
+
+    std::vector<std::pair<uint32_t, uint32_t>> loadedHierarchy;
+    if (projectV6) {
+        size_t hierarchyCount = 0;
+        if (!(file >> hierarchyCount) || hierarchyCount > objectCount) return JNI_FALSE;
+        std::unordered_set<uint32_t> children;
+        std::unordered_map<uint32_t, uint32_t> parents;
+        loadedHierarchy.reserve(hierarchyCount);
+        for (size_t i = 0; i < hierarchyCount; ++i) {
+            uint32_t childId = 0, parentId = 0;
+            if (!(file >> childId >> parentId) || childId == 0 || parentId == 0 ||
+                childId == parentId || loadedScene.find(childId) == nullptr ||
+                loadedScene.find(parentId) == nullptr || !children.insert(childId).second) {
+                return JNI_FALSE;
+            }
+            parents.emplace(childId, parentId);
+            loadedHierarchy.emplace_back(childId, parentId);
+        }
+        for (const auto& relation : parents) {
+            std::unordered_set<uint32_t> visited;
+            uint32_t cursor = relation.first;
+            while (parents.find(cursor) != parents.end()) {
+                if (!visited.insert(cursor).second) return JNI_FALSE;
+                cursor = parents.at(cursor);
+            }
+        }
     }
 
     std::unordered_map<uint32_t, nova::Mesh> loadedMeshes;
@@ -2094,6 +2139,12 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     updateGLBAssets(0.0f, false);
     if (gSculptMesh) {
         if (!gSculptMesh->uploadChunks()) return JNI_FALSE;
+    }
+    synchronizeCoreScene();
+    if (gCoreEngine.running() &&
+        !gSceneAdapter.restoreHierarchy(gCoreEngine.world(), loadedHierarchy)) {
+        NOVA_LOG("Failed to restore hierarchy from project file");
+        return JNI_FALSE;
     }
     gVerticalVelocity = 0.0f;
     gPhysicsEnabled = false;
