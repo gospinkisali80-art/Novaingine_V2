@@ -7,6 +7,8 @@ import java.util.Arrays;
 public final class Meshy3DSoftwareRenderer {
     private Meshy3DSoftwareRenderer(){}
     private static final class V {float x,y,z,sx,sy,depth;V(float x,float y,float z){this.x=x;this.y=y;this.z=z;}}
+    private static final float[] FILL_LIGHT = normalize(new float[]{0.62f,0.28f,-0.72f});
+    private static final float[] RIM_LIGHT = normalize(new float[]{-0.25f,0.45f,-0.86f});
     public static Bitmap render(float[][] vertices,int[][] faces,int width,int height,
                                 float yaw,float pitch,int color,float metallic,float roughness,
                                 int[] texture,int textureWidth,int textureHeight,float[][][] faceUvs){
@@ -146,6 +148,8 @@ public final class Meshy3DSoftwareRenderer {
         int minY=Math.max(0,(int)Math.floor(Math.min(a.sy,Math.min(b.sy,c.sy))));
         int maxY=Math.min(h-1,(int)Math.ceil(Math.max(a.sy,Math.max(b.sy,c.sy))));
         float ndl=Math.max(0,dot(n,light)),ndv=Math.max(.001f,dot(n,view));
+        float fillNdl=Math.max(0,dot(n,FILL_LIGHT));
+        float rimNdl=Math.max(0,dot(n,RIM_LIGHT));
         float[] half=normalize(new float[]{light[0]+view[0],light[1]+view[1],light[2]+view[2]});
         float ndh=Math.max(0,dot(n,half)),vdh=Math.max(0,dot(view,half));
         float alpha=rough*rough,alpha2=alpha*alpha;
@@ -173,10 +177,14 @@ public final class Meshy3DSoftwareRenderer {
             float fresnel=(float)Math.pow(1-vdh,5);
             fr+=(1-fr)*fresnel;fg+=(1-fg)*fresnel;fb+=(1-fb)*fresnel;
             float specScale=distribution*geometry/(4f*ndv*Math.max(.001f,ndl)+.001f);
-            float ambient=.12f;
-            float outR=(cr*(1-metal)*(1-fr)*(ndl*2.0f+ambient)/(float)Math.PI)+fr*specScale*ndl*2.0f;
-            float outG=(cg*(1-metal)*(1-fg)*(ndl*2.0f+ambient)/(float)Math.PI)+fg*specScale*ndl*2.0f;
-            float outB=(cb*(1-metal)*(1-fb)*(ndl*2.0f+ambient)/(float)Math.PI)+fb*specScale*ndl*2.0f;
+            // Hemisphere ambient keeps shadow-facing surfaces readable, while fill and rim
+            // lights preserve shape separation in the phone-sized software viewport.
+            float ambient=.20f+Math.max(0f,n[1])*.12f;
+            float diffuse=ndl*1.75f+fillNdl*.38f+rimNdl*.10f+ambient;
+            float specular=ndl*2.0f+fillNdl*.18f;
+            float outR=(cr*(1-metal)*(1-fr)*diffuse/(float)Math.PI)+fr*specScale*specular;
+            float outG=(cg*(1-metal)*(1-fg)*diffuse/(float)Math.PI)+fg*specScale*specular;
+            float outB=(cb*(1-metal)*(1-fb)*diffuse/(float)Math.PI)+fb*specScale*specular;
             float fog=Math.max(.0f,Math.min(.25f,(z-3f)*.025f));
             // Simple filmic compression followed by display gamma.
             int r=clamp((float)Math.pow(outR/(1f+outR),1f/2.2f)*(1-fog)*255+fog*80);

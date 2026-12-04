@@ -19,6 +19,8 @@
 #include <thread>
 
 #include "../Camera/Camera.h"
+#include "../Animation/GLBAnimation.h"
+#include <array>
 #include "../Scene/Scene.h"
 #include "../Scene/SceneFactory.h"
 #include "../Renderer/Renderer.h"
@@ -48,6 +50,10 @@ std::unique_ptr<nova::SculptMesh> gSculptMesh;
 uint32_t gSculptMeshId = 0;
 bool gSculptMode = false;
 bool gManualSculptWorkspaceActive = false;
+bool gDynamicTopologyEnabled = false;
+float gDynamicTopologyDetail = 0.20f;
+bool gFaceSetPaintMode = false;
+uint32_t gActiveFaceSet = 1;
 bool gSculptWorkspacePreviousShowGrid = false;
 bool gSculptWorkspacePreviousShowBounds = false;
 bool gSculptWorkspacePreviousShowSky = true;
@@ -80,6 +86,476 @@ std::atomic<uint32_t> gSculptJobsPending{0};
 
 
 
+std::vector<nova::glb::Asset> gGLBAssets;
+
+
+void waitForSculptJobs() {
+    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
+}
+
+// Called while the engine lock is held; drains queued work and refreshes the
+// scene-side mesh copy from the CPU-authoritative sculpt representation.
+bool syncSculptMeshToScene(uint32_t objectId) {
+    waitForSculptJobs();
+    if (objectId == 0 || objectId != gSculptMeshId || !gSculptMesh) return false;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    nova::Mesh updated;
+    if (!gSculptMesh->toMesh(updated) || !updated.isValid()) return false;
+    gCustomMeshes[objectId] = std::move(updated);
+    gSculptMasks[objectId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(objectId, gCustomMeshes[objectId])) return false;
+    if (!gSculptMesh->uploadChunks()) return false;
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return true;
+}
+
+
+
+
+
+
+
+// CPU GLB pose evaluation keeps the renderer independent of glTF-specific vertex formats.
+// The original mesh, influences, inverse-bind matrices and morph deltas remain on the CPU;
+// only the resulting position/normal stream is uploaded to the dynamic vertex buffer.
+int glbNodeIndex(const cgltf_data* data, const cgltf_node* node) {
+    if (!data || !node || !data->nodes || node < data->nodes ||
+        node >= data->nodes + data->nodes_count) return -1;
+    return static_cast<int>(node - data->nodes);
+}
+
+nova::Mat4 glbMat4(const cgltf_float* values) {
+    nova::Mat4 result;
+    if (values) for (int i=0;i<16;++i) result.m[i]=values[i];
+    return result;
+}
+
+void glbDecomposeTRS(const nova::Mat4& m, nova::Vec3& t,
+                     std::array<float,4>& q, nova::Vec3& s) {
+    t=nova::Vec3(m.m[12],m.m[13],m.m[14]);
+    nova::Vec3 x(m.m[0],m.m[1],m.m[2]);
+    nova::Vec3 y(m.m[4],m.m[5],m.m[6]);
+    nova::Vec3 z(m.m[8],m.m[9],m.m[10]);
+    s=nova::Vec3(nova::length(x),nova::length(y),nova::length(z));
+    if (s.x<1e-8f || s.y<1e-8f || s.z<1e-8f) {
+        q={{0,0,0,1}};
+        s=nova::Vec3(std::max(s.x,1e-8f),std::max(s.y,1e-8f),std::max(s.z,1e-8f));
+        return;
+    }
+    if (nova::dot(x,nova::cross(y,z))<0.0f) { s.x=-s.x; x=x*-1.0f; }
+    const float r00=x.x/s.x, r10=x.y/s.x, r20=x.z/s.x;
+    const float r01=y.x/s.y, r11=y.y/s.y, r21=y.z/s.y;
+    const float r02=z.x/s.z, r12=z.y/s.z, r22=z.z/s.z;
+    const float trace=r00+r11+r22;
+    if (trace>0.0f) {
+        const float k=std::sqrt(trace+1.0f)*2.0f;
+        q[3]=0.25f*k; q[0]=(r21-r12)/k; q[1]=(r02-r20)/k; q[2]=(r10-r01)/k;
+    } else if (r00>r11 && r00>r22) {
+        const float k=std::sqrt(std::max(0.0f,1.0f+r00-r11-r22))*2.0f;
+        if(k<1e-8f){q={{0,0,0,1}};return;}
+        q[3]=(r21-r12)/k; q[0]=0.25f*k; q[1]=(r01+r10)/k; q[2]=(r02+r20)/k;
+    } else if (r11>r22) {
+        const float k=std::sqrt(std::max(0.0f,1.0f+r11-r00-r22))*2.0f;
+        if(k<1e-8f){q={{0,0,0,1}};return;}
+        q[3]=(r02-r20)/k; q[0]=(r01+r10)/k; q[1]=0.25f*k; q[2]=(r12+r21)/k;
+    } else {
+        const float k=std::sqrt(std::max(0.0f,1.0f+r22-r00-r11))*2.0f;
+        if(k<1e-8f){q={{0,0,0,1}};return;}
+        q[3]=(r10-r01)/k; q[0]=(r02+r20)/k; q[1]=(r12+r21)/k; q[2]=0.25f*k;
+    }
+    nova::glb::normalizeQuaternion(q);
+}
+
+bool glbReadVec3Accessor(const cgltf_accessor* accessor, size_t vertexCount,
+                         std::vector<nova::Vec3>& output) {
+    output.assign(vertexCount,nova::Vec3());
+    if (!accessor) return true;
+    if (accessor->count<vertexCount) return false;
+    std::vector<float> values(vertexCount*3);
+    if (cgltf_accessor_unpack_floats(accessor,values.data(),values.size())!=values.size()) return false;
+    for(size_t i=0;i<vertexCount;++i)
+        output[i]=nova::Vec3(values[i*3],values[i*3+1],values[i*3+2]);
+    return true;
+}
+
+void updateGLBAssets(float deltaTime, bool advanceTime) {
+    for (nova::glb::Asset& asset : gGLBAssets) {
+        if (asset.nodes.empty() || asset.meshes.empty()) continue;
+        const nova::glb::AnimationClip* clip=nullptr;
+        if (asset.activeClip>=0 && static_cast<size_t>(asset.activeClip)<asset.clips.size())
+            clip=&asset.clips[static_cast<size_t>(asset.activeClip)];
+        if (advanceTime && (!clip || !asset.playing || clip->duration<=1e-6f)) continue;
+        if (advanceTime && asset.playing && clip && clip->duration>1e-6f) {
+            asset.time=std::fmod(std::max(0.0f,asset.time+deltaTime),clip->duration);
+        }
+        std::vector<nova::glb::NodePose> pose=asset.nodes;
+        if (clip) {
+            for (const nova::glb::AnimationTrack& track : clip->tracks) {
+                if (track.node>=pose.size()) continue;
+                std::vector<float> v=nova::glb::sampleTrack(track,asset.time);
+                if (v.empty()) continue;
+                nova::glb::NodePose& node=pose[track.node];
+                if (track.path==1 && v.size()>=3) node.translation=nova::Vec3(v[0],v[1],v[2]);
+                else if (track.path==2 && v.size()>=4) {
+                    node.rotation = track.interpolation==0
+                        ? nova::glb::sampleQuaternionLinear(track,asset.time)
+                        : std::array<float,4>{{v[0],v[1],v[2],v[3]}};
+                    nova::glb::normalizeQuaternion(node.rotation);
+                    node.matrixMode=false;
+                } else if (track.path==3 && v.size()>=3) {
+                    node.scale=nova::Vec3(v[0],v[1],v[2]);
+                    node.matrixMode=false;
+                } else if (track.path==4) {
+                    node.morphWeights=v;
+                }
+                if (track.path==1) node.matrixMode=false;
+            }
+        }
+        std::vector<nova::Mat4> world;
+        nova::glb::computeWorldMatrices(pose,world);
+        for (nova::glb::MeshBinding& binding : asset.meshes) {
+            if (binding.objectId==0 || binding.node>=world.size()) continue;
+            auto original=binding.baseMesh.getVertices();
+            if (original.empty()) continue;
+            const nova::Mat4& meshWorld=world[binding.node];
+            std::vector<nova::Mat4> jointMatrices;
+            std::vector<nova::Mat4> jointNormalMatrices;
+            jointMatrices.reserve(binding.jointNodes.size());
+            jointNormalMatrices.reserve(binding.jointNodes.size());
+            for(size_t j=0;j<binding.jointNodes.size();++j) {
+                const int jointNode=binding.jointNodes[j];
+                if(jointNode<0 || static_cast<size_t>(jointNode)>=world.size() ||
+                   j>=binding.inverseBindMatrices.size()) jointMatrices.emplace_back();
+                else jointMatrices.push_back(nova::glb::multiply(
+                    world[static_cast<size_t>(jointNode)],binding.inverseBindMatrices[j]));
+                jointNormalMatrices.push_back(nova::glb::inverseTranspose(jointMatrices.back()));
+            }
+            const nova::Mat4 meshNormalMatrix=nova::glb::inverseTranspose(meshWorld);
+            const std::vector<float>& morphWeights=pose[binding.node].morphWeights;
+            for(size_t vi=0;vi<original.size();++vi) {
+                nova::Vec3 p=original[vi].position;
+                nova::Vec3 n=original[vi].normal;
+                for(size_t mi=0;mi<binding.morphTargets.size() && mi<morphWeights.size();++mi) {
+                    const float w=morphWeights[mi];
+                    if(std::fabs(w)<1e-8f) continue;
+                    const auto& target=binding.morphTargets[mi];
+                    if(vi<target.positions.size()) p=p+target.positions[vi]*w;
+                    if(vi<target.normals.size()) n=n+target.normals[vi]*w;
+                }
+                bool skinned=false;
+                if(vi<binding.influences.size() && !jointMatrices.empty()) {
+                    const nova::glb::VertexInfluence& influence=binding.influences[vi];
+                    nova::Vec3 sp, sn;
+                    float sum=0.0f;
+                    for(size_t k=0;k<8;++k) {
+                        const float w=influence.weights[k];
+                        const uint32_t ji=influence.joints[k];
+                        if(w<=1e-8f || ji>=jointMatrices.size()) continue;
+                        sp=sp+nova::glb::transformPoint(jointMatrices[ji],p)*w;
+                        sn=sn+nova::glb::transformVector(jointNormalMatrices[ji],n)*w;
+                        sum+=w;
+                    }
+                    if(sum>1e-6f) {
+                        p=sp/sum;
+                        n=nova::normalize(sn/sum);
+                        skinned=true;
+                    }
+                }
+                if(!skinned) {
+                    p=nova::glb::transformPoint(meshWorld,p);
+                    n=nova::normalize(nova::glb::transformVector(meshNormalMatrix,n));
+                } else {
+                    n=nova::normalize(n);
+                }
+                original[vi].position=p;
+                original[vi].normal=n;
+            }
+            nova::Mesh deformed;
+            deformed.setData(std::move(original),binding.baseMesh.getIndices());
+            if (!deformed.isValid()) continue;
+            gCustomMeshes[binding.objectId]=std::move(deformed);
+            gRenderer.updateMesh(binding.objectId,gCustomMeshes[binding.objectId]);
+        }
+    }
+}
+
+nova::glb::Asset buildGLBAsset(const cgltf_data* data, const std::string& path) {
+    nova::glb::Asset asset;
+    asset.name=path;
+    asset.nodes.resize(data->nodes_count);
+    for(cgltf_size i=0;i<data->nodes_count;++i) {
+        const cgltf_node& src=data->nodes[i];
+        nova::glb::NodePose& node=asset.nodes[i];
+        node.name=src.name?src.name:("Node "+std::to_string(i));
+        node.parent=glbNodeIndex(data,src.parent);
+        float local[16]{};
+        cgltf_node_transform_local(&src,local);
+        node.localMatrix=glbMat4(local);
+        node.matrixMode=src.has_matrix!=0;
+        if(src.has_translation) node.translation=nova::Vec3(src.translation[0],src.translation[1],src.translation[2]);
+        if(src.has_scale) node.scale=nova::Vec3(src.scale[0],src.scale[1],src.scale[2]);
+        if(src.has_rotation) node.rotation={{src.rotation[0],src.rotation[1],src.rotation[2],src.rotation[3]}};
+        if(src.has_matrix) glbDecomposeTRS(node.localMatrix,node.translation,node.rotation,node.scale);
+        if(src.mesh && src.mesh->primitives_count) {
+            size_t targetCount=static_cast<size_t>(src.mesh->primitives[0].targets_count);
+            targetCount=std::min<size_t>(targetCount,32);
+            node.morphWeights.assign(targetCount,0.0f);
+            const cgltf_float* weights=src.weights_count?src.weights:src.mesh->weights;
+            const cgltf_size weightCount=src.weights_count?src.weights_count:src.mesh->weights_count;
+            if(weights) for(size_t w=0;w<targetCount && w<weightCount;++w)
+                node.morphWeights[w]=std::clamp(static_cast<float>(weights[w]),-4.0f,4.0f);
+        }
+    }
+    for(cgltf_size ai=0;ai<data->animations_count;++ai) {
+        const cgltf_animation& source=data->animations[ai];
+        nova::glb::AnimationClip clip;
+        clip.name=source.name?source.name:("Animation "+std::to_string(ai+1));
+        for(cgltf_size ci=0;ci<source.channels_count;++ci) {
+            const cgltf_animation_channel& channel=source.channels[ci];
+            if(!channel.sampler || !channel.sampler->input || !channel.sampler->output) continue;
+            const int ni=glbNodeIndex(data,channel.target_node);
+            if(ni<0) continue;
+            int pathType=0;
+            size_t components=0;
+            switch(channel.target_path) {
+                case cgltf_animation_path_type_translation: pathType=1; components=3; break;
+                case cgltf_animation_path_type_rotation: pathType=2; components=4; break;
+                case cgltf_animation_path_type_scale: pathType=3; components=3; break;
+                case cgltf_animation_path_type_weights:
+                    pathType=4;
+                    if(channel.target_node->mesh && channel.target_node->mesh->primitives_count) {
+                        const size_t targetCount=static_cast<size_t>(channel.target_node->mesh->primitives[0].targets_count);
+                        if(targetCount<=32) components=targetCount;
+                    }
+                    break;
+                default: break;
+            }
+            if(pathType==0 || components==0) continue;
+            const cgltf_animation_sampler& sampler=*channel.sampler;
+            nova::glb::AnimationTrack track;
+            track.node=static_cast<size_t>(ni);
+            track.path=pathType;
+            track.interpolation=static_cast<int>(sampler.interpolation);
+            track.components=components;
+            track.times.resize(sampler.input->count);
+            if(track.times.empty() ||
+               cgltf_accessor_unpack_floats(sampler.input,track.times.data(),track.times.size())!=track.times.size()) continue;
+            const size_t multiplier=track.interpolation==2?3:1;
+            const size_t expected=track.times.size()*components*multiplier;
+            const size_t available=cgltf_accessor_unpack_floats(sampler.output,nullptr,0);
+            if(available<expected || expected>12000000) continue;
+            track.values.resize(available);
+            if(cgltf_accessor_unpack_floats(sampler.output,track.values.data(),track.values.size())!=track.values.size()) continue;
+            bool valid=true;
+            for(float t:track.times) if(!std::isfinite(t) || t<0.0f) valid=false;
+            for(float v:track.values) if(!std::isfinite(v)) valid=false;
+            if(!valid) continue;
+            clip.duration=std::max(clip.duration,track.times.back());
+            clip.tracks.push_back(std::move(track));
+        }
+        if(!clip.tracks.empty()) asset.clips.push_back(std::move(clip));
+    }
+    return asset;
+}
+
+
+void writeGLBAssets(std::ostream& file) {
+    file << gGLBAssets.size() << "\n";
+    for(const nova::glb::Asset& asset:gGLBAssets) {
+        file << std::quoted(asset.name) << " " << asset.activeClip << " " << asset.time << " "
+             << asset.playing << " " << asset.nodes.size() << " " << asset.clips.size()
+             << " " << asset.meshes.size() << "\n";
+        for(const auto& node:asset.nodes) {
+            file << std::quoted(node.name) << " " << node.parent << " " << node.matrixMode << " "
+                 << node.translation.x << " " << node.translation.y << " " << node.translation.z << " "
+                 << node.scale.x << " " << node.scale.y << " " << node.scale.z << " "
+                 << node.rotation[0] << " " << node.rotation[1] << " "
+                 << node.rotation[2] << " " << node.rotation[3] << " ";
+            for(float v:node.localMatrix.m) file << v << " ";
+            file << node.morphWeights.size();
+            for(float v:node.morphWeights) file << " " << v;
+            file << "\n";
+        }
+        for(const auto& clip:asset.clips) {
+            file << std::quoted(clip.name) << " " << clip.duration << " " << clip.tracks.size() << "\n";
+            for(const auto& track:clip.tracks) {
+                file << track.node << " " << track.path << " " << track.interpolation << " "
+                     << track.components << " " << track.times.size() << " "
+                     << track.values.size() << "\n";
+                for(float v:track.times) file << v << " ";
+                file << "\n";
+                for(float v:track.values) file << v << " ";
+                file << "\n";
+            }
+        }
+        for(const auto& binding:asset.meshes) {
+            const auto& vertices=binding.baseMesh.getVertices();
+            const auto& indices=binding.baseMesh.getIndices();
+            file << binding.objectId << " " << binding.node << " " << vertices.size() << " "
+                 << indices.size() << " " << binding.jointNodes.size() << " "
+                 << binding.influences.size() << " " << binding.morphTargets.size() << "\n";
+            for(const auto& v:vertices)
+                file << v.position.x << " " << v.position.y << " " << v.position.z << " "
+                     << v.normal.x << " " << v.normal.y << " " << v.normal.z << " "
+                     << v.u << " " << v.v << "\n";
+            for(uint32_t index:indices) file << index << " ";
+            file << "\n";
+            for(size_t j=0;j<binding.jointNodes.size();++j) {
+                file << binding.jointNodes[j] << " ";
+                const nova::Mat4 matrix=j<binding.inverseBindMatrices.size()
+                    ?binding.inverseBindMatrices[j]:nova::Mat4{};
+                for(float v:matrix.m) file << v << " ";
+                file << "\n";
+            }
+            for(const auto& influence:binding.influences) {
+                for(uint32_t j:influence.joints) file << j << " ";
+                for(float w:influence.weights) file << w << " ";
+                file << "\n";
+            }
+            for(const auto& target:binding.morphTargets) {
+                file << std::quoted(target.name) << " " << target.positions.size()
+                     << " " << target.normals.size() << "\n";
+                for(const auto& v:target.positions) file << v.x << " " << v.y << " " << v.z << " ";
+                file << "\n";
+                for(const auto& v:target.normals) file << v.x << " " << v.y << " " << v.z << " ";
+                file << "\n";
+            }
+        }
+    }
+}
+
+bool readGLBAssets(std::istream& file, std::vector<nova::glb::Asset>& assets, bool hasNodeNames) {
+    size_t assetCount=0;
+    if(!(file>>assetCount) || assetCount>100) return false;
+    assets.clear();
+    assets.reserve(assetCount);
+    auto readFinite=[&](float& value)->bool {
+        return static_cast<bool>(file>>value) && std::isfinite(value);
+    };
+    for(size_t ai=0;ai<assetCount;++ai) {
+        nova::glb::Asset asset;
+        size_t nodeCount=0,clipCount=0,meshCount=0;
+        if(!(file>>std::quoted(asset.name)>>asset.activeClip>>asset.time>>asset.playing
+             >>nodeCount>>clipCount>>meshCount) ||
+           nodeCount>10000 || clipCount>100 || meshCount>2000 ||
+           !std::isfinite(asset.time)) return false;
+        if(nodeCount==0 && meshCount>0) return false;
+        asset.nodes.resize(nodeCount);
+        for(auto& node:asset.nodes) {
+            if(hasNodeNames && !(file>>std::quoted(node.name))) return false;
+            if(!(file>>node.parent>>node.matrixMode) ||
+               node.parent<-1 || (node.parent>=0 && static_cast<size_t>(node.parent)>=nodeCount))
+                return false;
+            if(!readFinite(node.translation.x)||!readFinite(node.translation.y)||!readFinite(node.translation.z)||
+               !readFinite(node.scale.x)||!readFinite(node.scale.y)||!readFinite(node.scale.z)) return false;
+            for(float& v:node.rotation) if(!readFinite(v)) return false;
+            for(float& v:node.localMatrix.m) if(!readFinite(v)) return false;
+            size_t weights=0;
+            if(!(file>>weights)||weights>32) return false;
+            node.morphWeights.resize(weights);
+            for(float& v:node.morphWeights) if(!readFinite(v)) return false;
+            nova::glb::normalizeQuaternion(node.rotation);
+        }
+        asset.clips.reserve(clipCount);
+        for(size_t ci=0;ci<clipCount;++ci) {
+            nova::glb::AnimationClip clip;
+            size_t trackCount=0;
+            if(!(file>>std::quoted(clip.name)>>clip.duration>>trackCount) ||
+               !std::isfinite(clip.duration)||clip.duration<0.0f||trackCount>8192) return false;
+            clip.tracks.reserve(trackCount);
+            for(size_t ti=0;ti<trackCount;++ti) {
+                nova::glb::AnimationTrack track;
+                size_t timeCount=0,valueCount=0;
+                if(!(file>>track.node>>track.path>>track.interpolation>>track.components>>timeCount>>valueCount) ||
+                   track.node>=nodeCount || track.path<1 || track.path>4 ||
+                   track.interpolation<0 || track.interpolation>2 ||
+                   track.components==0 || track.components>32 ||
+                   timeCount==0 || timeCount>200000 || valueCount==0 || valueCount>12000000)
+                    return false;
+                const size_t expected=timeCount*track.components*(track.interpolation==2?3:1);
+                if(valueCount<expected) return false;
+                track.times.resize(timeCount);
+                track.values.resize(valueCount);
+                float previous=-1.0f;
+                for(float& v:track.times) {
+                    if(!readFinite(v)||v<0.0f||v<previous) return false;
+                    previous=v;
+                }
+                for(float& v:track.values) if(!readFinite(v)) return false;
+                clip.tracks.push_back(std::move(track));
+            }
+            asset.clips.push_back(std::move(clip));
+        }
+        if(asset.clips.empty()) asset.activeClip=0;
+        else if(asset.activeClip<0 || static_cast<size_t>(asset.activeClip)>=asset.clips.size()) return false;
+        asset.meshes.reserve(meshCount);
+        for(size_t mi=0;mi<meshCount;++mi) {
+            nova::glb::MeshBinding binding;
+            size_t vertexCount=0,indexCount=0,jointCount=0,influenceCount=0,morphCount=0;
+            if(!(file>>binding.objectId>>binding.node>>vertexCount>>indexCount
+                 >>jointCount>>influenceCount>>morphCount) ||
+               binding.objectId==0 || binding.node>=nodeCount ||
+               vertexCount<3 || vertexCount>250000 || indexCount<3 ||
+               indexCount>750000 || indexCount%3!=0 || jointCount>256 ||
+               (influenceCount!=0 && influenceCount!=vertexCount) || morphCount>32)
+                return false;
+            std::vector<nova::Vertex> vertices;
+            vertices.reserve(vertexCount);
+            for(size_t vi=0;vi<vertexCount;++vi) {
+                nova::Vertex v;
+                if(!readFinite(v.position.x)||!readFinite(v.position.y)||!readFinite(v.position.z)||
+                   !readFinite(v.normal.x)||!readFinite(v.normal.y)||!readFinite(v.normal.z)||
+                   !readFinite(v.u)||!readFinite(v.v)) return false;
+                vertices.push_back(v);
+            }
+            std::vector<uint32_t> indices(indexCount);
+            for(uint32_t& index:indices) if(!(file>>index)||index>=vertexCount) return false;
+            binding.baseMesh.setData(std::move(vertices),std::move(indices));
+            if(!binding.baseMesh.isValid()) return false;
+            binding.jointNodes.resize(jointCount);
+            binding.inverseBindMatrices.resize(jointCount);
+            for(size_t j=0;j<jointCount;++j) {
+                if(!(file>>binding.jointNodes[j]) || binding.jointNodes[j]<0 ||
+                   static_cast<size_t>(binding.jointNodes[j])>=nodeCount) return false;
+                for(float& v:binding.inverseBindMatrices[j].m) if(!readFinite(v)) return false;
+            }
+            binding.influences.resize(influenceCount);
+            for(auto& influence:binding.influences) {
+                for(uint32_t& j:influence.joints) {
+                    if(!(file>>j) || (jointCount && j>=jointCount)) return false;
+                }
+                float sum=0.0f;
+                for(float& w:influence.weights) {
+                    if(!readFinite(w)||w<0.0f||w>1.001f) return false;
+                    sum+=w;
+                }
+                if(sum>1e-8f) for(float& w:influence.weights) w/=sum;
+            }
+            binding.morphTargets.reserve(morphCount);
+            for(size_t mt=0;mt<morphCount;++mt) {
+                nova::glb::MorphTarget target;
+                size_t positionCount=0,normalCount=0;
+                if(!(file>>std::quoted(target.name)>>positionCount>>normalCount) ||
+                   (positionCount!=0 && positionCount!=vertexCount) ||
+                   (normalCount!=0 && normalCount!=vertexCount)) return false;
+                target.positions.resize(positionCount);
+                target.normals.resize(normalCount);
+                for(auto& v:target.positions)
+                    if(!readFinite(v.x)||!readFinite(v.y)||!readFinite(v.z)) return false;
+                for(auto& v:target.normals)
+                    if(!readFinite(v.x)||!readFinite(v.y)||!readFinite(v.z)) return false;
+                binding.morphTargets.push_back(std::move(target));
+            }
+            asset.meshes.push_back(std::move(binding));
+        }
+        assets.push_back(std::move(asset));
+    }
+    return true;
+}
+
 void startSculptWorker() {
     bool expected=false;
     if(!gSculptWorkerStarted.compare_exchange_strong(expected,true))return;
@@ -95,10 +571,20 @@ void startSculptWorker() {
             std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
             if(!gSculptMesh) { gSculptJobsPending.fetch_sub(1, std::memory_order_release); continue; }
             if(job.begin){gSculptMesh->beginStroke();gSculptJobsPending.fetch_sub(1,std::memory_order_release);continue;}
-            if(job.end){gSculptMesh->endStroke();gSculptJobsPending.fetch_sub(1,std::memory_order_release);continue;}
+            if(job.end){
+                gSculptMesh->endStroke();
+                if(gSculptMesh->runQueuedDynamicTopology()){
+                    gSculptMeshDirty.store(true,std::memory_order_release);
+                    gSculptMaskDirty.store(true,std::memory_order_release);
+                }
+                gSculptJobsPending.fetch_sub(1,std::memory_order_release);
+                continue;
+            }
             if(gSculptMesh->applyDab(job.center,job.normal,job.delta,job.brush)) {
-                if(job.brush.type==7||job.brush.type==11)gSculptMaskDirty.store(true,std::memory_order_release);
-                else gSculptMeshDirty.store(true,std::memory_order_release);
+                if(job.brush.type==7||job.brush.type==11) {
+                    gSculptMaskDirty.store(true,std::memory_order_release);
+                    gSculptMeshDirty.store(true,std::memory_order_release);
+                } else gSculptMeshDirty.store(true,std::memory_order_release);
             }
             gSculptJobsPending.fetch_sub(1, std::memory_order_release);
         }
@@ -138,6 +624,7 @@ struct SceneSnapshot {
     std::vector<nova::SceneObject> objects;
     std::unordered_map<uint32_t, nova::Mesh> customMeshes;
     std::unordered_map<uint32_t, std::vector<float>> sculptMasks;
+    std::vector<nova::glb::Asset> glbAssets;
     bool includesCustomMeshes = false;
     uint32_t selectedId = 0;
 };
@@ -150,7 +637,7 @@ SceneSnapshot captureScene(bool includeCustomMeshes = false) {
     SceneSnapshot snapshot;
     snapshot.objects = gScene.getObjects();
     snapshot.includesCustomMeshes = includeCustomMeshes;
-    if (includeCustomMeshes) { snapshot.customMeshes = gCustomMeshes; snapshot.sculptMasks = gSculptMasks; }
+    if (includeCustomMeshes) { snapshot.customMeshes = gCustomMeshes; snapshot.sculptMasks = gSculptMasks; snapshot.glbAssets = gGLBAssets; }
     snapshot.selectedId = gScene.selectedId();
     return snapshot;
 }
@@ -165,7 +652,7 @@ void recordUndo(bool includeCustomMeshes = false) {
 
 void restoreScene(const SceneSnapshot& snapshot) {
     gScene.clear();
-    if (snapshot.includesCustomMeshes) { gCustomMeshes = snapshot.customMeshes; gSculptMasks = snapshot.sculptMasks; }
+    if (snapshot.includesCustomMeshes) { gCustomMeshes = snapshot.customMeshes; gSculptMasks = snapshot.sculptMasks; gGLBAssets = snapshot.glbAssets; }
     for (const nova::SceneObject& object : snapshot.objects) {
         gScene.addObject(object);
     }
@@ -174,6 +661,7 @@ void restoreScene(const SceneSnapshot& snapshot) {
     }
     gRenderer.releaseAllMeshes();
     for (const auto& entry : gCustomMeshes) gRenderer.uploadMesh(entry.first, entry.second);
+    updateGLBAssets(0.0f, false);
     {
         std::lock_guard<std::mutex> qlock(gSculptQueueMutex);
         { const uint32_t dropped = static_cast<uint32_t>(gSculptQueue.size()); gSculptQueue.clear(); if (dropped) gSculptJobsPending.fetch_sub(dropped, std::memory_order_release); }
@@ -758,6 +1246,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
     );
 
     if (!gPaused) {
+        updateGLBAssets(dt, true);
         if (gVisualScript.enabled) {
             if (!gVisualScriptStarted) {
                 gVisualScriptRuntime.execute(gVisualScript, gScene, true, dt);
@@ -1182,7 +1671,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
     if (!file) return JNI_FALSE;
     file << std::setprecision(9);
-    file << "NOVA_PROJECT 2\n";
+    file << "NOVA_PROJECT 3\n";
     file << gScene.objectCount() << " " << gScene.selectedId() << " "
          << gSculptMeshId << "\n";
     file << gCamera.position.x << " " << gCamera.position.y << " " << gCamera.position.z << " "
@@ -1248,6 +1737,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
              << node.vectorValue.x << " " << node.vectorValue.y << " " << node.vectorValue.z << " "
              << node.value << " " << node.compareValue << " " << node.condition << "\n";
     }
+    writeGLBAssets(file);
 
     file.flush();
     const bool written = file.good();
@@ -1281,7 +1771,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     uint32_t selectedId = 0, sculptMeshId = 0;
     if (!(file >> magic >> version)) return JNI_FALSE;
     const bool legacy = magic == "NOVA_SCENE" && version == 1;
-    const bool current = magic == "NOVA_PROJECT" && version == 2;
+    const bool current = magic == "NOVA_PROJECT" && (version == 2 || version == 3);
     if (!legacy && !current) return JNI_FALSE;
     if (!(file >> objectCount) || objectCount > 10000) return JNI_FALSE;
     if (current && !(file >> selectedId >> sculptMeshId)) return JNI_FALSE;
@@ -1430,6 +1920,9 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
         }
     }
 
+    std::vector<nova::glb::Asset> loadedGLBAssets;
+    if (version >= 3 && !readGLBAssets(file, loadedGLBAssets, true)) return JNI_FALSE;
+
     std::lock_guard<std::mutex> lock(engineMutex);
     while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
         std::this_thread::yield();
@@ -1443,6 +1936,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     gRedoStack.clear();
     gCustomMeshes = std::move(loadedMeshes);
     gSculptMasks = std::move(loadedMasks);
+    gGLBAssets = std::move(loadedGLBAssets);
     gSculptMesh = std::move(loadedSculpt);
     gSculptMeshId = current ? sculptMeshId : 0;
     gVisualScript = std::move(loadedScript);
@@ -1458,6 +1952,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     for (const auto& entry : gCustomMeshes) {
         if (!gRenderer.uploadMesh(entry.first, entry.second)) return JNI_FALSE;
     }
+    updateGLBAssets(0.0f, false);
     if (gSculptMesh) {
         if (!gSculptMesh->uploadChunks()) return JNI_FALSE;
     }
@@ -1683,148 +2178,398 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     if (!rawPath) return -1;
     const std::string path(rawPath);
     env->ReleaseStringUTFChars(pathValue, rawPath);
+
     cgltf_options options{};
     cgltf_data* data = nullptr;
     if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success || !data) return -1;
     if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success ||
-        cgltf_validate(data) != cgltf_result_success) { cgltf_free(data); return -1; }
+        cgltf_validate(data) != cgltf_result_success) {
+        cgltf_free(data);
+        return -1;
+    }
+    if(data->nodes_count>10000 || data->meshes_count>2000 ||
+       data->skins_count>1000 || data->animations_count>100) {
+        cgltf_free(data);
+        return -1;
+    }
 
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) { cgltf_free(data); return -1; }
-    size_t imported = 0, totalVertices = 0;
-    uint32_t firstImportedId = 0;
-    float sceneMin[3]={
-        std::numeric_limits<float>::max(),
-        std::numeric_limits<float>::max(),
-        std::numeric_limits<float>::max()
-    };
-    float sceneMax[3]={
-        std::numeric_limits<float>::lowest(),
-        std::numeric_limits<float>::lowest(),
-        std::numeric_limits<float>::lowest()
-    };
+
+    nova::glb::Asset asset=buildGLBAsset(data,path);
+    if(asset.nodes.empty()) asset.nodes.emplace_back();
+    size_t imported=0, totalVertices=0;
     recordUndo(true);
-    for (cgltf_size mi = 0; mi < data->meshes_count && imported < 200; ++mi) {
-        const cgltf_mesh& src = data->meshes[mi];
-        for (cgltf_size pi = 0; pi < src.primitives_count && imported < 200; ++pi) {
-            const cgltf_primitive& prim = src.primitives[pi];
-            if (prim.type != cgltf_primitive_type_triangles) continue;
-            const cgltf_accessor *pos = nullptr, *norm = nullptr, *uv = nullptr;
-            for (cgltf_size ai = 0; ai < prim.attributes_count; ++ai) {
-                const cgltf_attribute& at = prim.attributes[ai];
-                if (at.type == cgltf_attribute_type_position) pos = at.data;
-                else if (at.type == cgltf_attribute_type_normal) norm = at.data;
-                else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) uv = at.data;
+
+    auto importPrimitive = [&](const cgltf_mesh& src, const cgltf_primitive& prim,
+                               size_t nodeIndex, const cgltf_skin* skin,
+                               const std::string& objectName, size_t primitiveIndex) {
+        if(imported>=200 || prim.type!=cgltf_primitive_type_triangles) return;
+        const cgltf_accessor *pos=nullptr,*norm=nullptr,*uv=nullptr;
+        const cgltf_accessor *jointSet[2]={nullptr,nullptr};
+        const cgltf_accessor *weightSet[2]={nullptr,nullptr};
+        for(cgltf_size ai=0;ai<prim.attributes_count;++ai) {
+            const cgltf_attribute& at=prim.attributes[ai];
+            if(at.type==cgltf_attribute_type_position) pos=at.data;
+            else if(at.type==cgltf_attribute_type_normal) norm=at.data;
+            else if(at.type==cgltf_attribute_type_texcoord && at.index==0) uv=at.data;
+            else if(at.type==cgltf_attribute_type_joints && at.index>=0 && at.index<2)
+                jointSet[at.index]=at.data;
+            else if(at.type==cgltf_attribute_type_weights && at.index>=0 && at.index<2)
+                weightSet[at.index]=at.data;
+        }
+        if(!pos || pos->count<3 || pos->count>250000 ||
+           totalVertices+pos->count>750000) return;
+        const size_t count=static_cast<size_t>(pos->count);
+        if(prim.indices && (prim.indices->count<3 || prim.indices->count>750000 ||
+                            prim.indices->count%3!=0)) return;
+
+        std::vector<float> positions(count*3), normals, texcoords;
+        if(cgltf_accessor_unpack_floats(pos,positions.data(),positions.size())!=positions.size()) return;
+        if(norm) {
+            normals.resize(count*3);
+            if(norm->count<count || cgltf_accessor_unpack_floats(norm,normals.data(),normals.size())!=normals.size()) return;
+        }
+        if(uv) {
+            texcoords.resize(count*2);
+            if(uv->count<count || cgltf_accessor_unpack_floats(uv,texcoords.data(),texcoords.size())!=texcoords.size()) return;
+        }
+        nova::Mesh mesh;
+        mesh.reserve(count,prim.indices?static_cast<size_t>(prim.indices->count):count*3);
+        for(size_t i=0;i<count;++i) {
+            const size_t p=i*3, t=i*2;
+            const nova::Vec3 position(positions[p],positions[p+1],positions[p+2]);
+            const nova::Vec3 normal=norm
+                ?nova::normalize(nova::Vec3(normals[p],normals[p+1],normals[p+2]))
+                :nova::Vec3(0,1,0);
+            mesh.addVertex(nova::Vertex(position,normal,
+                uv?texcoords[t]:0.0f,uv?texcoords[t+1]:0.0f));
+        }
+        bool valid = true;
+        if(prim.indices) {
+            const size_t ic=static_cast<size_t>(prim.indices->count);
+            for(size_t i=0;i<ic;i+=3) {
+                const cgltf_size a=cgltf_accessor_read_index(prim.indices,i);
+                const cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
+                const cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
+                if(a>=count || b>=count || d>=count) { valid=false; break; }
+                mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
             }
-            if (!pos || pos->count < 3 || pos->count > 250000 ||
-                totalVertices + pos->count > 750000) continue;
-            const size_t count = static_cast<size_t>(pos->count);
-            // GLB export stores world-space positions. Re-centre each mesh around
-            // its own bounds and move the SceneObject origin to that centre. This
-            // preserves its world position while making the object gizmo usable.
-            float minP[3]={
-                std::numeric_limits<float>::max(),
-                std::numeric_limits<float>::max(),
-                std::numeric_limits<float>::max()
-            };
-            float maxP[3]={
-                std::numeric_limits<float>::lowest(),
-                std::numeric_limits<float>::lowest(),
-                std::numeric_limits<float>::lowest()
-            };
-            bool valid = true;
-            for (size_t i=0;i<count;i++) {
-                cgltf_float sample[3]={0,0,0};
-                if (!cgltf_accessor_read_float(pos,i,sample,3)) { valid=false; break; }
-                for(int axis=0;axis<3;axis++) {
-                    minP[axis]=std::min(minP[axis],sample[axis]);
-                    maxP[axis]=std::max(maxP[axis],sample[axis]);
+        } else {
+            if(count%3) return;
+            for(size_t i=0;i<count;i+=3)
+                mesh.addTriangle(static_cast<uint32_t>(i),static_cast<uint32_t>(i+1),static_cast<uint32_t>(i+2));
+        }
+        if(!valid || !mesh.isValid()) return;
+        if(!norm) mesh.recalculateNormals();
+
+        nova::Color color(0.72f,0.74f,0.78f,1.0f);
+        float roughness=0.65f,metallic=0.0f;
+        if(prim.material) {
+            const auto& material=prim.material->pbr_metallic_roughness;
+            color=nova::Color(material.base_color_factor[0],material.base_color_factor[1],
+                material.base_color_factor[2],material.base_color_factor[3]);
+            roughness=std::clamp(material.roughness_factor,0.04f,1.0f);
+            metallic=std::clamp(material.metallic_factor,0.0f,1.0f);
+        }
+
+        std::string name=objectName.empty()?(src.name?src.name:"GLB Mesh"):objectName;
+        if(src.primitives_count>1) name+=" Part "+std::to_string(primitiveIndex+1);
+        nova::Transform transform;
+        const uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
+        nova::SceneObject* object=gScene.find(id);
+        if(!object || !gRenderer.uploadMesh(id,mesh)) {
+            gScene.removeObject(id);
+            return;
+        }
+        object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
+        object->material.roughness=roughness;
+        object->material.metallic=metallic;
+        gCustomMeshes[id]=mesh;
+        gSculptMasks[id]=std::vector<float>(count,0.0f);
+
+        nova::glb::MeshBinding binding;
+        binding.objectId=id;
+        binding.node=nodeIndex;
+        binding.baseMesh=mesh;
+
+        if(skin && skin->joints_count>0 && skin->joints_count<=256) {
+            binding.jointNodes.reserve(skin->joints_count);
+            binding.inverseBindMatrices.resize(skin->joints_count);
+            bool skinValid=true;
+            for(cgltf_size ji=0;ji<skin->joints_count;++ji) {
+                const int jointNode=glbNodeIndex(data,skin->joints[ji]);
+                if(jointNode<0) { skinValid=false; break; }
+                binding.jointNodes.push_back(jointNode);
+            }
+            if(skinValid && skin->inverse_bind_matrices) {
+                const cgltf_accessor* accessor=skin->inverse_bind_matrices;
+                if(accessor->count<skin->joints_count) skinValid=false;
+                else {
+                    std::vector<float> values(static_cast<size_t>(skin->joints_count)*16);
+                    if(cgltf_accessor_unpack_floats(accessor,values.data(),values.size())!=values.size())
+                        skinValid=false;
+                    else for(size_t ji=0;ji<skin->joints_count;++ji)
+                        for(int k=0;k<16;++k) binding.inverseBindMatrices[ji].m[k]=values[ji*16+k];
                 }
             }
-            if(!valid)continue;
-            const float centerX=(minP[0]+maxP[0])*0.5f;
-            const float centerY=(minP[1]+maxP[1])*0.5f;
-            const float centerZ=(minP[2]+maxP[2])*0.5f;
-            nova::Mesh mesh;
-            mesh.reserve(count, prim.indices ? static_cast<size_t>(prim.indices->count) : count * 3);
-            valid = true;
-            for (size_t i = 0; i < count; ++i) {
-                cgltf_float p[3]={0,0,0}, n[3]={0,1,0}, t[2]={0,0};
-                if (!cgltf_accessor_read_float(pos, i, p, 3)) { valid=false; break; }
-                if (norm) cgltf_accessor_read_float(norm, i, n, 3);
-                if (uv) cgltf_accessor_read_float(uv, i, t, 2);
-                mesh.addVertex(nova::Vertex(nova::Vec3(
-                    p[0]-centerX,p[1]-centerY,p[2]-centerZ
-                ),nova::normalize(nova::Vec3(n[0],n[1],n[2])),t[0],t[1]));
-            }
-            if (!valid) continue;
-            if (prim.indices) {
-                const size_t ic = static_cast<size_t>(prim.indices->count);
-                if (ic < 3 || ic > 750000 || ic % 3) continue;
-                for (size_t i=0; i<ic; i+=3) {
-                    cgltf_size a=cgltf_accessor_read_index(prim.indices,i);
-                    cgltf_size b=cgltf_accessor_read_index(prim.indices,i+1);
-                    cgltf_size d=cgltf_accessor_read_index(prim.indices,i+2);
-                    if (a>=count || b>=count || d>=count) { valid=false; break; }
-                    mesh.addTriangle(static_cast<uint32_t>(a),static_cast<uint32_t>(b),static_cast<uint32_t>(d));
+            if(skinValid) {
+                if(!skin->inverse_bind_matrices)
+                    for(auto& matrix:binding.inverseBindMatrices) matrix.identity();
+                if(jointSet[0] && weightSet[0]) {
+                    std::vector<float> jointValues[2], weightValues[2];
+                    bool setsValid[2]={false,false};
+                    for(int set=0;set<2;++set) {
+                        if(!jointSet[set] || !weightSet[set] ||
+                           jointSet[set]->count<count || weightSet[set]->count<count) continue;
+                        jointValues[set].resize(count*4);
+                        weightValues[set].resize(count*4);
+                        setsValid[set]=
+                            cgltf_accessor_unpack_floats(jointSet[set],jointValues[set].data(),jointValues[set].size())==jointValues[set].size() &&
+                            cgltf_accessor_unpack_floats(weightSet[set],weightValues[set].data(),weightValues[set].size())==weightValues[set].size();
+                    }
+                    if(setsValid[0]) {
+                        binding.influences.resize(count);
+                        for(size_t vi=0;vi<count;++vi) {
+                            auto& influence=binding.influences[vi];
+                            size_t slot=0;
+                            for(int set=0;set<2;++set) {
+                                if(!setsValid[set]) continue;
+                                for(int k=0;k<4 && slot<8;++k,++slot) {
+                                    const float jointValue=jointValues[set][vi*4+static_cast<size_t>(k)];
+                                    const float weight=weightValues[set][vi*4+static_cast<size_t>(k)];
+                                    if(!std::isfinite(jointValue) || jointValue<0.0f ||
+                                       jointValue>=static_cast<float>(binding.jointNodes.size()) ||
+                                       !std::isfinite(weight) || weight<=0.0f) continue;
+                                    influence.joints[slot]=static_cast<uint32_t>(jointValue+0.5f);
+                                    influence.weights[slot]=weight;
+                                }
+                            }
+                            float sum=0.0f;
+                            for(float weight:influence.weights) sum+=weight;
+                            if(sum>1e-8f) for(float& weight:influence.weights) weight/=sum;
+                        }
+                    }
                 }
             } else {
-                if (count % 3) continue;
-                for (size_t i=0;i<count;i+=3)
-                    mesh.addTriangle(static_cast<uint32_t>(i),static_cast<uint32_t>(i+1),static_cast<uint32_t>(i+2));
+                binding.jointNodes.clear();
+                binding.inverseBindMatrices.clear();
             }
-            if (!valid || !mesh.isValid()) continue;
-            if (!norm) mesh.recalculateNormals();
-            nova::Color color(0.72f,0.74f,0.78f,1.0f);
-            float roughness=0.65f, metallic=0.0f;
-            if (prim.material) {
-                const auto& m=prim.material->pbr_metallic_roughness;
-                color=nova::Color(m.base_color_factor[0],m.base_color_factor[1],m.base_color_factor[2],m.base_color_factor[3]);
-                roughness=std::clamp(m.roughness_factor,0.04f,1.0f);
-                metallic=std::clamp(m.metallic_factor,0.0f,1.0f);
+        }
+
+        const size_t targetCount=std::min<size_t>(32,prim.targets_count);
+        binding.morphTargets.reserve(targetCount);
+        for(size_t ti=0;ti<targetCount;++ti) {
+            const cgltf_morph_target& sourceTarget=prim.targets[ti];
+            const cgltf_accessor *positionDelta=nullptr,*normalDelta=nullptr;
+            for(cgltf_size ai=0;ai<sourceTarget.attributes_count;++ai) {
+                const cgltf_attribute& at=sourceTarget.attributes[ai];
+                if(at.type==cgltf_attribute_type_position) positionDelta=at.data;
+                else if(at.type==cgltf_attribute_type_normal) normalDelta=at.data;
             }
-            std::string name=src.name ? src.name : "Blender Mesh";
-            if (src.primitives_count>1) name += " "+std::to_string(pi+1);
-            nova::Transform transform;
-            transform.position=nova::Vec3(centerX,centerY,centerZ);
-            uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
-            nova::SceneObject* object=gScene.find(id);
-            if (!object || !gRenderer.uploadMesh(id,mesh)) {
-                gRenderer.releaseMesh(id);
-                gScene.removeObject(id);
-                continue;
-            }
-            gCustomMeshes[id] = mesh;
-            object->material.baseColor=nova::Vec3(color.r,color.g,color.b);
-            object->material.roughness=roughness;
-            object->material.metallic=metallic;
-            if(firstImportedId==0)firstImportedId=id;
-            for(int axis=0;axis<3;axis++) {
-                sceneMin[axis]=std::min(sceneMin[axis],minP[axis]);
-                sceneMax[axis]=std::max(sceneMax[axis],maxP[axis]);
-            }
-            totalVertices+=count;
-            ++imported;
+            nova::glb::MorphTarget target;
+            target.name=(src.target_names && ti<src.target_names_count && src.target_names[ti])
+                ?src.target_names[ti]:"Morph "+std::to_string(ti+1);
+            if(!glbReadVec3Accessor(positionDelta,count,target.positions) ||
+               !glbReadVec3Accessor(normalDelta,count,target.normals)) continue;
+            binding.morphTargets.push_back(std::move(target));
+        }
+
+        asset.meshes.push_back(std::move(binding));
+        totalVertices+=count;
+        ++imported;
+    };
+
+    bool foundNodeMesh=false;
+    for(cgltf_size ni=0;ni<data->nodes_count && imported<200;++ni) {
+        const cgltf_node& node=data->nodes[ni];
+        if(!node.mesh) continue;
+        foundNodeMesh=true;
+        const std::string nodeName=node.name?node.name:(node.mesh->name?node.mesh->name:"GLB Object");
+        for(cgltf_size pi=0;pi<node.mesh->primitives_count && imported<200;++pi)
+            importPrimitive(*node.mesh,node.mesh->primitives[pi],static_cast<size_t>(ni),
+                node.skin,nodeName,static_cast<size_t>(pi));
+    }
+    if(!foundNodeMesh) {
+        for(cgltf_size mi=0;mi<data->meshes_count && imported<200;++mi) {
+            const cgltf_mesh& mesh=data->meshes[mi];
+            for(cgltf_size pi=0;pi<mesh.primitives_count && imported<200;++pi)
+                importPrimitive(mesh,mesh.primitives[pi],0,nullptr,
+                    mesh.name?mesh.name:"GLB Mesh",static_cast<size_t>(pi));
         }
     }
+
+    if(imported>0) {
+        if(!asset.clips.empty()) {
+            asset.activeClip=0;
+            asset.time=0.0f;
+            asset.playing=true;
+        }
+        gGLBAssets.push_back(std::move(asset));
+        updateGLBAssets(0.0f,false);
+        gScene.deselect();
+    }
     cgltf_free(data);
-    if (!imported) return 0;
-    if(firstImportedId!=0)gScene.select(firstImportedId);
-    const nova::Vec3 target(
-        (sceneMin[0]+sceneMax[0])*0.5f,
-        (sceneMin[1]+sceneMax[1])*0.5f,
-        (sceneMin[2]+sceneMax[2])*0.5f
-    );
-    const nova::Vec3 halfExtent(
-        (sceneMax[0]-sceneMin[0])*0.5f,
-        (sceneMax[1]-sceneMin[1])*0.5f,
-        (sceneMax[2]-sceneMin[2])*0.5f
-    );
-    const float radius=std::max(nova::length(halfExtent),0.5f);
-    const float distance=std::max(radius*2.8f,4.0f);
-    gCamera.position=target+nova::Vec3(distance*0.55f,distance*0.45f,distance);
-    setCameraDirection(target-gCamera.position);
+    if(!imported) return 0;
+    NOVA_LOG("Imported GLB: meshes=%zu, nodes=%zu, clips=%zu, skin/morph bindings=%zu",
+        imported,gGLBAssets.back().nodes.size(),gGLBAssets.back().clips.size(),gGLBAssets.back().meshes.size());
     return static_cast<jint>(imported);
+}
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBAssets(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    for(size_t ai=0;ai<gGLBAssets.size();++ai) {
+        const auto& asset=gGLBAssets[ai];
+        rows.push_back(std::to_string(ai)+"|"+asset.name+"|"+
+            std::to_string(asset.nodes.size())+"|"+
+            std::to_string(asset.meshes.size())+"|"+
+            std::to_string(asset.clips.size()));
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBSkeleton(JNIEnv* env, jclass, jint assetIndex) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    if(assetIndex>=0 && static_cast<size_t>(assetIndex)<gGLBAssets.size()) {
+        const auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+        std::vector<bool> isJoint(asset.nodes.size(),false);
+        for(const auto& binding:asset.meshes)
+            for(int joint:binding.jointNodes)
+                if(joint>=0 && static_cast<size_t>(joint)<isJoint.size())
+                    isJoint[static_cast<size_t>(joint)]=true;
+        for(size_t ni=0;ni<asset.nodes.size();++ni) {
+            const auto& node=asset.nodes[ni];
+            rows.push_back(std::to_string(ni)+"|"+std::to_string(node.parent)+"|"+
+                (isJoint[ni]?"1":"0")+"|"+node.name);
+        }
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBMorphTargets(
+    JNIEnv* env, jclass, jint assetIndex, jint bindingIndex
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    if(assetIndex>=0 && static_cast<size_t>(assetIndex)<gGLBAssets.size()) {
+        const auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+        if(bindingIndex>=0 && static_cast<size_t>(bindingIndex)<asset.meshes.size()) {
+            const auto& binding=asset.meshes[static_cast<size_t>(bindingIndex)];
+            const auto& weights=asset.nodes[binding.node].morphWeights;
+            for(size_t ti=0;ti<binding.morphTargets.size();++ti) {
+                const float weight=ti<weights.size()?weights[ti]:0.0f;
+                rows.push_back(std::to_string(ti)+"|"+binding.morphTargets[ti].name+"|"+
+                    std::to_string(weight));
+            }
+        }
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBMorphWeight(
+    JNIEnv*, jclass, jint assetIndex, jint bindingIndex, jint targetIndex, jfloat weight
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size() ||
+       !std::isfinite(weight) || weight<-4.0f || weight>4.0f) return JNI_FALSE;
+    auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+    if(bindingIndex<0 || static_cast<size_t>(bindingIndex)>=asset.meshes.size()) return JNI_FALSE;
+    const auto& binding=asset.meshes[static_cast<size_t>(bindingIndex)];
+    if(targetIndex<0 || static_cast<size_t>(targetIndex)>=binding.morphTargets.size() ||
+       binding.node>=asset.nodes.size()) return JNI_FALSE;
+    auto& weights=asset.nodes[binding.node].morphWeights;
+    if(weights.size()<binding.morphTargets.size()) weights.resize(binding.morphTargets.size(),0.0f);
+    weights[static_cast<size_t>(targetIndex)]=weight;
+    updateGLBAssets(0.0f,false);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetGLBAnimations(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    std::vector<std::string> rows;
+    for(size_t ai=0;ai<gGLBAssets.size();++ai) {
+        const auto& asset=gGLBAssets[ai];
+        for(size_t ci=0;ci<asset.clips.size();++ci) {
+            const auto& clip=asset.clips[ci];
+            rows.push_back(std::to_string(ai)+"|"+std::to_string(ci)+"|"+asset.name+"|"+
+                clip.name+"|"+std::to_string(clip.duration));
+        }
+    }
+    jclass stringClass=env->FindClass("java/lang/String");
+    jobjectArray result=env->NewObjectArray(static_cast<jsize>(rows.size()),stringClass,nullptr);
+    for(jsize i=0;i<static_cast<jsize>(rows.size());++i) {
+        jstring value=env->NewStringUTF(rows[static_cast<size_t>(i)].c_str());
+        env->SetObjectArrayElement(result,i,value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBAnimation(
+    JNIEnv*, jclass, jint assetIndex, jint clipIndex, jboolean playing
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size()) return JNI_FALSE;
+    auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+    if(clipIndex<0 || static_cast<size_t>(clipIndex)>=asset.clips.size()) return JNI_FALSE;
+    asset.activeClip=clipIndex;
+    asset.time=0.0f;
+    asset.playing=playing==JNI_TRUE;
+    updateGLBAssets(0.0f,false);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBAnimationTime(
+    JNIEnv*, jclass, jint assetIndex, jfloat seconds
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size() ||
+       !std::isfinite(seconds) || seconds<0.0f) return JNI_FALSE;
+    auto& asset=gGLBAssets[static_cast<size_t>(assetIndex)];
+    if(asset.activeClip<0 || static_cast<size_t>(asset.activeClip)>=asset.clips.size()) return JNI_FALSE;
+    const float duration=asset.clips[static_cast<size_t>(asset.activeClip)].duration;
+    asset.time=duration>1e-6f?std::fmod(seconds,duration):0.0f;
+    updateGLBAssets(0.0f,false);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetGLBAnimationPlaying(
+    JNIEnv*, jclass, jint assetIndex, jboolean playing
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if(assetIndex<0 || static_cast<size_t>(assetIndex)>=gGLBAssets.size()) return JNI_FALSE;
+    gGLBAssets[static_cast<size_t>(assetIndex)].playing=playing==JNI_TRUE;
+    return JNI_TRUE;
 }
 
 JNIEXPORT jint JNICALL
@@ -1835,12 +2580,18 @@ Java_com_novaingine_v2_NativeBridge_nativeClearMeshyImported(
     if (!gInitialized) return -1;
 
     std::vector<uint32_t> removeIds;
+    for (const auto& asset : gGLBAssets) {
+        for (const auto& binding : asset.meshes) {
+            if (binding.objectId != 0 && std::find(removeIds.begin(), removeIds.end(), binding.objectId) == removeIds.end())
+                removeIds.push_back(binding.objectId);
+        }
+    }
     for (const nova::SceneObject& object : gScene.getObjects()) {
         if (object.name.rfind("Meshy3D: ", 0) == 0) {
             removeIds.push_back(object.id);
         }
     }
-    if (removeIds.empty()) return 0;
+    if (removeIds.empty() && gGLBAssets.empty()) return 0;
 
     recordUndo(true);
     for (uint32_t id : removeIds) {
@@ -1849,6 +2600,7 @@ Java_com_novaingine_v2_NativeBridge_nativeClearMeshyImported(
         gCustomMeshes.erase(id);
         gSculptMasks.erase(id);
     }
+    gGLBAssets.clear();
     gScene.deselect();
     return static_cast<jint>(removeIds.size());
 }
@@ -2177,6 +2929,22 @@ Java_com_novaingine_v2_NativeBridge_nativeSculptAtScreen(
     brush.type=std::clamp((int)brushValue,0,24);
     brush.symmetryAxis=std::clamp((int)symmetryAxisValue,-1,2);
     brush.subtract=subtractValue==JNI_TRUE;
+    brush.dynamicTopology=gDynamicTopologyEnabled;
+    brush.dynamicTopologyDetail=gDynamicTopologyDetail;
+    if(gFaceSetPaintMode){
+        bool painted=false;
+        {
+            std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+            if(gSculptMesh) painted=gSculptMesh->paintFaceSet(hit.triangle,hit.point,brush.radius,gActiveFaceSet);
+        }
+        if(painted) gSculptMeshDirty.store(true,std::memory_order_release);
+        gPreviousSculptHit=hit.point;
+        gPreviousSculptNormal=hit.normal;
+        gHasPreviousSculptHit=true;
+        gRenderer.setSculptCursor(true,sculptLocalToWorldPoint(hit.point,object->transform),
+            sculptLocalToWorldNormal(hit.normal,object->transform),(float)radiusValue);
+        return painted?1:0;
+    }
 
     if(!gHasPreviousSculptHit) {
         enqueueSculptJob(SculptDabJob{hit.point,hit.normal,nova::Vec3(),brush,false,false});
@@ -2211,6 +2979,196 @@ Java_com_novaingine_v2_NativeBridge_nativeEndSculptStroke(JNIEnv*, jclass) {
     gHasPreviousSculptHit=false;
     enqueueSculptJob(SculptDabJob{nova::Vec3(),nova::Vec3(),nova::Vec3(),nova::SculptMesh::Brush{},false,true});
 }
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeVoxelRemeshSculptMesh(
+    JNIEnv*, jclass, jint resolutionValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    const int resolution = std::clamp(static_cast<int>(resolutionValue), 24, 96);
+    bool remeshed = false;
+    try { remeshed = gSculptMesh->voxelRemesh(resolution); }
+    catch (...) { return -4; }
+    if (!remeshed) return -4;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -5;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -6;
+    }
+    if (!gSculptMesh->uploadChunks()) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -7;
+    }
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetDynamicTopologyOptions(
+    JNIEnv*, jclass, jboolean enabled, jfloat detailValue
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gDynamicTopologyEnabled = enabled == JNI_TRUE;
+    gDynamicTopologyDetail = std::clamp(static_cast<float>(detailValue), 0.06f, 0.75f);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAddMultiresLevel(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh->addMultiresLevel()) return -4;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -5;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) return -6;
+    if (!gSculptMesh->uploadChunks()) return -7;
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetMultiresLevel(
+    JNIEnv*, jclass, jint levelValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh->setMultiresLevel(std::clamp(static_cast<int>(levelValue), 0, 4))) return -4;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -5;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) return -6;
+    if (!gSculptMesh->uploadChunks()) return -7;
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetMultiresLevel(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gSculptMesh) return 0;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeCreateFaceSet(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || !gSculptMesh || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    gActiveFaceSet = gSculptMesh->createFaceSet();
+    gSculptMesh->activeFaceSet = gActiveFaceSet;
+    gSculptMesh->setFaceSetOverlay(true);
+    gSculptMeshDirty.store(true, std::memory_order_release);
+    gFaceSetPaintMode = true;
+    return static_cast<jint>(gActiveFaceSet);
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetPaintMode(JNIEnv*, jclass, jboolean enabled) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gFaceSetPaintMode = enabled == JNI_TRUE;
+    if (gFaceSetPaintMode && gSculptMesh) {
+        std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+        gSculptMesh->setFaceSetOverlay(true);
+        gSculptMesh->activeFaceSet = gActiveFaceSet;
+        gSculptMeshDirty.store(true, std::memory_order_release);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetOverlay(JNIEnv*, jclass, jboolean enabled) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gSculptMesh) return;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    gSculptMesh->setFaceSetOverlay(enabled == JNI_TRUE);
+    gSculptMeshDirty.store(true, std::memory_order_release);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeApplySculptMaskOperation(
+    JNIEnv*, jclass, jint operationValue, jfloat strengthValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh || gSculptMesh->positions.empty()) return -4;
+    const int operation = std::clamp(static_cast<int>(operationValue), 0, 5);
+    const float strength = std::clamp(static_cast<float>(strengthValue), 0.0f, 1.0f);
+    const std::vector<float> original = gSculptMesh->mask;
+    if (original.size() != gSculptMesh->positions.size()) return -5;
+    std::vector<float> updated = original;
+    for (size_t i = 0; i < original.size(); ++i) {
+        const float current = std::clamp(original[i], 0.0f, 1.0f);
+        if (operation == 0) { updated[i] = 0.0f; continue; }
+        if (operation == 1) { updated[i] = 1.0f - current; continue; }
+        float sum = current, minimum = current, maximum = current;
+        uint32_t count = 1;
+        if (i + 1 < gSculptMesh->adjacencyOffsets.size()) {
+            for (uint32_t q = gSculptMesh->adjacencyOffsets[i]; q < gSculptMesh->adjacencyOffsets[i + 1]; ++q) {
+                const uint32_t neighbor = gSculptMesh->adjacency[q];
+                if (neighbor >= original.size()) continue;
+                const float value = std::clamp(original[neighbor], 0.0f, 1.0f);
+                sum += value; minimum = std::min(minimum, value); maximum = std::max(maximum, value); ++count;
+            }
+        }
+        const float average = sum / static_cast<float>(count);
+        if (operation == 2) updated[i] = current + (average - current) * strength;
+        else if (operation == 3) updated[i] = std::clamp(current + (current - average) * strength, 0.0f, 1.0f);
+        else if (operation == 4) updated[i] = current + (maximum - current) * strength;
+        else updated[i] = current + (minimum - current) * strength;
+    }
+    bool changed = false;
+    for (size_t i = 0; i < updated.size(); ++i) {
+        if (std::fabs(updated[i] - original[i]) > 0.00001f) { changed = true; break; }
+    }
+    if (!changed) return 0;
+    gSculptMesh->mask = std::move(updated);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    for (auto& chunk : gSculptMesh->chunks) chunk.dirty = true;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -6;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -7;
+    }
+    if (!gSculptMesh->uploadChunks()) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -8;
+    }
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    return 1;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSculptSelectedMesh(
     JNIEnv*, jclass, jfloat cxValue, jfloat cyValue, jfloat czValue,
@@ -2861,6 +3819,7 @@ Java_com_novaingine_v2_NativeBridge_nativeCreateEmptyScene(
 
     gCustomMeshes.clear();
     gSculptMasks.clear();
+    gGLBAssets.clear();
     gVisualScript = nova::VisualScript();
     gVisualScriptStarted = false;
     gUndoStack.clear();
@@ -2904,6 +3863,7 @@ Java_com_novaingine_v2_NativeBridge_nativeResetScene(
     applyShowFlags(30); // shadows, sky, characters and statistics; editor grid off.
     gCustomMeshes.clear();
     gSculptMasks.clear();
+    gGLBAssets.clear();
     gRenderer.releaseAllMeshes();
     frameAllObjects();
     // Override the generic bounding-box view with the authored front-facing

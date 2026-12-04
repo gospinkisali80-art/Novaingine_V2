@@ -23,6 +23,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.HorizontalScrollView;
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
@@ -435,8 +436,12 @@ public final class MainActivity extends Activity
 
         addDrawerSection("WORLD BUILDING");
         addDrawerItem("Terrain Sculpting", "Sculpt the generated terrain surface", this::showTerrainSculptor);
-        addDrawerItem("Meshy3D Editor", "Open the docked 3D workspace with viewport, Outliner, object properties, tools and timeline", this::showMeshSculptor);
+        addDrawerItem("Meshy3D Editor", "Open the docked Meshy3D modelling, UV, texture, sculpt and animation workspace", this::showMeshSculptor);
+        addDrawerItem("Import Meshy3D Model (.glb)", "Transfer mesh parts, skeleton, skin weights, morph targets and animation data into Novaingine", this::openGlbPicker);
+        addDrawerItem("Meshy3D Asset Library", "Inspect imported models, bone hierarchies, morph targets and animation clips", this::showMeshyAssetLibrary);
         addDrawerItem("Foliage Painting", "Paint trees and bushes into the scene", this::showFoliagePainter);
+        addDrawerSection("ANIMATION");
+        addDrawerItem("Animation Clips", "Play, pause and scrub imported Meshy3D character animation", () -> showGLBAnimationList(-1));
         addDrawerItem("Import Blender Model (.glb)", "Import a Blender-exported glTF binary model", this::openGlbPicker);
 
         addDrawerSection("RENDERING");
@@ -2081,6 +2086,302 @@ public final class MainActivity extends Activity
                         "Model import error: " + error.getMessage(), android.widget.Toast.LENGTH_LONG).show());
             }
         }, "Nova-GLB-Copy").start();
+    }
+
+    private int glbInt(String[] fields, int index, int fallback) {
+        if (fields == null || index < 0 || index >= fields.length) return fallback;
+        try { return Integer.parseInt(fields[index]); }
+        catch (Exception ignored) { return fallback; }
+    }
+
+    private float glbFloat(String[] fields, int index, float fallback) {
+        if (fields == null || index < 0 || index >= fields.length) return fallback;
+        try {
+            float value = Float.parseFloat(fields[index]);
+            return Float.isFinite(value) ? value : fallback;
+        } catch (Exception ignored) { return fallback; }
+    }
+
+    private void showMeshyAssetLibrary() {
+        closeToolsDrawer();
+        engineSurface.getGLBAssets(assets -> {
+            if (assets == null || assets.length == 0) {
+                new AlertDialog.Builder(this)
+                        .setTitle("MESHY3D ASSET LIBRARY")
+                        .setMessage("No Meshy3D or GLB models have been imported into this project yet. Import a .glb export to bring its mesh parts, skeleton, morph targets and animation clips into Novaingine.")
+                        .setPositiveButton("IMPORT MODEL", (d, w) -> openGlbPicker())
+                        .setNegativeButton("CLOSE", null)
+                        .show();
+                return;
+            }
+
+            String[] labels = new String[assets.length];
+            for (int i = 0; i < assets.length; i++) {
+                String[] fields = assets[i].split("\\|", -1);
+                String name = fields.length > 1 ? fields[1] : "Imported Model " + (i + 1);
+                int nodes = glbInt(fields, 2, 0);
+                int meshes = glbInt(fields, 3, 0);
+                int clips = glbInt(fields, 4, 0);
+                labels[i] = name + "  •  " + meshes + " mesh parts  •  "
+                        + nodes + " nodes  •  " + clips + " clips";
+            }
+
+            new AlertDialog.Builder(this)
+                    .setTitle("MESHY3D ASSET LIBRARY")
+                    .setItems(labels, (dialog, which) -> showMeshyAssetDetails(assets[which]))
+                    .setNeutralButton("IMPORT MODEL", (dialog, which) -> openGlbPicker())
+                    .setNegativeButton("CLOSE", null)
+                    .show();
+        });
+    }
+
+    private void showMeshyAssetDetails(String assetRow) {
+        String[] fields = assetRow == null ? new String[0] : assetRow.split("\\|", -1);
+        int assetIndex = glbInt(fields, 0, -1);
+        if (assetIndex < 0) return;
+        String assetName = fields.length > 1 ? fields[1] : "Imported Meshy3D Model";
+        int nodes = glbInt(fields, 2, 0);
+        int meshes = glbInt(fields, 3, 0);
+        int clips = glbInt(fields, 4, 0);
+
+        new AlertDialog.Builder(this)
+                .setTitle(assetName)
+                .setMessage("Mesh parts: " + meshes + "\nScene nodes: " + nodes
+                        + "\nAnimation clips: " + clips
+                        + "\n\nThe imported GLB keeps supported node transforms, skin weights, inverse-bind data, morph targets and animation tracks.")
+                .setItems(new String[]{"BONE / NODE HIERARCHY", "MORPH TARGETS", "ANIMATION CLIPS"},
+                        (dialog, which) -> {
+                            if (which == 0) showMeshySkeleton(assetIndex, assetName);
+                            else if (which == 1) showMeshyMorphTargets(assetIndex, meshes, assetName);
+                            else showGLBAnimationList(assetIndex);
+                        })
+                .setPositiveButton("DONE", null)
+                .show();
+    }
+
+    private void showMeshySkeleton(int assetIndex, String assetName) {
+        engineSurface.getGLBSkeleton(assetIndex, rows -> {
+            if (rows == null || rows.length == 0) {
+                new AlertDialog.Builder(this).setTitle(assetName + " HIERARCHY")
+                        .setMessage("This model has no node or bone hierarchy.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+
+            java.util.HashMap<Integer, Integer> parents = new java.util.HashMap<>();
+            java.util.HashMap<Integer, String> names = new java.util.HashMap<>();
+            java.util.HashSet<Integer> joints = new java.util.HashSet<>();
+            java.util.ArrayList<Integer> order = new java.util.ArrayList<>();
+            for (String row : rows) {
+                String[] item = row.split("\\|", 4);
+                int index = glbInt(item, 0, -1);
+                if (index < 0) continue;
+                parents.put(index, glbInt(item, 1, -1));
+                names.put(index, item.length > 3 ? item[3] : ("Node " + index));
+                if (glbInt(item, 2, 0) == 1) joints.add(index);
+                order.add(index);
+            }
+
+            StringBuilder text = new StringBuilder();
+            for (int index : order) {
+                int depth = 0;
+                int parent = parents.getOrDefault(index, -1);
+                java.util.HashSet<Integer> visited = new java.util.HashSet<>();
+                while (parent >= 0 && parents.containsKey(parent) && visited.add(parent)
+                        && depth < 32) {
+                    depth++;
+                    parent = parents.getOrDefault(parent, -1);
+                }
+                for (int i = 0; i < depth; i++) text.append("    ");
+                text.append(joints.contains(index) ? "BONE  " : "NODE  ")
+                        .append(names.get(index)).append("\n");
+            }
+
+            new AlertDialog.Builder(this)
+                    .setTitle(assetName + " HIERARCHY")
+                    .setMessage(text.toString())
+                    .setPositiveButton("DONE", null)
+                    .show();
+        });
+    }
+
+    private void showMeshyMorphTargets(int assetIndex, int meshCount, String assetName) {
+        java.util.ArrayList<String> targets = new java.util.ArrayList<>();
+        int bindingCount = Math.max(0, Math.min(meshCount, 256));
+        collectMeshyMorphTargets(assetIndex, 0, bindingCount, targets, () -> {
+            if (targets.isEmpty()) {
+                new AlertDialog.Builder(this).setTitle(assetName + " MORPH TARGETS")
+                        .setMessage("No morph targets were included in this model.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+
+            String[] labels = new String[targets.size()];
+            for (int i = 0; i < targets.size(); i++) {
+                String[] item = targets.get(i).split("\\|", 5);
+                String targetName = item.length > 2 ? item[2] : "Morph Target";
+                float weight = glbFloat(item, 3, 0.0f);
+                labels[i] = "Mesh " + glbInt(item, 0, 0) + "  •  " + targetName
+                        + "  (" + String.format(java.util.Locale.US, "%.2f", weight) + ")";
+            }
+
+            new AlertDialog.Builder(this)
+                    .setTitle(assetName + " MORPH TARGETS")
+                    .setItems(labels, (dialog, which) -> showMeshyMorphWeightEditor(assetIndex, targets.get(which)))
+                    .setPositiveButton("DONE", null)
+                    .show();
+        });
+    }
+
+    private void collectMeshyMorphTargets(int assetIndex, int bindingIndex, int bindingCount,
+                                          java.util.ArrayList<String> output, Runnable done) {
+        if (bindingIndex >= bindingCount) {
+            done.run();
+            return;
+        }
+        engineSurface.getGLBMorphTargets(assetIndex, bindingIndex, rows -> {
+            if (rows != null) {
+                for (String row : rows) output.add(bindingIndex + "|" + row);
+            }
+            collectMeshyMorphTargets(assetIndex, bindingIndex + 1, bindingCount, output, done);
+        });
+    }
+
+    private void showMeshyMorphWeightEditor(int assetIndex, String targetRow) {
+        String[] fields = targetRow.split("\\|", 5);
+        int binding = glbInt(fields, 0, -1);
+        int target = glbInt(fields, 1, -1);
+        String name = fields.length > 2 ? fields[2] : "Morph Target";
+        float initial = glbFloat(fields, 3, 0.0f);
+        if (binding < 0 || target < 0) return;
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(14), dp(20), dp(8));
+        TextView valueLabel = new TextView(this);
+        valueLabel.setTextColor(Color.WHITE);
+        valueLabel.setTextSize(13);
+        content.addView(valueLabel);
+        SeekBar weight = new SeekBar(this);
+        weight.setMax(200);
+        weight.setProgress(Math.max(0, Math.min(200, Math.round((initial + 1.0f) * 100.0f))));
+        content.addView(weight);
+        valueLabel.setText(name + "  •  " + String.format(java.util.Locale.US, "%.2f", initial));
+        weight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                float next = progress / 100.0f - 1.0f;
+                valueLabel.setText(name + "  •  " + String.format(java.util.Locale.US, "%.2f", next));
+                if (fromUser) engineSurface.setGLBMorphWeight(assetIndex, binding, target, next);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle("MORPH WEIGHT")
+                .setView(content)
+                .setPositiveButton("SAVE", (dialog, which) -> saveImportedAssetChanges())
+                .setNegativeButton("CLOSE", (dialog, which) -> saveImportedAssetChanges())
+                .show();
+    }
+
+    private void showGLBAnimationList(int selectedAssetIndex) {
+        engineSurface.getGLBAnimations(rows -> {
+            java.util.ArrayList<String> clips = new java.util.ArrayList<>();
+            for (String row : rows == null ? new String[0] : rows) {
+                String[] fields = row.split("\\|", 6);
+                if (selectedAssetIndex >= 0 && glbInt(fields, 0, -1) != selectedAssetIndex) continue;
+                clips.add(row);
+            }
+
+            if (clips.isEmpty()) {
+                new AlertDialog.Builder(this)
+                        .setTitle("MESHY3D ANIMATION")
+                        .setMessage("No imported animation clips were found. Import a Meshy3D GLB that contains animation data to use playback here.")
+                        .setPositiveButton("IMPORT MODEL", (dialog, which) -> openGlbPicker())
+                        .setNegativeButton("CLOSE", null)
+                        .show();
+                return;
+            }
+
+            String[] labels = new String[clips.size()];
+            for (int i = 0; i < clips.size(); i++) {
+                String[] fields = clips.get(i).split("\\|", 6);
+                String model = fields.length > 2 ? fields[2] : "Model";
+                String clip = fields.length > 3 ? fields[3] : "Animation";
+                float duration = glbFloat(fields, 4, 0.0f);
+                labels[i] = model + "  •  " + clip + "  ("
+                        + String.format(java.util.Locale.US, "%.2f s", duration) + ")";
+            }
+
+            new AlertDialog.Builder(this)
+                    .setTitle("ANIMATION CLIPS")
+                    .setItems(labels, (dialog, which) -> showGLBAnimationControls(clips.get(which)))
+                    .setNegativeButton("CLOSE", null)
+                    .show();
+        });
+    }
+
+    private void showGLBAnimationControls(String clipRow) {
+        String[] fields = clipRow.split("\\|", 6);
+        int assetIndex = glbInt(fields, 0, -1);
+        int clipIndex = glbInt(fields, 1, -1);
+        String assetName = fields.length > 2 ? fields[2] : "Imported Model";
+        String clipName = fields.length > 3 ? fields[3] : "Animation";
+        float duration = Math.max(0.0f, glbFloat(fields, 4, 0.0f));
+        if (assetIndex < 0 || clipIndex < 0) return;
+
+        engineSurface.setGLBAnimation(assetIndex, clipIndex, false);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(14), dp(20), dp(8));
+        TextView info = new TextView(this);
+        info.setTextColor(Color.WHITE);
+        info.setText(assetName + "\n" + clipName + "\nDuration: "
+                + String.format(java.util.Locale.US, "%.2f seconds", duration));
+        content.addView(info);
+        TextView timeLabel = new TextView(this);
+        timeLabel.setTextColor(0xFF9EADBF);
+        timeLabel.setText("Position: 0.00 s");
+        timeLabel.setPadding(0, dp(10), 0, dp(2));
+        content.addView(timeLabel);
+        SeekBar timeline = new SeekBar(this);
+        timeline.setMax(1000);
+        content.addView(timeline);
+        timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                float seconds = duration * (progress / 1000.0f);
+                timeLabel.setText("Position: "
+                        + String.format(java.util.Locale.US, "%.2f s", seconds));
+                if (fromUser) engineSurface.setGLBAnimationTime(assetIndex, seconds);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("ANIMATION CONTROL")
+                .setView(content)
+                .setPositiveButton("PLAY", (d, w) -> {
+                    engineSurface.setGLBAnimation(assetIndex, clipIndex, true);
+                    saveImportedAssetChanges();
+                })
+                .setNegativeButton("PAUSE", (d, w) -> {
+                    engineSurface.setGLBAnimationPlaying(assetIndex, false);
+                    saveImportedAssetChanges();
+                })
+                .setNeutralButton("CLOSE", (d, w) -> saveImportedAssetChanges())
+                .create();
+        dialog.show();
+    }
+
+    private void saveImportedAssetChanges() {
+        if (activeProjectScene == null) return;
+        engineSurface.saveSceneAsync(activeProjectScene.getAbsolutePath(), saved -> {
+            if (!saved) android.widget.Toast.makeText(this,
+                    "Could not save the imported model changes.",
+                    android.widget.Toast.LENGTH_LONG).show();
+        });
     }
 
     private void showVisualScriptingEditor() {

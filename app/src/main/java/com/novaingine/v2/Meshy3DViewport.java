@@ -29,10 +29,10 @@ public final class Meshy3DViewport extends View {
     private float measurementStartX, measurementStartY, measurementEndX, measurementEndY;
     private float measurementDistance;
     private float savedViewYaw,savedViewPitch,savedViewRoll,savedViewZoom,savedTargetX,savedTargetY,savedTargetZ;
-    // Each cube side is subdivided into a 24 x 24 quad grid.
-    // Six independent side grids give 3,750 editable vertices and 3,456 quads.
+    // Each cube side starts with a 40 x 40 quad grid for finer sculpting and component edits.
+    // Six independent side grids provide 9,600 editable quads and 10,086 surface vertices.
     // Matching border vertices receive the same screen-space brush dabs.
-    private static final int MESH_SUBDIVISIONS = 24;
+    private static final int MESH_SUBDIVISIONS = 40;
     private Meshy3DCore document = new Meshy3DCore();
     private final Meshy3DObjectScene objectScene = new Meshy3DObjectScene();
     private float[][] vertices = document.copyVertices();
@@ -1492,27 +1492,30 @@ public final class Meshy3DViewport extends View {
         final float cx=width*0.5f, cy=height*0.49f;
         final float unit=Math.min(width,height)*0.235f*zoom;
 
-        // Perspective floor grid with Blender-like red X and green Y ground axes.
+        // Large perspective modelling grid: 200 x 200 world units, 0.5-unit minor spacing.
+        // Every 5 units receives a stronger guide; the red/green world axes stay prominent.
         if (showFloorGrid) {
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1f);
-        for(int i=-12;i<=12;i++){
-            int grid=i==0?0xFF6B747D:0xFF3B424A;
-            paint.setColor(grid);
-            float[] a=project(i*0.5f,-1.12f,-6,cx,cy,unit);
-            float[] b=project(i*0.5f,-1.12f,6,cx,cy,unit);
-            canvas.drawLine(a[0],a[1],b[0],b[1],paint);
-            float[] c=project(-6,-1.12f,i*0.5f,cx,cy,unit);
-            float[] d=project(6,-1.12f,i*0.5f,cx,cy,unit);
-            canvas.drawLine(c[0],c[1],d[0],d[1],paint);
-        }
-        paint.setStrokeWidth(2.0f);
-        paint.setColor(0xFFB34E50);
-        float[] x1=project(-6,-1.115f,0,cx,cy,unit), x2=project(6,-1.115f,0,cx,cy,unit);
-        canvas.drawLine(x1[0],x1[1],x2[0],x2[1],paint);
-        paint.setColor(0xFF55A879);
-        float[] y1=project(0,-1.11f,-6,cx,cy,unit), y2=project(0,-1.11f,6,cx,cy,unit);
-        canvas.drawLine(y1[0],y1[1],y2[0],y2[1],paint);
+            final float gridExtent = 100f;
+            paint.setStyle(Paint.Style.STROKE);
+            for (int i = -200; i <= 200; i++) {
+                final float coordinate = i * 0.5f;
+                final boolean major = i % 10 == 0;
+                paint.setColor(i == 0 ? 0xFF738192 : (major ? 0xFF4B5662 : 0xFF303943));
+                paint.setStrokeWidth(i == 0 ? 1.35f : (major ? 1.05f : 0.65f));
+                float[] a=project(coordinate,-1.12f,-gridExtent,cx,cy,unit);
+                float[] b=project(coordinate,-1.12f,gridExtent,cx,cy,unit);
+                canvas.drawLine(a[0],a[1],b[0],b[1],paint);
+                float[] c=project(-gridExtent,-1.12f,coordinate,cx,cy,unit);
+                float[] d=project(gridExtent,-1.12f,coordinate,cx,cy,unit);
+                canvas.drawLine(c[0],c[1],d[0],d[1],paint);
+            }
+            paint.setStrokeWidth(2.0f);
+            paint.setColor(0xFFB34E50);
+            float[] x1=project(-gridExtent,-1.115f,0,cx,cy,unit), x2=project(gridExtent,-1.115f,0,cx,cy,unit);
+            canvas.drawLine(x1[0],x1[1],x2[0],x2[1],paint);
+            paint.setColor(0xFF55A879);
+            float[] y1=project(0,-1.11f,-gridExtent,cx,cy,unit), y2=project(0,-1.11f,gridExtent,cx,cy,unit);
+            canvas.drawLine(y1[0],y1[1],y2[0],y2[1],paint);
         }
 
         RenderData renderData=buildRenderData();

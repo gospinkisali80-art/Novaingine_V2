@@ -365,25 +365,132 @@ public final class Meshy3DCore {
         selectedUvIsland=index>=0&&index<islands.size()?index:-1;selectedFaces.clear();selectedVertices.clear();
         if(selectedUvIsland>=0)for(int fi:islands.get(selectedUvIsland).faces){selectedFaces.set(fi);for(int id:faces.get(fi).vertices)selectedVertices.set(id);}
     }
-    public void packUvIslands(){packUvIslands(.025f);}
+    private static final class UvPackRect {
+        final float x,y,w,h;
+        UvPackRect(float x,float y,float w,float h){this.x=x;this.y=y;this.w=w;this.h=h;}
+    }
+    private static final class UvPackItem {
+        final int island;
+        final float minU,minV,width,height;
+        UvPackItem(int island,float minU,float minV,float width,float height){
+            this.island=island;this.minU=minU;this.minV=minV;
+            this.width=width;this.height=height;
+        }
+    }
+    private static final class UvPackPlacement {
+        float x,y,w,h,scale;
+        boolean rotated;
+    }
+    private static boolean uvRectsOverlap(UvPackRect a,UvPackRect b){
+        return a.x < b.x+b.w-1e-7f && a.x+a.w > b.x+1e-7f
+                && a.y < b.y+b.h-1e-7f && a.y+a.h > b.y+1e-7f;
+    }
+    private static void splitUvFreeRects(ArrayList<UvPackRect> free,UvPackRect used){
+        ArrayList<UvPackRect> additions=new ArrayList<>();
+        for(int i=free.size()-1;i>=0;i--){
+            UvPackRect r=free.get(i);
+            if(!uvRectsOverlap(r,used))continue;
+            free.remove(i);
+            if(used.x>r.x+1e-7f)additions.add(new UvPackRect(r.x,r.y,used.x-r.x,r.h));
+            if(used.x+used.w<r.x+r.w-1e-7f)
+                additions.add(new UvPackRect(used.x+used.w,r.y,r.x+r.w-(used.x+used.w),r.h));
+            if(used.y>r.y+1e-7f)additions.add(new UvPackRect(r.x,r.y,r.w,used.y-r.y));
+            if(used.y+used.h<r.y+r.h-1e-7f)
+                additions.add(new UvPackRect(r.x,used.y+used.h,r.w,r.y+r.h-(used.y+used.h)));
+        }
+        for(UvPackRect rect:additions)if(rect.w>1e-6f&&rect.h>1e-6f)free.add(rect);
+        for(int i=0;i<free.size();i++)for(int j=i+1;j<free.size();){
+            UvPackRect a=free.get(i),b=free.get(j);
+            boolean bInside=b.x>=a.x-1e-7f&&b.y>=a.y-1e-7f&&b.x+b.w<=a.x+a.w+1e-7f&&b.y+b.h<=a.y+a.h+1e-7f;
+            boolean aInside=a.x>=b.x-1e-7f&&a.y>=b.y-1e-7f&&a.x+a.w<=b.x+b.w+1e-7f&&a.y+a.h<=b.y+b.h+1e-7f;
+            if(bInside)free.remove(j);
+            else if(aInside){free.remove(i);i--;break;}
+            else j++;
+        }
+    }
+    public void packUvIslands(){packUvIslands(.0125f);}
     public void packUvIslands(float requestedMargin){
         if(faceUvs==null||islands.isEmpty())return;
-        int cols=Math.max(1,(int)Math.ceil(Math.sqrt(islands.size()))),rows=(int)Math.ceil(islands.size()/(float)cols);
-        float tw=1f/cols,th=1f/rows;
-        float margin=Math.max(0f,Math.min(Math.min(tw,th)*.45f,requestedMargin));
-        for(int i=0;i<islands.size();i++){
-            UvIsland island=islands.get(i);boolean hasPinned=false;
-            for(int fi:island.faces)for(int vertex:faces.get(fi).vertices)if(pins.contains((long)vertex))hasPinned=true;
-            if(hasPinned)continue;
+        ArrayList<UvPackRect> pinnedRects=new ArrayList<>();
+        ArrayList<UvPackItem> items=new ArrayList<>();
+        float totalArea=0f,maxSide=0f;
+        for(int index=0;index<islands.size();index++){
+            UvIsland island=islands.get(index);boolean pinned=false;
+            for(int fi:island.faces)for(int vertex:faces.get(fi).vertices)if(pins.contains((long)vertex))pinned=true;
             float minU=Float.MAX_VALUE,minV=Float.MAX_VALUE,maxU=-Float.MAX_VALUE,maxV=-Float.MAX_VALUE;
-            for(int fi:island.faces)for(float[] uv:faceUvs[fi]){minU=Math.min(minU,uv[0]);minV=Math.min(minV,uv[1]);maxU=Math.max(maxU,uv[0]);maxV=Math.max(maxV,uv[1]);}
-            float rw=Math.max(.0001f,maxU-minU),rh=Math.max(.0001f,maxV-minV);
-            float scale=Math.min((tw-2*margin)/rw,(th-2*margin)/rh);
-            float usedW=rw*scale,usedH=rh*scale;
-            float ox=(i%cols)*tw+(tw-usedW)*.5f,oy=(i/cols)*th+(th-usedH)*.5f;
-            for(int fi:island.faces)for(float[] uv:faceUvs[fi]){uv[0]=ox+(uv[0]-minU)*scale;uv[1]=oy+(uv[1]-minV)*scale;}
-            island.minU=ox;island.minV=oy;island.maxU=ox+usedW;island.maxV=oy+usedH;
-        }revision++;
+            for(int fi:island.faces)for(float[] uv:faceUvs[fi]){
+                minU=Math.min(minU,uv[0]);minV=Math.min(minV,uv[1]);
+                maxU=Math.max(maxU,uv[0]);maxV=Math.max(maxV,uv[1]);
+            }
+            if(minU==Float.MAX_VALUE)continue;
+            float width=Math.max(.0001f,maxU-minU),height=Math.max(.0001f,maxV-minV);
+            if(pinned){
+                float x0=Math.max(0f,Math.min(1f,minU)),y0=Math.max(0f,Math.min(1f,minV));
+                float x1=Math.max(0f,Math.min(1f,maxU)),y1=Math.max(0f,Math.min(1f,maxV));
+                if(x1>x0&&y1>y0)pinnedRects.add(new UvPackRect(x0,y0,x1-x0,y1-y0));
+                continue;
+            }
+            items.add(new UvPackItem(index,minU,minV,width,height));
+            totalArea+=width*height;maxSide=Math.max(maxSide,Math.max(width,height));
+        }
+        if(items.isEmpty())return;
+        items.sort((a,b)->Float.compare(Math.max(b.width,b.height),Math.max(a.width,a.height)));
+        final float margin=Math.max(.001f,Math.min(.04f,requestedMargin));
+        float scale=Math.min(.94f/Math.max(.0001f,maxSide),
+                (float)Math.sqrt(.78f/Math.max(.000001f,totalArea)));
+        HashMap<Integer,UvPackPlacement> placements=null;
+        for(int attempt=0;attempt<14;attempt++,scale*=.88f){
+            ArrayList<UvPackRect> free=new ArrayList<>();
+            free.add(new UvPackRect(0f,0f,1f,1f));
+            for(UvPackRect pinned:pinnedRects)splitUvFreeRects(free,pinned);
+            HashMap<Integer,UvPackPlacement> trial=new HashMap<>();
+            boolean complete=true;
+            for(UvPackItem item:items){
+                float w=item.width*scale+2f*margin,h=item.height*scale+2f*margin;
+                int best=-1;boolean rotate=false;float bestScore=Float.MAX_VALUE;
+                for(int i=0;i<free.size();i++){
+                    UvPackRect slot=free.get(i);
+                    for(int orientation=0;orientation<2;orientation++){
+                        float rw=orientation==0?w:h,rh=orientation==0?h:w;
+                        if(rw>slot.w+1e-6f||rh>slot.h+1e-6f)continue;
+                        float shortSide=Math.min(slot.w-rw,slot.h-rh);
+                        float longSide=Math.max(slot.w-rw,slot.h-rh);
+                        float score=shortSide*4096f+longSide;
+                        if(score<bestScore){bestScore=score;best=i;rotate=orientation==1;}
+                    }
+                }
+                if(best<0){complete=false;break;}
+                UvPackRect slot=free.get(best);
+                float packedW=(rotate?h:w),packedH=(rotate?w:h);
+                UvPackRect used=new UvPackRect(slot.x,slot.y,packedW,packedH);
+                UvPackPlacement placement=new UvPackPlacement();
+                placement.x=slot.x+margin;placement.y=slot.y+margin;
+                placement.w=packedW-2f*margin;placement.h=packedH-2f*margin;
+                placement.scale=scale;placement.rotated=rotate;
+                trial.put(item.island,placement);
+                splitUvFreeRects(free,used);
+            }
+            if(complete){placements=trial;break;}
+        }
+        if(placements==null)return;
+        for(UvPackItem item:items){
+            UvPackPlacement placement=placements.get(item.island);
+            if(placement==null)continue;
+            UvIsland island=islands.get(item.island);
+            for(int fi:island.faces)for(float[] uv:faceUvs[fi]){
+                float localU=uv[0]-item.minU,localV=uv[1]-item.minV;
+                if(placement.rotated){
+                    uv[0]=placement.x+localV*placement.scale;
+                    uv[1]=placement.y+(item.width-localU)*placement.scale;
+                }else{
+                    uv[0]=placement.x+localU*placement.scale;
+                    uv[1]=placement.y+localV*placement.scale;
+                }
+            }
+            island.minU=placement.x;island.minV=placement.y;
+            island.maxU=placement.x+placement.w;island.maxV=placement.y+placement.h;
+        }
+        revision++;
     }
     public boolean hasUvMap(){return faceUvs!=null;}
     public void clearUvMap(){
