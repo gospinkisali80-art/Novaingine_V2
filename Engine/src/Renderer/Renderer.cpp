@@ -192,6 +192,7 @@ uniform int uHasBaseColorMap;
 uniform int uHasNormalMap;
 uniform int uHasMetallicRoughnessMap;
 uniform int uHasEmissiveMap;
+uniform int uBaseColorSampledLinear;
 uniform vec3 uEmissiveFactor;
 uniform float uNormalScale;
 uniform int uBaseColorTexCoord;
@@ -332,10 +333,9 @@ void main() {
 
     // glTF base-colour pixels are sRGB encoded; convert the sampled result
     // to linear before evaluating the material BRDF.
-    vec3 albedo = pow(
-        clamp(uBaseColor * baseSample.rgb, vec3(0.0), vec3(1.0)),
-        vec3(2.2)
-    );
+    vec3 albedo = uBaseColorSampledLinear == 1
+            ? pow(clamp(uBaseColor, vec3(0.0), vec3(1.0)), vec3(2.2)) * baseSample.rgb
+            : pow(clamp(uBaseColor * baseSample.rgb, vec3(0.0), vec3(1.0)), vec3(2.2));
 
     // Material inspection modes bypass lighting and display the raw value.
     if (uViewMode == 5) {
@@ -1238,6 +1238,8 @@ void Renderer::bindObjectUniforms(
     const auto textureSet = materialTextures_.find(object.id);
     const GPUMaterialTextures* maps = textureSet == materialTextures_.end()
             ? nullptr : &textureSet->second;
+    setIntUniform(program, "uBaseColorSampledLinear",
+            maps && maps->baseColorSampledLinear ? 1 : 0);
     const GLuint textureIds[] = {
         maps ? maps->baseColor : 0,
         maps ? maps->normal : 0,
@@ -1492,6 +1494,7 @@ bool Renderer::uploadMaterialTextures(uint32_t objectId,
     GPUMaterialTextures gpu;
     gpu.emissiveFactor = textures.emissiveFactor;
     gpu.normalScale = std::clamp(textures.normalScale, 0.0f, 2.0f);
+    gpu.baseColorSampledLinear = textures.baseColor.sampledLinear;
     gpu.samplers[0] = textures.baseColorSampler;
     gpu.samplers[1] = textures.normalSampler;
     gpu.samplers[2] = textures.metallicRoughnessSampler;
