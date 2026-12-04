@@ -1274,6 +1274,29 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
     return true;
 }
 
+bool Renderer::updateMesh(uint32_t objectId, const Mesh& mesh) {
+    if (!mesh.isValid()) return false;
+    auto found = gpuBuffers_.find(objectId);
+    if (found == gpuBuffers_.end() || !found->second.valid)
+        return uploadMesh(objectId, mesh);
+
+    GPUBuffer& buffer = found->second;
+    const auto& vertices = mesh.getVertices();
+    const auto& indices = mesh.getIndices();
+    if (buffer.vertexCount != static_cast<GLsizei>(vertices.size()) ||
+        buffer.indexCount != static_cast<GLsizei>(indices.size()))
+        return uploadMesh(objectId, mesh);
+
+    glBindBuffer(GL_ARRAY_BUFFER, buffer.vertexBuffer);
+    glBufferSubData(
+        GL_ARRAY_BUFFER, 0,
+        static_cast<GLsizeiptr>(vertices.size() * sizeof(nova::Vertex)),
+        vertices.data()
+    );
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return glGetError() == GL_NO_ERROR;
+}
+
 void Renderer::releaseGPUBuffer(GPUBuffer& buffer) {
     if (buffer.edgeIndexBuffer) glDeleteBuffers(1, &buffer.edgeIndexBuffer);
     if (buffer.indexBuffer) glDeleteBuffers(1, &buffer.indexBuffer);
