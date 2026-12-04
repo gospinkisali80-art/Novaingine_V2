@@ -89,6 +89,32 @@ std::atomic<uint32_t> gSculptJobsPending{0};
 std::vector<nova::glb::Asset> gGLBAssets;
 
 
+void waitForSculptJobs() {
+    while (gSculptJobsPending.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
+}
+
+// Called while the engine lock is held; drains queued work and refreshes the
+// scene-side mesh copy from the CPU-authoritative sculpt representation.
+bool syncSculptMeshToScene(uint32_t objectId) {
+    waitForSculptJobs();
+    if (objectId == 0 || objectId != gSculptMeshId || !gSculptMesh) return false;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    nova::Mesh updated;
+    if (!gSculptMesh->toMesh(updated) || !updated.isValid()) return false;
+    gCustomMeshes[objectId] = std::move(updated);
+    gSculptMasks[objectId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(objectId, gCustomMeshes[objectId])) return false;
+    if (!gSculptMesh->uploadChunks()) return false;
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return true;
+}
+
+
+
+
 
 
 
@@ -2953,6 +2979,196 @@ Java_com_novaingine_v2_NativeBridge_nativeEndSculptStroke(JNIEnv*, jclass) {
     gHasPreviousSculptHit=false;
     enqueueSculptJob(SculptDabJob{nova::Vec3(),nova::Vec3(),nova::Vec3(),nova::SculptMesh::Brush{},false,true});
 }
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeVoxelRemeshSculptMesh(
+    JNIEnv*, jclass, jint resolutionValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    const int resolution = std::clamp(static_cast<int>(resolutionValue), 24, 96);
+    bool remeshed = false;
+    try { remeshed = gSculptMesh->voxelRemesh(resolution); }
+    catch (...) { return -4; }
+    if (!remeshed) return -4;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -5;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -6;
+    }
+    if (!gSculptMesh->uploadChunks()) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -7;
+    }
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return 1;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetDynamicTopologyOptions(
+    JNIEnv*, jclass, jboolean enabled, jfloat detailValue
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gDynamicTopologyEnabled = enabled == JNI_TRUE;
+    gDynamicTopologyDetail = std::clamp(static_cast<float>(detailValue), 0.06f, 0.75f);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeAddMultiresLevel(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh->addMultiresLevel()) return -4;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -5;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) return -6;
+    if (!gSculptMesh->uploadChunks()) return -7;
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetMultiresLevel(
+    JNIEnv*, jclass, jint levelValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh->setMultiresLevel(std::clamp(static_cast<int>(levelValue), 0, 4))) return -4;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -5;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) return -6;
+    if (!gSculptMesh->uploadChunks()) return -7;
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetMultiresLevel(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gSculptMesh) return 0;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    return gSculptMesh->activeMultiresLevel;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeCreateFaceSet(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || !gSculptMesh || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    gActiveFaceSet = gSculptMesh->createFaceSet();
+    gSculptMesh->activeFaceSet = gActiveFaceSet;
+    gSculptMesh->setFaceSetOverlay(true);
+    gSculptMeshDirty.store(true, std::memory_order_release);
+    gFaceSetPaintMode = true;
+    return static_cast<jint>(gActiveFaceSet);
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetPaintMode(JNIEnv*, jclass, jboolean enabled) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    gFaceSetPaintMode = enabled == JNI_TRUE;
+    if (gFaceSetPaintMode && gSculptMesh) {
+        std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+        gSculptMesh->setFaceSetOverlay(true);
+        gSculptMesh->activeFaceSet = gActiveFaceSet;
+        gSculptMeshDirty.store(true, std::memory_order_release);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetFaceSetOverlay(JNIEnv*, jclass, jboolean enabled) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gSculptMesh) return;
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    gSculptMesh->setFaceSetOverlay(enabled == JNI_TRUE);
+    gSculptMeshDirty.store(true, std::memory_order_release);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeApplySculptMaskOperation(
+    JNIEnv*, jclass, jint operationValue, jfloat strengthValue
+) {
+    std::lock_guard<std::mutex> engineLock(engineMutex);
+    if (!gInitialized || !gSculptMode || gSculptMeshId == 0 ||
+        gScene.selectedId() != gSculptMeshId || !gSculptMesh) return -1;
+    if (gSculptStrokeActive) return -2;
+    if (!syncSculptMeshToScene(gSculptMeshId)) return -3;
+    recordUndo(true);
+    std::lock_guard<std::mutex> dataLock(gSculptDataMutex);
+    if (!gSculptMesh || gSculptMesh->positions.empty()) return -4;
+    const int operation = std::clamp(static_cast<int>(operationValue), 0, 5);
+    const float strength = std::clamp(static_cast<float>(strengthValue), 0.0f, 1.0f);
+    const std::vector<float> original = gSculptMesh->mask;
+    if (original.size() != gSculptMesh->positions.size()) return -5;
+    std::vector<float> updated = original;
+    for (size_t i = 0; i < original.size(); ++i) {
+        const float current = std::clamp(original[i], 0.0f, 1.0f);
+        if (operation == 0) { updated[i] = 0.0f; continue; }
+        if (operation == 1) { updated[i] = 1.0f - current; continue; }
+        float sum = current, minimum = current, maximum = current;
+        uint32_t count = 1;
+        if (i + 1 < gSculptMesh->adjacencyOffsets.size()) {
+            for (uint32_t q = gSculptMesh->adjacencyOffsets[i]; q < gSculptMesh->adjacencyOffsets[i + 1]; ++q) {
+                const uint32_t neighbor = gSculptMesh->adjacency[q];
+                if (neighbor >= original.size()) continue;
+                const float value = std::clamp(original[neighbor], 0.0f, 1.0f);
+                sum += value; minimum = std::min(minimum, value); maximum = std::max(maximum, value); ++count;
+            }
+        }
+        const float average = sum / static_cast<float>(count);
+        if (operation == 2) updated[i] = current + (average - current) * strength;
+        else if (operation == 3) updated[i] = std::clamp(current + (current - average) * strength, 0.0f, 1.0f);
+        else if (operation == 4) updated[i] = current + (maximum - current) * strength;
+        else updated[i] = current + (minimum - current) * strength;
+    }
+    bool changed = false;
+    for (size_t i = 0; i < updated.size(); ++i) {
+        if (std::fabs(updated[i] - original[i]) > 0.00001f) { changed = true; break; }
+    }
+    if (!changed) return 0;
+    gSculptMesh->mask = std::move(updated);
+    gSculptMasks[gSculptMeshId] = gSculptMesh->mask;
+    for (auto& chunk : gSculptMesh->chunks) chunk.dirty = true;
+    nova::Mesh result;
+    if (!gSculptMesh->toMesh(result) || !result.isValid()) return -6;
+    gCustomMeshes[gSculptMeshId] = std::move(result);
+    if (!gRenderer.uploadMesh(gSculptMeshId, gCustomMeshes[gSculptMeshId])) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -7;
+    }
+    if (!gSculptMesh->uploadChunks()) {
+        gSculptMeshDirty.store(true, std::memory_order_release); return -8;
+    }
+    gSculptMaskDirty.store(false, std::memory_order_release);
+    gSculptMeshDirty.store(false, std::memory_order_release);
+    return 1;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeSculptSelectedMesh(
     JNIEnv*, jclass, jfloat cxValue, jfloat cyValue, jfloat czValue,
