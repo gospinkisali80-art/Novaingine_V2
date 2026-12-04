@@ -1986,12 +1986,34 @@ public final class Meshy3DCore {
         revision++;
     }
     public void loopCutSelected(float factor){
-        if(selectedEdges.isEmpty())return;
-        HashMap<Long,Edge> edgeMap=new HashMap<>();for(Edge e:edges)edgeMap.put(edgeKey(e.a,e.b),e);
-        HashSet<Long> cut=new HashSet<>();ArrayDeque<Long> queue=new ArrayDeque<>();
-        for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
-            Edge e=edges.get(i);long key=edgeKey(e.a,e.b);if(cut.add(key))queue.add(key);
+        factor=Math.max(0.01f,Math.min(0.99f,factor));
+        HashMap<Long,Edge> edgeMap=new HashMap<>();
+        for(Edge e:edges)edgeMap.put(edgeKey(e.a,e.b),e);
+        HashSet<Long> cut=new HashSet<>();
+        ArrayDeque<Long> queue=new ArrayDeque<>();
+        if(!selectedEdges.isEmpty()){
+            for(int i=selectedEdges.nextSetBit(0);i>=0;i=selectedEdges.nextSetBit(i+1)){
+                Edge e=edges.get(i);long key=edgeKey(e.a,e.b);if(cut.add(key))queue.add(key);
+            }
+        }else if(!selectedFaces.isEmpty()){
+            // Selecting a quad face is a valid loop-cut seed. Its opposite
+            // edge is followed through connected quad topology below.
+            int seed=selectedFaces.nextSetBit(0);
+            if(seed>=0&&seed<faces.size()){
+                int[] polygon=faces.get(seed).vertices;
+                for(int j=0;j<polygon.length;j++){
+                    long key=edgeKey(polygon[j],polygon[(j+1)%polygon.length]);
+                    if(cut.add(key))queue.add(key);
+                }
+            }
+        }else if(!selectedVertices.isEmpty()){
+            for(Edge edge:edges)
+                if(selectedVertices.get(edge.a)&&selectedVertices.get(edge.b)){
+                    long key=edgeKey(edge.a,edge.b);
+                    if(cut.add(key))queue.add(key);
+                }
         }
+        if(cut.isEmpty())return;
         // Follow opposite edges through connected quad faces to form a complete loop.
         while(!queue.isEmpty()){
             long key=queue.removeFirst();Edge edge=edgeMap.get(key);if(edge==null)continue;
