@@ -1317,7 +1317,7 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         return;
     }
 
-    if (!gSceneAdapter.buildRenderScene(gCoreEngine.world(), gRenderScene)) {
+    if (!gSceneAdapter.buildRenderScene(gCoreEngine.world(), gCustomMeshes, gRenderScene)) {
         NOVA_LOG("ECS render-scene snapshot failed; retaining the previous frame data");
         gRenderScene = gScene;
     }
