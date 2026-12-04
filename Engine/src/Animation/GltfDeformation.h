@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <string>
 
 #include "../Camera/Camera.h"
 #include "../Geometry/Mesh.h"
