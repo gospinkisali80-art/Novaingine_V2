@@ -173,8 +173,26 @@ public:
             if (normalLength < 1.0e-8f) continue;
             normal = Vec3(normal.x / normalLength, normal.y / normalLength,
                           normal.z / normalLength);
-            // Horizontal triangles are walkable/floor surfaces, not blocking walls.
-            if (std::fabs(normal.y) > 0.78f) continue;
+            if (std::fabs(normal.y) > 0.78f) {
+                // Floors are handled by the landing test below. A horizontal
+                // mesh surface inside the player's body (for example a table
+                // top or platform edge) must still block the player.
+                if (pointInsideTriangleXZ(x, z, a, b, c)) {
+                    const float denominator = (b.z - c.z) * (a.x - c.x) +
+                                              (c.x - b.x) * (a.z - c.z);
+                    if (std::fabs(denominator) > 1.0e-8f) {
+                        const float u = ((b.z - c.z) * (x - c.x) +
+                                         (c.x - b.x) * (z - c.z)) / denominator;
+                        const float v = ((c.z - a.z) * (x - c.x) +
+                                         (a.x - c.x) * (z - c.z)) / denominator;
+                        const float w = 1.0f - u - v;
+                        const float surfaceY = u * a.y + v * b.y + w * c.y;
+                        if (surfaceY > foot + 0.01f &&
+                            surfaceY < foot + PLAYER_HEIGHT - 0.01f) return true;
+                    }
+                }
+                continue;
+            }
 
             float distanceSquared = pointInsideTriangleXZ(x, z, a, b, c) ? 0.0f :
                     std::min(pointSegmentDistanceSquaredXZ(x, z, a, b),
