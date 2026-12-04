@@ -104,6 +104,7 @@ public final class NativeBridge {
     );
 
     public static native void nativeSetPlayMode(boolean playing);
+    public static native boolean nativeSetSelectedStatic(boolean isStatic);
 
     public static native boolean nativeSaveScene(String path);
     public static native boolean nativeLoadScene(String path);
