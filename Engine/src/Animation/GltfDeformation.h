@@ -9,6 +9,8 @@
 
 #include "../Camera/Camera.h"
 #include "../Geometry/Mesh.h"
+#include "../Renderer/MeshLodGenerator.h"
+#include <unordered_map>
 
 namespace nova {
 namespace gltf {
@@ -259,6 +261,19 @@ struct Skin {
     std::vector<Mat4> inverseBindMatrices;
 };
 
+struct PrimitiveLodRuntime {
+    float switchDistance = 0.0f;
+    int nodeIndex = -1;
+    int skinIndex = -1;
+    Vec3 objectOrigin{};
+    Mesh baseMesh;
+    std::vector<Vec3> sourcePositions;
+    std::vector<Vec3> sourceNormals;
+    std::vector<JointInfluence> influences;
+    std::vector<MorphTarget> morphTargets;
+    std::vector<float> defaultMorphWeights;
+};
+
 struct PrimitiveRuntime {
     uint32_t objectId=0;
     int nodeIndex=-1;
@@ -270,8 +285,7 @@ struct PrimitiveRuntime {
     std::vector<JointInfluence> influences;
     std::vector<MorphTarget> morphTargets;
     std::vector<float> defaultMorphWeights;
-    std::vector<std::vector<uint32_t>> lodIndices;
-    std::vector<float> lodDistances;
+    std::vector<PrimitiveLodRuntime> lods;
 };
 
 struct AssetRuntime {
@@ -284,6 +298,97 @@ struct AssetRuntime {
     float animationTime=0.0f;
     bool playing=false;
 };
+
+inline bool buildDeformationLod(const PrimitiveRuntime& source,
+                                   float switchDistance,
+                                   float cellSize,
+                                   PrimitiveLodRuntime& output) {
+    if (!source.baseMesh.isValid() || !std::isfinite(switchDistance) ||
+        switchDistance <= 0.0f || !std::isfinite(cellSize) || cellSize <= 1.0e-6f)
+        return false;
+
+    std::vector<uint32_t> remap;
+    std::vector<uint32_t> clusterCounts;
+    Mesh reduced = rendering::generateVertexClusterLod(
+            source.baseMesh, cellSize, &remap, &clusterCounts);
+    if (!reduced.isValid() ||
+        reduced.vertexCount() >= source.baseMesh.vertexCount() ||
+        remap.size() != source.baseMesh.vertexCount() ||
+        clusterCounts.size() != reduced.vertexCount()) return false;
+
+    output.switchDistance = switchDistance;
+    output.nodeIndex = source.nodeIndex;
+    output.skinIndex = source.skinIndex;
+    output.objectOrigin = source.objectOrigin;
+    output.baseMesh = std::move(reduced);
+    output.defaultMorphWeights = source.defaultMorphWeights;
+
+    const auto& reducedVertices = output.baseMesh.getVertices();
+    output.sourcePositions.reserve(reducedVertices.size());
+    output.sourceNormals.reserve(reducedVertices.size());
+    for (const Vertex& vertex : reducedVertices) {
+        output.sourcePositions.push_back(vertex.position);
+        output.sourceNormals.push_back(vertex.normal);
+    }
+
+    if (!source.influences.empty()) {
+        if (source.influences.size() != remap.size()) return false;
+        std::vector<std::unordered_map<uint16_t, float>> merged(clusterCounts.size());
+        for (size_t vertex = 0; vertex < source.influences.size(); ++vertex) {
+            const uint32_t cluster = remap[vertex];
+            if (cluster >= merged.size()) return false;
+            const JointInfluence& influence = source.influences[vertex];
+            for (size_t slot = 0; slot < influence.weights.size(); ++slot) {
+                const float weight = influence.weights[slot];
+                if (std::isfinite(weight) && weight > 1.0e-7f)
+                    merged[cluster][influence.joints[slot]] += weight;
+            }
+        }
+        output.influences.resize(clusterCounts.size());
+        for (size_t cluster = 0; cluster < merged.size(); ++cluster) {
+            std::vector<std::pair<uint16_t, float>> sorted(
+                    merged[cluster].begin(), merged[cluster].end());
+            std::sort(sorted.begin(), sorted.end(),
+                    [](const auto& a, const auto& b) { return a.second > b.second; });
+            const size_t count = std::min(sorted.size(), output.influences[cluster].weights.size());
+            float total = 0.0f;
+            for (size_t slot = 0; slot < count; ++slot) total += sorted[slot].second;
+            if (total <= 1.0e-8f) continue;
+            for (size_t slot = 0; slot < count; ++slot) {
+                output.influences[cluster].joints[slot] = sorted[slot].first;
+                output.influences[cluster].weights[slot] = sorted[slot].second / total;
+            }
+        }
+    }
+
+    output.morphTargets.resize(source.morphTargets.size());
+    for (size_t targetIndex = 0; targetIndex < source.morphTargets.size(); ++targetIndex) {
+        const MorphTarget& sourceTarget = source.morphTargets[targetIndex];
+        MorphTarget& target = output.morphTargets[targetIndex];
+        std::vector<Vec3> positionSums(clusterCounts.size());
+        std::vector<Vec3> normalSums(clusterCounts.size());
+        for (size_t vertex = 0; vertex < remap.size(); ++vertex) {
+            const size_t cluster = remap[vertex];
+            if (vertex < sourceTarget.positionDeltas.size())
+                positionSums[cluster] = positionSums[cluster] +
+                                        sourceTarget.positionDeltas[vertex];
+            if (vertex < sourceTarget.normalDeltas.size())
+                normalSums[cluster] = normalSums[cluster] +
+                                      sourceTarget.normalDeltas[vertex];
+        }
+        target.positionDeltas.resize(clusterCounts.size());
+        target.normalDeltas.resize(clusterCounts.size());
+        for (size_t cluster = 0; cluster < clusterCounts.size(); ++cluster) {
+            const float inverse = clusterCounts[cluster] > 0
+                    ? 1.0f / static_cast<float>(clusterCounts[cluster]) : 0.0f;
+            target.positionDeltas[cluster] = positionSums[cluster] * inverse;
+            target.normalDeltas[cluster] = normalSums[cluster] * inverse;
+        }
+    }
+    return true;
+}
+
+
 
 
 struct AssetValidation {
@@ -390,6 +495,30 @@ inline AssetValidation validateAssetRuntime(const AssetRuntime& asset) {
                 return result;
             }
         }
+        for (const PrimitiveLodRuntime& lod : primitive.lods) {
+            const size_t lodVertexCount = lod.baseMesh.vertexCount();
+            if (!lod.baseMesh.isValid() || !std::isfinite(lod.switchDistance) ||
+                lod.switchDistance <= 0.0f ||
+                lod.sourcePositions.size() != lodVertexCount ||
+                lod.sourceNormals.size() != lodVertexCount ||
+                (!lod.influences.empty() && lod.influences.size() != lodVertexCount)) {
+                fail("deformation LOD streams are incomplete or inconsistent");
+                return result;
+            }
+            if (lod.defaultMorphWeights.size() > lod.morphTargets.size()) {
+                fail("deformation LOD morph weight count exceeds target count");
+                return result;
+            }
+            for (const MorphTarget& target : lod.morphTargets) {
+                if ((!target.positionDeltas.empty() &&
+                     target.positionDeltas.size() != lodVertexCount) ||
+                    (!target.normalDeltas.empty() &&
+                     target.normalDeltas.size() != lodVertexCount)) {
+                    fail("deformation LOD morph target count is inconsistent");
+                    return result;
+                }
+            }
+        }
         for (const JointInfluence& influence : primitive.influences) {
             for (size_t slot = 0; slot < influence.weights.size(); ++slot) {
                 if (!std::isfinite(influence.weights[slot]) ||
@@ -492,7 +621,8 @@ inline void applyAnimation(AssetRuntime& asset,float deltaTime,bool playing) {
     updateWorldMatrices(asset.nodes);
 }
 
-inline Mesh deformPrimitive(const AssetRuntime& asset,const PrimitiveRuntime& primitive) {
+template <typename PrimitiveType>
+inline Mesh deformPrimitive(const AssetRuntime& asset,const PrimitiveType& primitive) {
     if(primitive.baseMesh.isEmpty())return Mesh{};
     const NodePose* node=primitive.nodeIndex>=0&&static_cast<size_t>(primitive.nodeIndex)<asset.nodes.size()
             ?&asset.nodes[static_cast<size_t>(primitive.nodeIndex)]:nullptr;
@@ -617,6 +747,27 @@ inline ImportedPlaybackValidation validateImportedAnimationPlayback(AssetRuntime
                             length(vertex.position - baseline[pi][vi]));
                 }
                 ++result.primitiveSamples;
+                for (const PrimitiveLodRuntime& lod : primitive.lods) {
+                    const Mesh lodPose = deformPrimitive(asset, lod);
+                    if (!lodPose.isValid()) {
+                        restore();
+                        result.message = "Imported clip produced an invalid animated LOD mesh";
+                        return result;
+                    }
+                    for (const Vertex& vertex : lodPose.getVertices()) {
+                        if (!std::isfinite(vertex.position.x) ||
+                            !std::isfinite(vertex.position.y) ||
+                            !std::isfinite(vertex.position.z) ||
+                            !std::isfinite(vertex.normal.x) ||
+                            !std::isfinite(vertex.normal.y) ||
+                            !std::isfinite(vertex.normal.z)) {
+                            restore();
+                            result.message = "Imported clip produced non-finite animated LOD data";
+                            return result;
+                        }
+                    }
+                    ++result.primitiveSamples;
+                }
             }
         }
         if (clipEvaluated) ++result.clipsSampled;

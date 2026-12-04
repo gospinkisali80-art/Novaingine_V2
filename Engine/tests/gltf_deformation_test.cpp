@@ -152,5 +152,59 @@ int main(){
         assert(playback.maximumPoseDelta > 0.5f);
     }
 
+
+    // Deformation-aware LODs merge source vertices and remap joint weights
+    // and morph deltas into the clustered vertex stream.
+    {
+        AssetRuntime lodAsset;
+        lodAsset.nodes.resize(1);
+        lodAsset.bindPose = lodAsset.nodes;
+        Skin lodSkin;
+        lodSkin.jointNodes.push_back(0);
+        lodSkin.inverseBindMatrices.push_back(Mat4{});
+        lodAsset.skins.push_back(lodSkin);
+
+        PrimitiveRuntime source;
+        source.nodeIndex = 0;
+        source.skinIndex = 0;
+        source.baseMesh.setData({
+            Vertex(Vec3(0,0,0),Vec3(0,0,1),0,0,0.1f,0.2f),
+            Vertex(Vec3(1,0,0),Vec3(0,0,1),1,0,0.8f,0.2f),
+            Vertex(Vec3(0,1,0),Vec3(0,0,1),0,1,0.1f,0.9f),
+            Vertex(Vec3(0,0,0),Vec3(0,0,1),0,0,0.1f,0.2f),
+            Vertex(Vec3(0,1,0),Vec3(0,0,1),0,1,0.1f,0.9f),
+            Vertex(Vec3(1,1,0),Vec3(0,0,1),1,1,0.8f,0.9f)
+        },{0,1,2,3,4,5});
+        source.sourcePositions = {
+            Vec3(0,0,0),Vec3(1,0,0),Vec3(0,1,0),
+            Vec3(0,0,0),Vec3(0,1,0),Vec3(1,1,0)};
+        source.sourceNormals.assign(6,Vec3(0,0,1));
+        source.influences.resize(6);
+        for (JointInfluence& influence : source.influences) {
+            influence.joints[0]=0;
+            influence.weights[0]=1.0f;
+        }
+        MorphTarget target;
+        target.positionDeltas.assign(6,Vec3(0,0,0.25f));
+        target.normalDeltas.assign(6,Vec3(0,0,0));
+        source.morphTargets.push_back(target);
+        source.defaultMorphWeights.push_back(1.0f);
+
+        PrimitiveLodRuntime lod;
+        assert(buildDeformationLod(source,18.0f,0.05f,lod));
+        assert(lod.baseMesh.vertexCount()<source.baseMesh.vertexCount());
+        assert(lod.influences.size()==lod.baseMesh.vertexCount());
+        assert(lod.morphTargets.size()==1);
+        assert(lod.morphTargets[0].positionDeltas.size()==lod.baseMesh.vertexCount());
+        for (const JointInfluence& influence : lod.influences)
+            assert(near(influence.weights[0],1.0f));
+        lodAsset.primitives.push_back(source);
+        const Mesh deformedLod=deformPrimitive(lodAsset,lod);
+        assert(deformedLod.isValid());
+        assert(deformedLod.vertexCount()==lod.baseMesh.vertexCount());
+        for (const Vertex& vertex : deformedLod.getVertices())
+            assert(std::isfinite(vertex.position.z));
+    }
+
     return 0;
 }

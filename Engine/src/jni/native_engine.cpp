@@ -148,15 +148,20 @@ void updateGltfAnimationRuntime(float deltaTime,bool playing) {
             if(custom==gCustomMeshes.end())continue;
             nova::Mesh evaluated=nova::gltf::deformPrimitive(asset,primitive);
             if(!evaluated.isValid())continue;
-            if (!primitive.lodIndices.empty()) {
+            if (!primitive.lods.empty()) {
                 std::vector<MeshLodLevel> levels;
                 levels.push_back(MeshLodLevel{0.0f, evaluated, {}});
-                for (size_t lodIndex = 0; lodIndex < primitive.lodIndices.size(); ++lodIndex) {
+                bool validLods = true;
+                for (const nova::gltf::PrimitiveLodRuntime& lod : primitive.lods) {
+                    nova::Mesh lodEvaluated = nova::gltf::deformPrimitive(asset, lod);
+                    if (!lodEvaluated.isValid()) {
+                        validLods = false;
+                        break;
+                    }
                     levels.push_back(MeshLodLevel{
-                        primitive.lodDistances[lodIndex], Mesh{},
-                        primitive.lodIndices[lodIndex]});
+                        lod.switchDistance, std::move(lodEvaluated), {}});
                 }
-                if (!gRenderer.updateMeshLODs(primitive.objectId, levels))
+                if (!validLods || !gRenderer.updateMeshLODs(primitive.objectId, levels))
                     gRenderer.uploadMesh(primitive.objectId, evaluated);
             } else if(!gRenderer.updateMeshVertices(primitive.objectId,evaluated)) {
                 gRenderer.uploadMesh(primitive.objectId,evaluated);
@@ -2422,21 +2427,27 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             if(runtimePrimitive.skinIndex >= 0 ||
                !runtimePrimitive.morphTargets.empty() ||
                !gltfRuntime->animations.empty()) {
-                std::vector<uint32_t> medium =
-                        nova::rendering::generateTriangleSubsetIndices(
-                                runtimePrimitive.baseMesh, 2);
-                std::vector<uint32_t> coarse =
-                        nova::rendering::generateTriangleSubsetIndices(
-                                runtimePrimitive.baseMesh, 4);
-                if (!medium.empty() && medium.size() < runtimePrimitive.baseMesh.indexCount()) {
-                    runtimePrimitive.lodIndices.push_back(std::move(medium));
-                    runtimePrimitive.lodDistances.push_back(18.0f);
-                }
-                if (!coarse.empty() && coarse.size() < runtimePrimitive.baseMesh.indexCount() &&
-                    (runtimePrimitive.lodIndices.empty() ||
-                     coarse.size() < runtimePrimitive.lodIndices.back().size())) {
-                    runtimePrimitive.lodIndices.push_back(std::move(coarse));
-                    runtimePrimitive.lodDistances.push_back(36.0f);
+                const nova::Vec3 extent = runtimePrimitive.baseMesh.getBounds().extent();
+                const float longestAxis = std::max(extent.x,
+                        std::max(extent.y, extent.z));
+                if (longestAxis > 1.0e-5f) {
+                    nova::gltf::PrimitiveLodRuntime medium;
+                    if (nova::gltf::buildDeformationLod(runtimePrimitive, 18.0f,
+                            longestAxis * 0.015f, medium) &&
+                        medium.baseMesh.triangleCount() <
+                            runtimePrimitive.baseMesh.triangleCount() * 9 / 10) {
+                        runtimePrimitive.lods.push_back(std::move(medium));
+                    }
+                    nova::gltf::PrimitiveLodRuntime coarse;
+                    if (nova::gltf::buildDeformationLod(runtimePrimitive, 36.0f,
+                            longestAxis * 0.045f, coarse) &&
+                        coarse.baseMesh.triangleCount() <
+                            runtimePrimitive.baseMesh.triangleCount() * 8 / 10 &&
+                        (runtimePrimitive.lods.empty() ||
+                         coarse.baseMesh.triangleCount() <
+                            runtimePrimitive.lods.back().baseMesh.triangleCount())) {
+                        runtimePrimitive.lods.push_back(std::move(coarse));
+                    }
                 }
             }
 
@@ -2483,13 +2494,14 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
                     }
                     if (levels.size() > 1) gRenderer.setMeshLODs(id, levels);
                 }
-            } else if (!importedPrimitive.lodIndices.empty()) {
+            } else if (!importedPrimitive.lods.empty()) {
                 std::vector<MeshLodLevel> levels;
                 levels.push_back(MeshLodLevel{0.0f, mesh, {}});
-                for (size_t lodIndex = 0; lodIndex < importedPrimitive.lodIndices.size(); ++lodIndex) {
-                    levels.push_back(MeshLodLevel{
-                        importedPrimitive.lodDistances[lodIndex], Mesh{},
-                        importedPrimitive.lodIndices[lodIndex]});
+                for (const nova::gltf::PrimitiveLodRuntime& lod : importedPrimitive.lods) {
+                    nova::Mesh lodMesh = nova::gltf::deformPrimitive(*gltfRuntime, lod);
+                    if (lodMesh.isValid())
+                        levels.push_back(MeshLodLevel{
+                            lod.switchDistance, std::move(lodMesh), {}});
                 }
                 if (levels.size() > 1) gRenderer.setMeshLODs(id, levels);
             }

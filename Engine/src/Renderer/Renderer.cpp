@@ -1366,7 +1366,6 @@ bool Renderer::setMeshLODs(uint32_t objectId,
                 return a.switchDistance < b.switchDistance;
             });
     copy.front().switchDistance = 0.0f;
-    const size_t baseVertexCount = copy.front().mesh.vertexCount();
     for (const MeshLodLevel& level : copy) {
         if (!std::isfinite(level.switchDistance) || level.switchDistance < 0.0f)
             return false;
@@ -1404,8 +1403,7 @@ bool Renderer::updateMeshLODs(uint32_t objectId,
         if (!std::isfinite(level.switchDistance) || level.switchDistance < 0.0f)
             return false;
         if (level.triangleIndices.empty()) {
-            if (!level.mesh.isValid() || level.mesh.vertexCount() != baseVertexCount)
-                return false;
+            if (!level.mesh.isValid()) return false;
         } else {
             if (level.triangleIndices.size() < 3 || level.triangleIndices.size() % 3 != 0)
                 return false;

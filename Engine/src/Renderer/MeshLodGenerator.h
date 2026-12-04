@@ -17,10 +17,17 @@ struct QuantizedVertexKey {
     int64_t z = 0;
     int64_t u = 0;
     int64_t v = 0;
+    int64_t u1 = 0;
+    int64_t v1 = 0;
+    int64_t nx = 0;
+    int64_t ny = 0;
+    int64_t nz = 0;
 
     bool operator==(const QuantizedVertexKey& other) const {
         return x == other.x && y == other.y && z == other.z &&
-               u == other.u && v == other.v;
+               u == other.u && v == other.v && u1 == other.u1 &&
+               v1 == other.v1 && nx == other.nx && ny == other.ny &&
+               nz == other.nz;
     }
 };
 
@@ -35,11 +42,18 @@ struct QuantizedVertexHash {
         combine(key.z);
         combine(key.u);
         combine(key.v);
+        combine(key.u1);
+        combine(key.v1);
+        combine(key.nx);
+        combine(key.ny);
+        combine(key.nz);
         return value;
     }
 };
 
-inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
+inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize,
+                                     std::vector<uint32_t>* sourceToCluster = nullptr,
+                                     std::vector<uint32_t>* clusterCounts = nullptr) {
     if (!source.isValid() || !std::isfinite(cellSize) || cellSize <= 1.0e-6f)
         return Mesh{};
 
@@ -62,6 +76,7 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
     accumulated.reserve(vertices.size());
 
     const float uvCell = 0.05f;
+    const float normalCell = 0.125f;
     for (size_t i = 0; i < vertices.size(); ++i) {
         const Vertex& vertex = vertices[i];
         const QuantizedVertexKey key{
@@ -69,7 +84,12 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
             static_cast<int64_t>(std::llround(vertex.position.y / cellSize)),
             static_cast<int64_t>(std::llround(vertex.position.z / cellSize)),
             static_cast<int64_t>(std::llround(vertex.u / uvCell)),
-            static_cast<int64_t>(std::llround(vertex.v / uvCell))};
+            static_cast<int64_t>(std::llround(vertex.v / uvCell)),
+            static_cast<int64_t>(std::llround(vertex.u1 / uvCell)),
+            static_cast<int64_t>(std::llround(vertex.v1 / uvCell)),
+            static_cast<int64_t>(std::llround(vertex.normal.x / normalCell)),
+            static_cast<int64_t>(std::llround(vertex.normal.y / normalCell)),
+            static_cast<int64_t>(std::llround(vertex.normal.z / normalCell))};
         auto found = clusters.find(key);
         uint32_t destination = 0;
         if (found == clusters.end()) {
@@ -125,6 +145,13 @@ inline Mesh generateVertexClusterLod(const Mesh& source, float cellSize) {
 
     Mesh result;
     result.setData(std::move(outputVertices), std::move(outputIndices));
+    if (sourceToCluster) *sourceToCluster = std::move(remap);
+    if (clusterCounts) {
+        clusterCounts->clear();
+        clusterCounts->reserve(accumulated.size());
+        for (const Accumulator& item : accumulated)
+            clusterCounts->push_back(item.count);
+    }
     return result;
 }
 
