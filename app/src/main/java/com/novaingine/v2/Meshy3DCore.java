@@ -158,6 +158,20 @@ public final class Meshy3DCore {
     }
     public List<Edge> getEdges(){return Collections.unmodifiableList(edges);}
     public List<Face> getFaces(){return Collections.unmodifiableList(faces);}
+
+    /** Defensive copy of all mesh-local vertex coordinates. */
+    public float[][] copyVertices(){
+        float[][] result=new float[vertices.size()][3];
+        for(int i=0;i<vertices.size();i++)result[i]=vertices.get(i).clone();
+        return result;
+    }
+
+    /** Defensive copy of polygon index lists. */
+    public int[][] copyFaces(){
+        int[][] result=new int[faces.size()][];
+        for(int i=0;i<faces.size();i++)result[i]=faces.get(i).vertices.clone();
+        return result;
+    }
     public float[] getVertex(int i){return vertices.get(i).clone();}
     public int[] getFaceVertices(int i){return faces.get(i).vertices.clone();}
     public boolean isVertexSelected(int i){return selectedVertices.get(i);}
