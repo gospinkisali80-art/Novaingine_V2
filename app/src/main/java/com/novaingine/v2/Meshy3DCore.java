@@ -992,8 +992,17 @@ public final class Meshy3DCore {
         for(Edge edge:edges){
             int selectedAdjacent=0;
             for(int fi:edge.faces)if(selectedIds.contains(fi))selectedAdjacent++;
-            if(selectedAdjacent==1&&innerIds.containsKey(edge.a)&&innerIds.containsKey(edge.b))
-                out.add(new Face(edge.a,edge.b,innerIds.get(edge.b),innerIds.get(edge.a)));
+            if(selectedAdjacent==1&&innerIds.containsKey(edge.a)&&innerIds.containsKey(edge.b)){
+                int a=edge.a,b=edge.b;
+                for(int fi:edge.faces)if(selectedIds.contains(fi)){
+                    int[] loop=faces.get(fi).vertices;
+                    for(int j=0;j<loop.length;j++){
+                        if(loop[j]==edge.a&&loop[(j+1)%loop.length]==edge.b){a=edge.a;b=edge.b;break;}
+                        if(loop[j]==edge.b&&loop[(j+1)%loop.length]==edge.a){a=edge.b;b=edge.a;break;}
+                    }
+                }
+                out.add(new Face(a,b,innerIds.get(b),innerIds.get(a)));
+            }
         }
 
         faces.clear();faces.addAll(out);
@@ -2069,7 +2078,7 @@ public final class Meshy3DCore {
             }
         }else if(!selectedVertices.isEmpty()){
             for(Edge edge:edges)
-                if(selectedVertices.get(edge.a)&&selectedVertices.get(edge.b))
+                if(selectedVertices.get(edge.a)||selectedVertices.get(edge.b))
                     selected.add(edgeKey(edge.a,edge.b));
         }
         if(selected.isEmpty())return;
@@ -2104,11 +2113,25 @@ public final class Meshy3DCore {
 
         for(Map.Entry<Long,HashMap<Integer,int[]>> entry:bevelCorners.entrySet()){
             HashMap<Integer,int[]> byFace=entry.getValue();
+            long key=entry.getKey();
+            int vertexA=(int)(key>>32),vertexB=(int)key;
+            if(byFace.size()==1){
+                int faceIndex=byFace.keySet().iterator().next();
+                int[] side=byFace.values().iterator().next();
+                int a=vertexA,b=vertexB;
+                int[] loop=faces.get(faceIndex).vertices;
+                for(int j=0;j<loop.length;j++){
+                    if(loop[j]==vertexA&&loop[(j+1)%loop.length]==vertexB){a=vertexA;b=vertexB;break;}
+                    if(loop[j]==vertexB&&loop[(j+1)%loop.length]==vertexA){a=vertexB;b=vertexA;break;}
+                }
+                out.add(a==vertexA
+                        ?new Face(a,b,side[1],side[0])
+                        :new Face(a,b,side[0],side[1]));
+                continue;
+            }
             if(byFace.size()!=2)continue;
             Iterator<int[]> it=byFace.values().iterator();
             int[] sideA=it.next(),sideB=it.next();
-            long key=entry.getKey();
-            int vertexA=(int)(key>>32),vertexB=(int)key;
             int previousA=sideA[0],previousB=sideA[1];
             for(int segment=1;segment<=segments;segment++){
                 float t=segment/(float)segments;
