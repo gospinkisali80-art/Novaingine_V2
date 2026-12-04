@@ -1958,9 +1958,123 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
             transform.position=nova::Vec3(centerX,centerY,centerZ);
             uint32_t id=gScene.addObject(name,nova::PrimitiveType::Cube,transform,color);
             nova::SceneObject* object=gScene.find(id);
-            if (!object || !gRenderer.uploadMesh(id,mesh)) {
+            if(!object)continue;
+
+            // Keep source-space geometry and deformation metadata beside the
+            // rendered mesh. The renderer receives evaluated CPU vertices, while
+            // this asset retains bind-pose data for animation and morph playback.
+            nova::gltf::PrimitiveRuntime runtimePrimitive;
+            runtimePrimitive.objectId=id;
+            runtimePrimitive.nodeIndex=instance.node
+                    ?static_cast<int>(cgltf_node_index(data,instance.node)):-1;
+            runtimePrimitive.skinIndex=instance.node&&instance.node->skin
+                    ?static_cast<int>(cgltf_skin_index(data,instance.node->skin)):-1;
+            runtimePrimitive.objectOrigin=nova::Vec3(centerX,centerY,centerZ);
+            runtimePrimitive.baseMesh.reserve(count,mesh.indexCount());
+            runtimePrimitive.sourcePositions.reserve(count);
+            runtimePrimitive.sourceNormals.reserve(count);
+            const auto& triangleIndices=mesh.getIndices();
+            for(size_t vi=0;vi<count;vi++){
+                cgltf_float p[3]={0,0,0},n[3]={0,1,0},uv0[2]={0,0};
+                if(!cgltf_accessor_read_float(pos,vi,p,3)){valid=false;break;}
+                if(norm)cgltf_accessor_read_float(norm,vi,n,3);
+                if(uv)cgltf_accessor_read_float(uv,vi,uv0,2);
+                const nova::Vec3 sourcePosition(p[0],p[1],p[2]);
+                const nova::Vec3 sourceNormal(n[0],n[1],n[2]);
+                runtimePrimitive.sourcePositions.push_back(sourcePosition);
+                runtimePrimitive.sourceNormals.push_back(sourceNormal);
+                runtimePrimitive.baseMesh.addVertex(nova::Vertex(sourcePosition,sourceNormal,uv0[0],uv0[1]));
+            }
+            if(!valid||runtimePrimitive.sourcePositions.size()!=count){
+                gScene.removeObject(id);
+                continue;
+            }
+            for(size_t ti=0;ti+2<triangleIndices.size();ti+=3)
+                runtimePrimitive.baseMesh.addTriangle(triangleIndices[ti],triangleIndices[ti+1],triangleIndices[ti+2]);
+            if(!norm){
+                runtimePrimitive.baseMesh.recalculateNormals();
+                const auto& corrected=runtimePrimitive.baseMesh.getVertices();
+                for(size_t vi=0;vi<corrected.size();vi++)
+                    runtimePrimitive.sourceNormals[vi]=corrected[vi].normal;
+            }
+
+            const cgltf_accessor *joints0=nullptr,*weights0=nullptr,*joints1=nullptr,*weights1=nullptr;
+            for(cgltf_size ai=0;ai<prim.attributes_count;ai++){
+                const cgltf_attribute& at=prim.attributes[ai];
+                if(at.type==cgltf_attribute_type_joints&&at.index==0)joints0=at.data;
+                else if(at.type==cgltf_attribute_type_weights&&at.index==0)weights0=at.data;
+                else if(at.type==cgltf_attribute_type_joints&&at.index==1)joints1=at.data;
+                else if(at.type==cgltf_attribute_type_weights&&at.index==1)weights1=at.data;
+            }
+            runtimePrimitive.influences.resize(count);
+            for(size_t vi=0;vi<count;vi++){
+                nova::gltf::JointInfluence& influence=runtimePrimitive.influences[vi];
+                cgltf_uint jointValues[4]={0,0,0,0};
+                cgltf_float weightValues[4]={0,0,0,0};
+                if(joints0&&weights0&&cgltf_accessor_read_uint(joints0,vi,jointValues,4)
+                        &&cgltf_accessor_read_float(weights0,vi,weightValues,4)){
+                    for(int slot=0;slot<4;slot++){
+                        influence.joints[slot]=static_cast<uint16_t>(
+                                std::min<cgltf_uint>(jointValues[slot],65535u));
+                        influence.weights[slot]=std::max(0.0f,weightValues[slot]);
+                    }
+                }
+                if(joints1&&weights1&&cgltf_accessor_read_uint(joints1,vi,jointValues,4)
+                        &&cgltf_accessor_read_float(weights1,vi,weightValues,4)){
+                    for(int slot=0;slot<4;slot++){
+                        influence.joints[slot+4]=static_cast<uint16_t>(
+                                std::min<cgltf_uint>(jointValues[slot],65535u));
+                        influence.weights[slot+4]=std::max(0.0f,weightValues[slot]);
+                    }
+                }
+            }
+
+            runtimePrimitive.morphTargets.reserve(prim.targets_count);
+            for(cgltf_size targetIndex=0;targetIndex<prim.targets_count;targetIndex++){
+                const cgltf_morph_target& sourceTarget=prim.targets[targetIndex];
+                const cgltf_accessor* positionDelta=nullptr;
+                const cgltf_accessor* normalDelta=nullptr;
+                for(cgltf_size ai=0;ai<sourceTarget.attributes_count;ai++){
+                    const cgltf_attribute& at=sourceTarget.attributes[ai];
+                    if(at.type==cgltf_attribute_type_position)positionDelta=at.data;
+                    else if(at.type==cgltf_attribute_type_normal)normalDelta=at.data;
+                }
+                nova::gltf::MorphTarget target;
+                target.positionDeltas.resize(count);
+                target.normalDeltas.resize(count);
+                for(size_t vi=0;vi<count;vi++){
+                    cgltf_float delta[3]={0,0,0};
+                    if(positionDelta&&vi<positionDelta->count
+                            &&cgltf_accessor_read_float(positionDelta,vi,delta,3))
+                        target.positionDeltas[vi]=nova::Vec3(delta[0],delta[1],delta[2]);
+                    delta[0]=delta[1]=delta[2]=0.0f;
+                    if(normalDelta&&vi<normalDelta->count
+                            &&cgltf_accessor_read_float(normalDelta,vi,delta,3))
+                        target.normalDeltas[vi]=nova::Vec3(delta[0],delta[1],delta[2]);
+                }
+                runtimePrimitive.morphTargets.push_back(std::move(target));
+            }
+            const cgltf_float* defaultWeights=nullptr;
+            cgltf_size defaultWeightCount=0;
+            if(instance.node&&instance.node->weights&&instance.node->weights_count){
+                defaultWeights=instance.node->weights;
+                defaultWeightCount=instance.node->weights_count;
+            }else if(src.weights&&src.weights_count){
+                defaultWeights=src.weights;
+                defaultWeightCount=src.weights_count;
+            }
+            if(defaultWeights&&defaultWeightCount)
+                runtimePrimitive.defaultMorphWeights.assign(defaultWeights,
+                        defaultWeights+std::min(defaultWeightCount,prim.targets_count));
+            if(runtimePrimitive.defaultMorphWeights.size()<prim.targets_count)
+                runtimePrimitive.defaultMorphWeights.resize(prim.targets_count,0.0f);
+
+            gltfRuntime->primitives.push_back(std::move(runtimePrimitive));
+            mesh=nova::gltf::deformPrimitive(*gltfRuntime,gltfRuntime->primitives.back());
+            if(!mesh.isValid()||!gRenderer.uploadMesh(id,mesh)){
                 gRenderer.releaseMesh(id);
                 gScene.removeObject(id);
+                gltfRuntime->primitives.pop_back();
                 continue;
             }
             gCustomMeshes[id] = mesh;
@@ -1978,6 +2092,14 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     }
     cgltf_free(data);
     if (!imported) return 0;
+    if(firstImportedId!=0&&(!gltfRuntime->animations.empty()||!gltfRuntime->skins.empty())){
+        gGltfRuntimeAssets[firstImportedId]=gltfRuntime;
+    }else if(firstImportedId!=0){
+        bool hasMorphs=false;
+        for(const auto& primitive:gltfRuntime->primitives)
+            if(!primitive.morphTargets.empty()){hasMorphs=true;break;}
+        if(hasMorphs)gGltfRuntimeAssets[firstImportedId]=gltfRuntime;
+    }
     if(firstImportedId!=0)gScene.select(firstImportedId);
     const nova::Vec3 target(
         (sceneMin[0]+sceneMax[0])*0.5f,
