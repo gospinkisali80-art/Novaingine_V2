@@ -66,6 +66,7 @@ struct GPUBuffer {
     Vec3 localBoundsMinimum;
     Vec3 localBoundsMaximum;
     bool hasBounds = false;
+    uint64_t memoryBytes = 0;
 
     bool valid = false;
 };
