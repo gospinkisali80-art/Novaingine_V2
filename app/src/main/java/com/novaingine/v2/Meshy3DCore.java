@@ -213,9 +213,13 @@ public final class Meshy3DCore {
             }
         }
         selectedEdges.clear();
-        for(int i=0;i<edges.size();i++){
-            Edge e=edges.get(i);
-            if(selectedVertices.get(e.a)&&selectedVertices.get(e.b))selectedEdges.set(i);
+        // Rebuild selected edges only while Edge mode is active. Vertices that
+        // happen to belong to a selected face are not edge selections.
+        if(selectMode==SelectMode.EDGE){
+            for(int i=0;i<edges.size();i++){
+                Edge e=edges.get(i);
+                if(selectedVertices.get(e.a)&&selectedVertices.get(e.b))selectedEdges.set(i);
+            }
         }
         if(faceUvs!=null&&faceUvs.length!=faces.size()){faceUvs=null;islands.clear();}
     }
@@ -224,8 +228,12 @@ public final class Meshy3DCore {
         for(Face face:faces)face.selected=false;
     }
     public void selectVertex(int index,boolean additive){
-        if(index<0||index>=vertices.size())return;if(!additive)clearSelection();
-        selectedVertices.set(index);for(int i=0;i<edges.size();i++){Edge e=edges.get(i);if(e.a==index||e.b==index)selectedEdges.set(i);}
+        if(index<0||index>=vertices.size())return;
+        if(!additive)clearSelection();
+        // Vertex selection must not implicitly select adjacent edges. The
+        // VERTEX -> EDGE conversion derives eligible edges from the selected
+        // vertex set when the user explicitly changes component mode.
+        selectedVertices.set(index);
         revision++;
     }
     public void selectEdge(int index,boolean additive){
