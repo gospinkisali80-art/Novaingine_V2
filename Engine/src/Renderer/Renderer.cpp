@@ -179,6 +179,17 @@ uniform int uViewMode;
 uniform float uShadowStrength;
 uniform float uExposure;
 
+uniform sampler2D uBaseColorMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uMetallicRoughnessMap;
+uniform sampler2D uEmissiveMap;
+uniform int uHasBaseColorMap;
+uniform int uHasNormalMap;
+uniform int uHasMetallicRoughnessMap;
+uniform int uHasEmissiveMap;
+uniform vec3 uEmissiveFactor;
+uniform float uNormalScale;
+
 out vec4 fragColor;
 
 const float PI = 3.14159265358979323846;
@@ -254,17 +265,35 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
 }
 
 void main() {
+    vec4 baseSample = uHasBaseColorMap == 1
+            ? texture(uBaseColorMap, vUV) : vec4(1.0);
+    vec4 mrSample = uHasMetallicRoughnessMap == 1
+            ? texture(uMetallicRoughnessMap, vUV) : vec4(1.0);
     vec3 N = normalize(vNormal);
+    if (uHasNormalMap == 1) {
+        vec3 sampledNormal = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
+        sampledNormal.xy *= uNormalScale;
+        vec3 dp1 = dFdx(vWorldPosition);
+        vec3 dp2 = dFdy(vWorldPosition);
+        vec2 duv1 = dFdx(vUV);
+        vec2 duv2 = dFdy(vUV);
+        vec3 tangent = normalize(dp1 * duv2.y - dp2 * duv1.y);
+        vec3 bitangent = normalize(-dp1 * duv2.x + dp2 * duv1.x);
+        N = normalize(mat3(tangent, bitangent, N) * sampledNormal);
+    }
     vec3 L = normalize(-uLightDirection);
     vec3 V = normalize(uCameraPosition - vWorldPosition);
     vec3 H = normalize(V + L);
 
-    float roughness = clamp(uRoughness, 0.04, 1.0);
-    float metallic = clamp(uMetallic, 0.0, 1.0);
+    float roughness = clamp(uRoughness *
+            (uHasMetallicRoughnessMap == 1 ? mrSample.g : 1.0), 0.04, 1.0);
+    float metallic = clamp(uMetallic *
+            (uHasMetallicRoughnessMap == 1 ? mrSample.b : 1.0), 0.0, 1.0);
 
-    // Material base colors are authored in sRGB; convert once to linear.
+    // glTF base-colour pixels are sRGB encoded; convert the sampled result
+    // to linear before evaluating the material BRDF.
     vec3 albedo = pow(
-        clamp(uBaseColor, vec3(0.0), vec3(1.0)),
+        clamp(uBaseColor * baseSample.rgb, vec3(0.0), vec3(1.0)),
         vec3(2.2)
     );
 
@@ -359,6 +388,11 @@ void main() {
     ambient *= 1.0 - contact;
 
     vec3 result = ambient + direct;
+    vec3 emissiveSample = uHasEmissiveMap == 1
+            ? texture(uEmissiveMap, vUV).rgb : vec3(1.0);
+    vec3 emissive = pow(clamp(uEmissiveFactor * emissiveSample,
+                              vec3(0.0), vec3(1.0)), vec3(2.2));
+    result += emissive;
 
     // Preserve the existing editor unlit and lighting-only view modes.
     if (uViewMode == 1) {
@@ -374,7 +408,7 @@ void main() {
     result = clamp(result, 0.0, 1.0);
     result = pow(result, vec3(1.0 / 2.2));
 
-    fragColor = vec4(result, uColor.a);
+    fragColor = vec4(result, uColor.a * baseSample.a);
 }
 )";
 
@@ -1157,6 +1191,38 @@ void Renderer::bindObjectUniforms(
     );
     setFloatUniform(program, "uRoughness", object.material.roughness);
     setFloatUniform(program, "uMetallic", object.material.metallic);
+
+    const auto textureSet = materialTextures_.find(object.id);
+    const GPUMaterialTextures* maps = textureSet == materialTextures_.end()
+            ? nullptr : &textureSet->second;
+    const GLuint textureIds[] = {
+        maps ? maps->baseColor : 0,
+        maps ? maps->normal : 0,
+        maps ? maps->metallicRoughness : 0,
+        maps ? maps->emissive : 0
+    };
+    const char* samplerNames[] = {
+        "uBaseColorMap", "uNormalMap", "uMetallicRoughnessMap", "uEmissiveMap"
+    };
+    const char* enabledNames[] = {
+        "uHasBaseColorMap", "uHasNormalMap",
+        "uHasMetallicRoughnessMap", "uHasEmissiveMap"
+    };
+    for (int i = 0; i < 4; ++i) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE2 + i));
+        glBindTexture(GL_TEXTURE_2D, textureIds[i]);
+        setIntUniform(program, samplerNames[i], 2 + i);
+        setIntUniform(program, enabledNames[i], textureIds[i] != 0 ? 1 : 0);
+    }
+    if (maps) {
+        setVec3Uniform(program, "uEmissiveFactor",
+                maps->emissiveFactor.x, maps->emissiveFactor.y, maps->emissiveFactor.z);
+        setFloatUniform(program, "uNormalScale", maps->normalScale);
+    } else {
+        setVec3Uniform(program, "uEmissiveFactor", 0.0f, 0.0f, 0.0f);
+        setFloatUniform(program, "uNormalScale", 1.0f);
+    }
+    glActiveTexture(GL_TEXTURE0);
 }
 
 bool Renderer::ensureObjectGPU(const SceneObject& object) {
@@ -1291,6 +1357,66 @@ bool Renderer::updateMeshVertices(uint32_t objectId,const Mesh& mesh) {
     return glGetError()==GL_NO_ERROR;
 }
 
+bool Renderer::uploadMaterialTextures(uint32_t objectId,
+                                            const MaterialTextureSet& textures) {
+    if (objectId == 0) return false;
+    GPUMaterialTextures gpu;
+    gpu.emissiveFactor = textures.emissiveFactor;
+    gpu.normalScale = std::clamp(textures.normalScale, 0.0f, 2.0f);
+
+    auto upload = [](const TexturePixels& image, GLuint& texture) -> bool {
+        if (!image.valid()) return true;
+        glGenTextures(1, &texture);
+        if (texture == 0) return false;
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width, image.height,
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        const GLenum error = glGetError();
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        if (error != GL_NO_ERROR) {
+            glDeleteTextures(1, &texture);
+            texture = 0;
+            return false;
+        }
+        return true;
+    };
+
+    if (!upload(textures.baseColor, gpu.baseColor) ||
+        !upload(textures.normal, gpu.normal) ||
+        !upload(textures.metallicRoughness, gpu.metallicRoughness) ||
+        !upload(textures.emissive, gpu.emissive)) {
+        if (gpu.baseColor) glDeleteTextures(1, &gpu.baseColor);
+        if (gpu.normal) glDeleteTextures(1, &gpu.normal);
+        if (gpu.metallicRoughness) glDeleteTextures(1, &gpu.metallicRoughness);
+        if (gpu.emissive) glDeleteTextures(1, &gpu.emissive);
+        return false;
+    }
+    releaseMaterialTextures(objectId);
+    materialTextures_[objectId] = gpu;
+    statistics_.gpuMemoryBytes +=
+            textures.baseColor.rgba.size() + textures.normal.rgba.size() +
+            textures.metallicRoughness.rgba.size() + textures.emissive.rgba.size();
+    return true;
+}
+
+void Renderer::releaseMaterialTextures(uint32_t objectId) {
+    auto found = materialTextures_.find(objectId);
+    if (found == materialTextures_.end()) return;
+    GLuint textures[] = {found->second.baseColor, found->second.normal,
+                         found->second.metallicRoughness, found->second.emissive};
+    for (GLuint texture : textures) {
+        if (texture) glDeleteTextures(1, &texture);
+    }
+    materialTextures_.erase(found);
+}
+
 void Renderer::releaseGPUBuffer(GPUBuffer& buffer) {
     if (buffer.edgeIndexBuffer) glDeleteBuffers(1, &buffer.edgeIndexBuffer);
     if (buffer.indexBuffer) glDeleteBuffers(1, &buffer.indexBuffer);
@@ -1301,6 +1427,7 @@ void Renderer::releaseGPUBuffer(GPUBuffer& buffer) {
 }
 
 void Renderer::releaseMesh(uint32_t objectId) {
+    releaseMaterialTextures(objectId);
     auto found = gpuBuffers_.find(objectId);
     if (found == gpuBuffers_.end()) return;
 
@@ -1309,6 +1436,10 @@ void Renderer::releaseMesh(uint32_t objectId) {
 }
 
 void Renderer::releaseAllMeshes() {
+    std::vector<uint32_t> textureIds;
+    textureIds.reserve(materialTextures_.size());
+    for (const auto& entry : materialTextures_) textureIds.push_back(entry.first);
+    for (uint32_t id : textureIds) releaseMaterialTextures(id);
     for (auto& entry : gpuBuffers_) {
         releaseGPUBuffer(entry.second);
     }
