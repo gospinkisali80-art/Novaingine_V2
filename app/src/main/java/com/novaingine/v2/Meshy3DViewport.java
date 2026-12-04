@@ -501,6 +501,7 @@ public final class Meshy3DViewport extends View {
     private void enterObjectSelectionMode() {
         if(meshEditMode)syncCoreFromViewport();
         meshEditMode=false;sculpting=false;strokeActive=false;
+        knifeMode=false;knifeStrokeActive=false;
         objectSelectionEnabled=true;objectTransformTool=-1;objectBoxSelectEnabled=false;
     }
     public void selectSceneObject(String id) { enterObjectSelectionMode();activateSceneObject(id); }
@@ -1108,6 +1109,10 @@ public final class Meshy3DViewport extends View {
     }
 
     public void setMeshEditMode(boolean enabled){
+        if(!enabled){
+            knifeMode=false;
+            knifeStrokeActive=false;
+        }
         if(enabled&&!ensureEditableMeshActive()){
             meshEditMode=false;
             meshVisible=false;
