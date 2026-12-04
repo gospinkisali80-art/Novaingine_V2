@@ -361,10 +361,10 @@ private:
         const Bounds& localMeshBounds = mesh.getBounds();
         if (!localMeshBounds.valid) return;
         Aabb meshBounds;
-        meshBounds.min = Vec3(std::numeric_limits<float>::max(),
+        meshBounds.minimum = Vec3(std::numeric_limits<float>::max(),
                               std::numeric_limits<float>::max(),
                               std::numeric_limits<float>::max());
-        meshBounds.max = Vec3(-std::numeric_limits<float>::max(),
+        meshBounds.maximum = Vec3(-std::numeric_limits<float>::max(),
                               -std::numeric_limits<float>::max(),
                               -std::numeric_limits<float>::max());
         for (int x = 0; x < 2; ++x) for (int y = 0; y < 2; ++y) for (int z = 0; z < 2; ++z) {
