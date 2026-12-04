@@ -527,5 +527,79 @@ inline Mesh deformPrimitive(const AssetRuntime& asset,const PrimitiveRuntime& pr
     return output;
 }
 
+
+inline bool runSkeletalAnimationSmokeTest(std::string* error = nullptr) {
+    auto fail = [&](const char* reason) {
+        if (error) *error = reason;
+        return false;
+    };
+
+    AssetRuntime asset;
+    asset.nodes.push_back(NodePose{});
+    asset.bindPose = asset.nodes;
+
+    Skin skin;
+    skin.jointNodes.push_back(0);
+    skin.inverseBindMatrices.push_back(Mat4{});
+    asset.skins.push_back(skin);
+
+    PrimitiveRuntime primitive;
+    primitive.nodeIndex = 0;
+    primitive.skinIndex = 0;
+    std::vector<Vertex> vertices{
+        Vertex(Vec3(0, 0, 0), Vec3(0, 0, 1), 0, 0),
+        Vertex(Vec3(1, 0, 0), Vec3(0, 0, 1), 1, 0),
+        Vertex(Vec3(0, 1, 0), Vec3(0, 0, 1), 0, 1)
+    };
+    primitive.baseMesh.setData(vertices, {0, 1, 2});
+    primitive.sourcePositions = {
+        Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0)
+    };
+    primitive.sourceNormals.assign(3, Vec3(0, 0, 1));
+    primitive.influences.resize(3);
+    for (JointInfluence& influence : primitive.influences) {
+        influence.joints[0] = 0;
+        influence.weights[0] = 1.0f;
+    }
+    MorphTarget morph;
+    morph.positionDeltas.assign(3, Vec3(0, 0, 0.25f));
+    primitive.morphTargets.push_back(morph);
+    primitive.defaultMorphWeights.push_back(0.0f);
+    asset.primitives.push_back(primitive);
+
+    AnimationSampler sampler;
+    sampler.times = {0.0f, 1.0f};
+    sampler.values = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    sampler.components = 3;
+    sampler.interpolation = 0;
+    AnimationClip clip;
+    clip.duration = 1.0f;
+    clip.samplers.push_back(sampler);
+    clip.channels.push_back(AnimationChannel{0, 0, 1});
+    asset.animations.push_back(clip);
+
+    const AssetValidation validation = validateAssetRuntime(asset);
+    if (!validation.valid) return fail(validation.message.c_str());
+
+    applyAnimation(asset, 0.5f, true);
+    if (asset.nodes.empty() || std::fabs(asset.nodes[0].translation.x - 0.5f) > 1.0e-4f)
+        return fail("translation animation did not reach its half-time keyframe");
+
+    Mesh animated = deformPrimitive(asset, asset.primitives[0]);
+    if (!animated.isValid() ||
+        std::fabs(animated.getVertices()[0].position.x - 0.5f) > 1.0e-4f)
+        return fail("joint skinning did not deform the vertex with its animated bone");
+
+    asset.nodes[0].morphWeights = {1.0f};
+    updateWorldMatrices(asset.nodes);
+    Mesh morphed = deformPrimitive(asset, asset.primitives[0]);
+    if (!morphed.isValid() ||
+        std::fabs(morphed.getVertices()[0].position.z - 0.25f) > 1.0e-4f)
+        return fail("morph target weight did not deform the vertex");
+
+    if (error) *error = "PASS: hierarchy, skinning, animation keyframe and morph deformation";
+    return true;
+}
+
 } // namespace gltf
 } // namespace nova
