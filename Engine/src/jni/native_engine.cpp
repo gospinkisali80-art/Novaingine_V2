@@ -2449,6 +2449,16 @@ Java_com_novaingine_v2_NativeBridge_nativeImportGlb(JNIEnv* env, jclass, jstring
     return static_cast<jint>(imported);
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeRunSkeletalAnimationSelfTest(
+    JNIEnv* env, jclass
+) {
+    std::string report;
+    const bool passed = nova::gltf::runSkeletalAnimationSmokeTest(&report);
+    if (!passed && report.empty()) report = "FAIL: skeletal animation smoke test failed";
+    return env->NewStringUTF(report.c_str());
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeGetGLBAnimationDiagnostics(
     JNIEnv* env, jclass
