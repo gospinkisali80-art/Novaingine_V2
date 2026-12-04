@@ -105,6 +105,48 @@ int main() {
     assert(bounds.maximum.y > bounds.minimum.y);
     assert(!physics.setBodyProperties(boxId, -1.0f, 0.2f, 0.4f));
 
+
+    // Ball-socket anchors stay coincident while both bodies are dynamic.
+    Scene ballSocketScene;
+    Transform ballLeft, ballRight;
+    ballLeft.position = Vec3(-1, 4, 0);
+    ballRight.position = Vec3(1, 4, 0);
+    const uint32_t ballA = ballSocketScene.addObject("Ball A", PrimitiveType::Cube, ballLeft, Color());
+    const uint32_t ballB = ballSocketScene.addObject("Ball B", PrimitiveType::Cube, ballRight, Color());
+    ballSocketScene.find(ballA)->isStatic = false;
+    ballSocketScene.find(ballB)->isStatic = false;
+    RigidBodyWorld ballWorld;
+    RigidBodyWorld::DistanceConstraint ball;
+    ball.bodyA = ballA; ball.bodyB = ballB;
+    ball.type = RigidBodyWorld::ConstraintType::BallSocket;
+    ball.stiffness = 1.0f; ball.damping = 0.0f;
+    assert(ballWorld.addDistanceConstraint(ball));
+    for (int i = 0; i < 3; ++i) ballWorld.step(ballSocketScene, 1.0f/60.0f);
+    const Vec3 anchorDelta = ballSocketScene.find(ballB)->transform.position -
+                             ballSocketScene.find(ballA)->transform.position;
+    assert(length(anchorDelta) < 0.2f);
+
+    // Spring constraints restore toward a configured rest length rather than
+    // hard-locking the connected pair.
+    Scene springScene;
+    Transform springA, springB;
+    springA.position = Vec3(-1, 5, 0);
+    springB.position = Vec3(2, 5, 0);
+    const uint32_t springIdA = springScene.addObject("Spring A", PrimitiveType::Cube, springA, Color());
+    const uint32_t springIdB = springScene.addObject("Spring B", PrimitiveType::Cube, springB, Color());
+    springScene.find(springIdA)->isStatic = false;
+    springScene.find(springIdB)->isStatic = false;
+    RigidBodyWorld springWorld;
+    RigidBodyWorld::DistanceConstraint spring;
+    spring.bodyA = springIdA; spring.bodyB = springIdB;
+    spring.type = RigidBodyWorld::ConstraintType::Spring;
+    spring.restLength = 1.0f; spring.stiffness = 1.0f; spring.damping = 0.0f;
+    assert(springWorld.addDistanceConstraint(spring));
+    for (int i = 0; i < 4; ++i) springWorld.step(springScene, 1.0f/60.0f);
+    const float springLength = length(springScene.find(springIdB)->transform.position -
+                                      springScene.find(springIdA)->transform.position);
+    assert(springLength < 3.0f);
+
     physics.reset();
     assert(physics.bodyState(boxId) == nullptr);
     return 0;
