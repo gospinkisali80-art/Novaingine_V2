@@ -136,6 +136,7 @@ precision highp float;
 layout(location=0) in vec3 aPosition;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec2 aUV;
+layout(location=3) in vec3 aVertexColor;
 
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
@@ -144,6 +145,7 @@ uniform mat4 uLightViewProjection;
 out vec3 vWorldPosition;
 out vec3 vNormal;
 out vec2 vUV;
+out vec3 vVertexColor;
 out vec4 vShadowPosition;
 
 void main() {
@@ -151,6 +153,7 @@ void main() {
     vWorldPosition = world.xyz;
     vNormal = normalize(mat3(uModel) * aNormal);
     vUV = aUV;
+    vVertexColor = aVertexColor;
     vShadowPosition = uLightViewProjection * world;
     gl_Position = uViewProjection * world;
 }
@@ -163,6 +166,7 @@ precision highp float;
 in vec3 vWorldPosition;
 in vec3 vNormal;
 in vec2 vUV;
+in vec3 vVertexColor;
 in vec4 vShadowPosition;
 
 uniform vec4 uColor;
@@ -264,7 +268,7 @@ void main() {
 
     // Material base colors are authored in sRGB; convert once to linear.
     vec3 albedo = pow(
-        clamp(uBaseColor, vec3(0.0), vec3(1.0)),
+        clamp(uBaseColor * vVertexColor, vec3(0.0), vec3(1.0)),
         vec3(2.2)
     );
 
@@ -1239,6 +1243,11 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
     glVertexAttribPointer(
         2, 2, GL_FLOAT, GL_FALSE, sizeof(nova::Vertex),
         reinterpret_cast<void*>(offsetof(nova::Vertex, u))
+    );
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(
+        3, 3, GL_FLOAT, GL_FALSE, sizeof(nova::Vertex),
+        reinterpret_cast<void*>(offsetof(nova::Vertex, color))
     );
 
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer.indexBuffer);
