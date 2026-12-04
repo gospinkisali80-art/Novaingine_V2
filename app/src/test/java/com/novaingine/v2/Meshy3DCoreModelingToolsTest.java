@@ -1,0 +1,110 @@
+package com.novaingine.v2;
+
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public class Meshy3DCoreModelingToolsTest {
+
+    private Meshy3DCore twoQuadStrip() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.replaceGeometry(
+                new float[][]{
+                        {0,0,0},{1,0,0},{2,0,0},
+                        {0,1,0},{1,1,0},{2,1,0}
+                },
+                new int[][]{
+                        {0,1,4,3},
+                        {1,2,5,4}
+                });
+        return core;
+    }
+
+    @Test
+    public void regionInsetSharesInnerVerticesAcrossAdjacentFaces() {
+        Meshy3DCore core = twoQuadStrip();
+        core.selectFace(0,false);
+        core.selectFace(1,true);
+        int beforeVertices = core.getVertexCount();
+
+        core.insetSelected(0.2f,false);
+
+        assertEquals("Two adjacent quads share two inner vertices at their common edge",
+                beforeVertices + 6, core.getVertexCount());
+        assertEquals("The region gets two inset caps and six outer boundary walls",
+                8, core.getFaceCount());
+        assertEquals(2, core.getSelectedCount());
+    }
+
+    @Test
+    public void individualInsetKeepsPerFaceInnerVerticesSeparate() {
+        Meshy3DCore core = twoQuadStrip();
+        core.selectFace(0,false);
+        core.selectFace(1,true);
+        int beforeVertices = core.getVertexCount();
+
+        core.insetSelectedIndividual(0.2f);
+
+        assertEquals("Individual inset duplicates each quad's four corners",
+                beforeVertices + 8, core.getVertexCount());
+        assertEquals(10, core.getFaceCount());
+    }
+
+    @Test
+    public void faceSelectionCanDriveEdgeBevel() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.selectFace(0,false);
+        int beforeVertices = core.getVertexCount();
+        int beforeFaces = core.getFaceCount();
+
+        core.bevelSelectedEdges(0.1f);
+
+        assertTrue("Bevel should use the selected face's boundary edges",
+                core.getVertexCount() > beforeVertices);
+        assertTrue("Bevel should create bevel geometry",
+                core.getFaceCount() > beforeFaces);
+    }
+
+    @Test
+    public void knifeSegmentSplitsCrossedVisibleQuad() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.replaceGeometry(
+                new float[][]{{0,0,0},{1,0,0},{1,1,0},{0,1,0}},
+                new int[][]{{0,1,2,3}});
+        int split = core.knifeCutProjectedSegment(
+                new float[][]{{0,0},{1,0},{1,1},{0,1}},
+                new boolean[]{true},
+                -0.1f,0.5f,1.1f,0.5f);
+
+        assertEquals(1, split);
+        assertEquals(6, core.getVertexCount());
+        assertEquals(2, core.getFaceCount());
+    }
+
+    @Test
+    public void knifeDoesNotCutHiddenFacesOrNonIntersectingFaces() {
+        Meshy3DCore core = new Meshy3DCore();
+        core.replaceGeometry(
+                new float[][]{{0,0,0},{1,0,0},{1,1,0},{0,1,0}},
+                new int[][]{{0,1,2,3}});
+        int split = core.knifeCutProjectedSegment(
+                new float[][]{{0,0},{1,0},{1,1},{0,1}},
+                new boolean[]{false},
+                -0.1f,0.5f,1.1f,0.5f);
+        assertEquals(0, split);
+        assertEquals(4, core.getVertexCount());
+        assertEquals(1, core.getFaceCount());
+    }
+
+    @Test
+    public void loopCutSplitsSelectedQuadEdgeLoop() {
+        Meshy3DCore core = twoQuadStrip();
+        Meshy3DCore.Edge edge = core.getEdges().get(0);
+        core.selectEdge(0,false);
+        int beforeFaces = core.getFaceCount();
+
+        core.loopCutSelected(0.5f);
+
+        assertTrue(core.getFaceCount() > beforeFaces);
+    }
+}
