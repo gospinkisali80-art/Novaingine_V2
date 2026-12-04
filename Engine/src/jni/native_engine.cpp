@@ -47,10 +47,31 @@ std::mutex engineMutex;
 
 Renderer gRenderer;
 nova::Scene gScene;
+nova::Scene gRenderScene;
 std::unordered_map<uint32_t, nova::Mesh> gCustomMeshes;
+nova::Camera gCamera;
+nova::core::SceneCompatibilityAdapter gSceneAdapter;
 nova::core::Engine gCoreEngine;
 bool gRendererSubsystemRegistered = false;
 bool gSceneCompatibilityRegistered = false;
+
+void synchronizeCoreScene() {
+    if (gCoreEngine.running()) {
+        gSceneAdapter.synchronize(gScene, gCustomMeshes, gCamera, gCoreEngine.world());
+    }
+}
+
+nova::Transform* selectedTransformForEdit() {
+    nova::SceneObject* legacyObject = gScene.selected();
+    if (!legacyObject) return nullptr;
+    if (gCoreEngine.running()) {
+        const nova::core::Entity entity = gSceneAdapter.entityForLegacyId(legacyObject->id);
+        if (auto* component = gCoreEngine.world().get<nova::core::TransformComponent>(entity)) {
+            return &component->value;
+        }
+    }
+    return &legacyObject->transform;
+}
 
 bool initializeCoreEngine() {
     try {
@@ -65,7 +86,7 @@ bool initializeCoreEngine() {
         }
         if (!gSceneCompatibilityRegistered) {
             if (!gCoreEngine.registerSubsystem(
-                    std::make_unique<nova::core::SceneCompatibilitySubsystem>(gScene, gCustomMeshes))) {
+                    std::make_unique<nova::core::SceneCompatibilitySubsystem>(gScene, gCustomMeshes, gCamera, gSceneAdapter))) {
                 NOVA_LOG("Could not register legacy Scene compatibility subsystem");
                 return false;
             }
@@ -101,7 +122,7 @@ nova::Vec3 gPreviousSculptNormal;
 nova::VisualScript gVisualScript;
 nova::VisualScriptRuntime gVisualScriptRuntime;
 bool gVisualScriptStarted = false;
-nova::Camera gCamera;
+
 
 struct SculptDabJob {
     nova::Vec3 center, normal, delta;
@@ -733,6 +754,7 @@ SceneSnapshot captureScene(bool includeCustomMeshes = false) {
 }
 
 void recordUndo(bool includeCustomMeshes = false) {
+    synchronizeCoreScene();
     if(includeCustomMeshes)waitForSculptJobs();
     gUndoStack.push_back(captureScene(includeCustomMeshes));
     const size_t limit = includeCustomMeshes
@@ -784,6 +806,7 @@ void restoreScene(const SceneSnapshot& snapshot) {
     gVerticalVelocity = 0.0f;
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
+    synchronizeCoreScene();
 }
 
 bool applyUndo(bool undo) {
@@ -1081,13 +1104,9 @@ void moveSelected(
     float deltaY,
     float deltaZ
 ) {
-    nova::SceneObject* object = gScene.selected();
-
-    if (object == nullptr) {
-        return;
-    }
-
-    nova::Transform& transform = object->transform;
+    nova::Transform* selected = selectedTransformForEdit();
+    if (!selected) return;
+    nova::Transform& transform = *selected;
 
     if (gTransformMode == 3) {
         transform.scale.x += deltaX;
@@ -1111,6 +1130,7 @@ void moveSelected(
             );
         }
 
+        synchronizeCoreScene();
         return;
     }
 
@@ -1130,6 +1150,7 @@ void moveSelected(
                 snapValue(transform.rotation.z, gRotationSnap);
         }
 
+        synchronizeCoreScene();
         return;
     }
 
@@ -1162,6 +1183,7 @@ void moveSelected(
         transform.position.z =
             snapValue(transform.position.z, gGridSnap);
     }
+    synchronizeCoreScene();
 }
 
 } // namespace
@@ -1286,8 +1308,13 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
         return;
     }
 
+    if (!gSceneAdapter.buildRenderScene(gCoreEngine.world(), gRenderScene)) {
+        NOVA_LOG("ECS render-scene snapshot failed; retaining the previous frame data");
+        gRenderScene = gScene;
+    }
+
     gRenderer.beginFrame();
-    gRenderer.render(gScene, gCamera);
+    gRenderer.render(gRenderScene, gCamera);
     gRenderer.endFrame();
 }
 
@@ -1664,6 +1691,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     std::lock_guard<std::mutex> lock(engineMutex);
     waitForSculptJobs();
     std::lock_guard<std::mutex> sculptLock(gSculptDataMutex);
+    synchronizeCoreScene();
 
     const std::string temporaryPath = path + ".tmp";
     std::ofstream file(temporaryPath, std::ios::out | std::ios::trunc);
@@ -2071,6 +2099,7 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
     gPhysicsEnabled = false;
     gPhysicsGrounded = false;
     gJumpWasPressed = false;
+    synchronizeCoreScene();
     return JNI_TRUE;
 }
 
@@ -2109,16 +2138,21 @@ Java_com_novaingine_v2_NativeBridge_nativeGetSelectedTransform(
     std::lock_guard<std::mutex> lock(engineMutex);
     jfloat values[9] = {};
     const nova::SceneObject* object = gScene.selected();
-    if (object) {
-        values[0] = object->transform.position.x;
-        values[1] = object->transform.position.y;
-        values[2] = object->transform.position.z;
-        values[3] = object->transform.rotation.x;
-        values[4] = object->transform.rotation.y;
-        values[5] = object->transform.rotation.z;
-        values[6] = object->transform.scale.x;
-        values[7] = object->transform.scale.y;
-        values[8] = object->transform.scale.z;
+    const nova::core::Entity entity = object
+        ? gSceneAdapter.entityForLegacyId(object->id) : nova::core::Entity{};
+    const nova::core::TransformComponent* component =
+        gCoreEngine.running() ? gCoreEngine.world().get<nova::core::TransformComponent>(entity) : nullptr;
+    const nova::Transform* transform = component ? &component->value : (object ? &object->transform : nullptr);
+    if (transform) {
+        values[0] = transform->position.x;
+        values[1] = transform->position.y;
+        values[2] = transform->position.z;
+        values[3] = transform->rotation.x;
+        values[4] = transform->rotation.y;
+        values[5] = transform->rotation.z;
+        values[6] = transform->scale.x;
+        values[7] = transform->scale.y;
+        values[8] = transform->scale.z;
     }
     jfloatArray result = env->NewFloatArray(9);
     env->SetFloatArrayRegion(result, 0, 9, values);
@@ -2195,16 +2229,18 @@ Java_com_novaingine_v2_NativeBridge_nativeSetSelectedTransform(
     env->GetFloatArrayRegion(values, 0, 9, v);
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return;
-    nova::SceneObject* object = gScene.selected();
-    if (!object) return;
+    if (!gScene.selected()) return;
     recordUndo();
-    object->transform.position = nova::Vec3(v[0], v[1], v[2]);
-    object->transform.rotation = nova::Vec3(v[3], v[4], v[5]);
-    object->transform.scale = nova::Vec3(
+    nova::Transform* transform = selectedTransformForEdit();
+    if (!transform) return;
+    transform->position = nova::Vec3(v[0], v[1], v[2]);
+    transform->rotation = nova::Vec3(v[3], v[4], v[5]);
+    transform->scale = nova::Vec3(
         std::max(0.01f, v[6]),
         std::max(0.01f, v[7]),
         std::max(0.01f, v[8])
     );
+    synchronizeCoreScene();
 }
 
 
@@ -2222,11 +2258,13 @@ Java_com_novaingine_v2_NativeBridge_nativeUpdateSelectedTransform(JNIEnv* env, j
     if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
     std::lock_guard<std::mutex> lock(engineMutex);
     if (!gInitialized) return;
-    nova::SceneObject* object=gScene.selected();
-    if (!object) return;
-    object->transform.position=nova::Vec3(v[0],v[1],v[2]);
-    object->transform.rotation=nova::Vec3(v[3],v[4],v[5]);
-    object->transform.scale=nova::Vec3(std::max(0.01f,v[6]),std::max(0.01f,v[7]),std::max(0.01f,v[8]));
+    if (!gScene.selected()) return;
+    nova::Transform* transform = selectedTransformForEdit();
+    if (!transform) return;
+    transform->position = nova::Vec3(v[0],v[1],v[2]);
+    transform->rotation = nova::Vec3(v[3],v[4],v[5]);
+    transform->scale = nova::Vec3(std::max(0.01f,v[6]),std::max(0.01f,v[7]),std::max(0.01f,v[8]));
+    synchronizeCoreScene();
 }
 
 JNIEXPORT jint JNICALL
