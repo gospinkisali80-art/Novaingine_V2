@@ -1517,8 +1517,6 @@ void Renderer::renderShadowMap(
     Scene& scene,
     const Camera& camera
 ) {
-    (void)camera;
-
     if (!settings_.showShadows ||
         !settings_.useShadowMapping ||
         !shadowTarget_.valid) {
@@ -1771,7 +1769,7 @@ void Renderer::renderObject(
             static_cast<uint32_t>(buffer.indexCount / 3);
         statistics_.vertices +=
             static_cast<uint32_t>(buffer.vertexCount);
-        ++statistics_.visibleObjects;
+        if (!selectionPass && !shadowPass) ++statistics_.visibleObjects;
     }
 
     glBindVertexArray(0);
