@@ -108,6 +108,12 @@ public final class NativeBridge {
 
     public static native String[] nativeGetSceneObjects();
     public static native void nativeSelectObjectById(int objectId);
+    // parentObjectId=0 detaches the object from its parent.
+    public static native boolean nativeSetObjectParent(int childObjectId, int parentObjectId);
+    public static native int nativeGetObjectParent(int objectId);
+    public static native float[] nativeGetObjectWorldMatrix(int objectId);
+    public static native float[] nativeGetSelectedMaterial();
+    public static native void nativeSetSelectedMaterial(float[] values);
     public static native float[] nativeGetSelectedTransform();
     public static native float[] nativeProjectSelectedPosition();
     public static native float[] nativeProjectSelectedGizmo();

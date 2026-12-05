@@ -73,6 +73,23 @@ nova::Transform* selectedTransformForEdit() {
     return &legacyObject->transform;
 }
 
+nova::Mat4 worldMatrixForObject(const nova::SceneObject& object) {
+    if (gCoreEngine.running()) {
+        const auto* worldTransform =
+            gSceneAdapter.worldTransformForLegacyId(gCoreEngine.world(), object.id);
+        if (worldTransform) return worldTransform->matrix;
+    }
+    return nova::core::makeLocalTransformMatrix(object.transform);
+}
+
+nova::Vec3 worldPositionForObject(const nova::SceneObject& object) {
+    return nova::core::transformPoint(worldMatrixForObject(object), nova::Vec3());
+}
+
+nova::Vec3 worldScaleForObject(const nova::SceneObject& object) {
+    return nova::core::transformAxisScale(worldMatrixForObject(object));
+}
+
 bool initializeCoreEngine() {
     try {
         nova::core::registerNovaEngineTypes(gCoreEngine.reflection());
@@ -994,8 +1011,8 @@ bool selectObjectAt(float screenX, float screenY) {
             continue;
         }
 
-        nova::Vec3 toObject =
-            object.transform.position - origin;
+        const nova::Vec3 objectPosition = worldPositionForObject(object);
+        nova::Vec3 toObject = objectPosition - origin;
 
         float distanceAlongRay = nova::dot(toObject, ray);
 
@@ -1006,13 +1023,13 @@ bool selectObjectAt(float screenX, float screenY) {
         nova::Vec3 closestPoint =
             origin + ray * distanceAlongRay;
 
-        nova::Vec3 difference =
-            object.transform.position - closestPoint;
+        nova::Vec3 difference = objectPosition - closestPoint;
+        const nova::Vec3 worldScale = worldScaleForObject(object);
 
         float radius = std::max({
-            std::fabs(object.transform.scale.x),
-            std::fabs(object.transform.scale.y),
-            std::fabs(object.transform.scale.z)
+            std::fabs(worldScale.x),
+            std::fabs(worldScale.y),
+            std::fabs(worldScale.z)
         });
 
         radius = std::max(radius * 0.9f, 0.15f);
@@ -1025,10 +1042,13 @@ bool selectObjectAt(float screenX, float screenY) {
     }
 
     if (closestId != 0) {
-        return gScene.select(closestId);
+        const bool selected = gScene.select(closestId);
+        synchronizeCoreScene();
+        return selected;
     }
 
     gScene.deselect();
+    synchronizeCoreScene();
     return false;
 }
 
@@ -1039,12 +1059,13 @@ void focusSelectedObject() {
         return;
     }
 
-    nova::Vec3 target = object->transform.position;
+    nova::Vec3 target = worldPositionForObject(*object);
+    const nova::Vec3 worldScale = worldScaleForObject(*object);
 
     float objectSize = std::max({
-        std::fabs(object->transform.scale.x),
-        std::fabs(object->transform.scale.y),
-        std::fabs(object->transform.scale.z)
+        std::fabs(worldScale.x),
+        std::fabs(worldScale.y),
+        std::fabs(worldScale.z)
     });
 
     float distance = std::max(objectSize * 3.5f, 4.0f);
@@ -1356,7 +1377,7 @@ Java_com_novaingine_v2_NativeBridge_nativeOrbitSelected(
     nova::SceneObject* selected = gScene.selected();
     if (selected == nullptr) return;
 
-    const nova::Vec3 target = selected->transform.position;
+    const nova::Vec3 target = worldPositionForObject(*selected);
     nova::Vec3 offset = gCamera.position - target;
     float distance = nova::length(offset);
     if (distance < 0.25f) distance = 4.0f;
@@ -2179,7 +2200,104 @@ Java_com_novaingine_v2_NativeBridge_nativeSelectObjectById(
     JNIEnv*, jclass, jint objectId
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
-    if (gInitialized) gScene.select(static_cast<uint32_t>(objectId));
+    if (gInitialized && gScene.select(static_cast<uint32_t>(objectId))) {
+        synchronizeCoreScene();
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetObjectParent(
+    JNIEnv*, jclass, jint childObjectId, jint parentObjectId
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gCoreEngine.running() || childObjectId <= 0 || parentObjectId < 0) return JNI_FALSE;
+    synchronizeCoreScene();
+    const nova::core::Entity child = gSceneAdapter.entityForLegacyId(static_cast<std::uint32_t>(childObjectId));
+    const nova::core::Entity parent = parentObjectId == 0
+        ? nova::core::Entity{}
+        : gSceneAdapter.entityForLegacyId(static_cast<std::uint32_t>(parentObjectId));
+    if (!child || (parentObjectId != 0 && !parent)) return JNI_FALSE;
+    recordUndo();
+    if (!gSceneAdapter.setParent(gCoreEngine.world(), child, parent)) return JNI_FALSE;
+    synchronizeCoreScene();
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetObjectParent(
+    JNIEnv*, jclass, jint objectId
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gCoreEngine.running() || objectId <= 0) return 0;
+    synchronizeCoreScene();
+    const nova::core::Entity entity = gSceneAdapter.entityForLegacyId(static_cast<std::uint32_t>(objectId));
+    const auto* hierarchy = gCoreEngine.world().get<nova::core::HierarchyComponent>(entity);
+    return hierarchy && hierarchy->parent
+        ? static_cast<jint>(gSceneAdapter.legacyIdForEntity(hierarchy->parent)) : 0;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetObjectWorldMatrix(
+    JNIEnv* env, jclass, jint objectId
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    jfloat values[16] = {};
+    if (gInitialized && gCoreEngine.running() && objectId > 0) {
+        synchronizeCoreScene();
+        const auto* worldTransform = gSceneAdapter.worldTransformForLegacyId(
+            gCoreEngine.world(), static_cast<std::uint32_t>(objectId));
+        if (worldTransform) {
+            for (int i=0;i<16;++i) values[i] = worldTransform->matrix.m[i];
+        }
+    }
+    jfloatArray result = env->NewFloatArray(16);
+    if (result) env->SetFloatArrayRegion(result, 0, 16, values);
+    return result;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeGetSelectedMaterial(
+    JNIEnv* env, jclass
+) {
+    std::lock_guard<std::mutex> lock(engineMutex);
+    synchronizeCoreScene();
+    jfloat values[6] = {};
+    const nova::SceneObject* object = gScene.selected();
+    if (object) {
+        const auto entity = gSceneAdapter.entityForLegacyId(object->id);
+        const auto* material = gCoreEngine.running()
+            ? gCoreEngine.world().get<nova::core::MaterialComponent>(entity) : nullptr;
+        const nova::Color color = material ? material->color : object->color;
+        const nova::Material pbr = material ? material->material : object->material;
+        values[0]=color.r; values[1]=color.g; values[2]=color.b; values[3]=color.a;
+        values[4]=pbr.roughness; values[5]=pbr.metallic;
+    }
+    jfloatArray result=env->NewFloatArray(6);
+    if(result)env->SetFloatArrayRegion(result,0,6,values);
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_novaingine_v2_NativeBridge_nativeSetSelectedMaterial(
+    JNIEnv* env, jclass, jfloatArray values
+) {
+    if (!values || env->GetArrayLength(values) < 6) return;
+    jfloat v[6]; env->GetFloatArrayRegion(values,0,6,v);
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (!gInitialized || !gScene.selected()) return;
+    synchronizeCoreScene();
+    const auto entity = gSceneAdapter.entityForLegacyId(gScene.selectedId());
+    auto* material = gCoreEngine.running()
+        ? gCoreEngine.world().get<nova::core::MaterialComponent>(entity) : nullptr;
+    if (!material) return;
+    recordUndo();
+    material->color = nova::Color(
+        std::clamp(v[0],0.0f,1.0f), std::clamp(v[1],0.0f,1.0f),
+        std::clamp(v[2],0.0f,1.0f), std::clamp(v[3],0.0f,1.0f));
+    material->material.baseColor = nova::Vec3(material->color.r,material->color.g,material->color.b);
+    material->material.roughness = std::clamp(v[4],0.0f,1.0f);
+    material->material.metallic = std::clamp(v[5],0.0f,1.0f);
+    synchronizeCoreScene();
 }
 
 JNIEXPORT jfloatArray JNICALL
@@ -2187,6 +2305,7 @@ Java_com_novaingine_v2_NativeBridge_nativeGetSelectedTransform(
     JNIEnv* env, jclass
 ) {
     std::lock_guard<std::mutex> lock(engineMutex);
+    synchronizeCoreScene();
     jfloat values[9] = {};
     const nova::SceneObject* object = gScene.selected();
     const nova::core::Entity entity = object
@@ -2218,7 +2337,8 @@ Java_com_novaingine_v2_NativeBridge_nativeProjectSelectedPosition(
     jfloat values[4] = {0.0f, 0.0f, 2.0f, 0.0f};
     const nova::SceneObject* object = gScene.selected();
     if (gInitialized && object && gViewportWidth > 0 && gViewportHeight > 0) {
-        const nova::Vec3& p = object->transform.position;
+        synchronizeCoreScene();
+        const nova::Vec3 p = worldPositionForObject(*object);
         nova::Mat4 vp = multiplyMat4(
             gCamera.projectionMatrix(static_cast<float>(gViewportWidth) /
                                      static_cast<float>(gViewportHeight)),
@@ -2250,11 +2370,12 @@ Java_com_novaingine_v2_NativeBridge_nativeProjectSelectedGizmo(JNIEnv* env, jcla
         const nova::Mat4 vp = multiplyMat4(
             gCamera.projectionMatrix((float)gViewportWidth/(float)gViewportHeight),
             gCamera.viewMatrix());
-        const nova::Vec3 origin = object->transform.position;
+        const nova::Mat4 model = worldMatrixForObject(*object);
         const nova::Vec3 points[4] = {
-            origin, origin + nova::Vec3(1.0f,0.0f,0.0f),
-            origin + nova::Vec3(0.0f,1.0f,0.0f),
-            origin + nova::Vec3(0.0f,0.0f,1.0f)
+            nova::core::transformPoint(model, nova::Vec3()),
+            nova::core::transformPoint(model, nova::Vec3(1.0f,0.0f,0.0f)),
+            nova::core::transformPoint(model, nova::Vec3(0.0f,1.0f,0.0f)),
+            nova::core::transformPoint(model, nova::Vec3(0.0f,0.0f,1.0f))
         };
         for (int i=0;i<4;i++) {
             const nova::Vec3& p=points[i];

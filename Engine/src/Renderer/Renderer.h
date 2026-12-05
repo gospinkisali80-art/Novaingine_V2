@@ -55,6 +55,8 @@ struct GPUBuffer {
     GLsizei indexCount = 0;
     GLsizei edgeIndexCount = 0;
     GLsizei vertexCount = 0;
+    std::uint64_t meshRevision = 0;
+    std::uint64_t topologyRevision = 0;
 
     bool valid = false;
 };
