@@ -33,6 +33,12 @@ jobs:
             -I Tests/stubs -I Engine/src Tests/core_foundation_test.cpp Engine/src/Core/Engine.cpp \
             -o "$RUNNER_TEMP/nova_core_foundation_tests"
           "$RUNNER_TEMP/nova_core_foundation_tests"
+      - name: Run glTF skin and morph importer fixture
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic \
+            -I Engine/src Tests/gltf_import_test.cpp \
+            -o "$RUNNER_TEMP/nova_gltf_import_tests"
+          "$RUNNER_TEMP/nova_gltf_import_tests"
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
