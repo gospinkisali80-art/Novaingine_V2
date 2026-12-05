@@ -1129,7 +1129,7 @@ void Renderer::bindObjectUniforms(
     ShaderProgram& program,
     const SceneObject& object
 ) {
-    Mat4 model = makeModelMatrix(object.transform);
+    Mat4 model = (object.hasWorldMatrix ? object.worldMatrix : makeModelMatrix(object.transform));
     setMatrixUniform(program, "uModel", model);
 
     GLint colorLocation = glGetUniformLocation(program.id(), "uColor");
@@ -1156,8 +1156,14 @@ void Renderer::bindObjectUniforms(
 bool Renderer::ensureObjectGPU(const SceneObject& object) {
     auto found = gpuBuffers_.find(object.id);
     if (found != gpuBuffers_.end() && found->second.valid) {
+        if (object.hasCustomMesh &&
+            (found->second.meshRevision != object.meshResourceRevision ||
+             found->second.topologyRevision != object.meshTopologyRevision)) {
+            return false; // Never render stale GPU data for a newer mesh resource.
+        }
         return true;
     }
+    if (object.hasCustomMesh) return false; // Custom meshes must be uploaded by their resource owner.
 
     Mesh mesh = buildMeshForObject(object);
     if (!mesh.isValid()) {
@@ -1261,6 +1267,8 @@ bool Renderer::uploadMesh(uint32_t objectId, const Mesh& mesh) {
     buffer.indexCount = static_cast<GLsizei>(indices.size());
     buffer.edgeIndexCount = static_cast<GLsizei>(edges.size());
     buffer.vertexCount = static_cast<GLsizei>(vertices.size());
+    buffer.meshRevision = mesh.revision();
+    buffer.topologyRevision = mesh.topologyRevision();
     buffer.valid = true;
 
     gpuBuffers_[objectId] = buffer;
@@ -1283,7 +1291,8 @@ bool Renderer::updateMesh(uint32_t objectId, const Mesh& mesh) {
     const auto& vertices = mesh.getVertices();
     const auto& indices = mesh.getIndices();
     if (buffer.vertexCount != static_cast<GLsizei>(vertices.size()) ||
-        buffer.indexCount != static_cast<GLsizei>(indices.size()))
+        buffer.indexCount != static_cast<GLsizei>(indices.size()) ||
+        buffer.topologyRevision != mesh.topologyRevision())
         return uploadMesh(objectId, mesh);
 
     glBindBuffer(GL_ARRAY_BUFFER, buffer.vertexBuffer);
@@ -1293,7 +1302,9 @@ bool Renderer::updateMesh(uint32_t objectId, const Mesh& mesh) {
         vertices.data()
     );
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    return glGetError() == GL_NO_ERROR;
+    const bool updated = glGetError() == GL_NO_ERROR;
+    if (updated) buffer.meshRevision = mesh.revision();
+    return updated;
 }
 
 void Renderer::releaseGPUBuffer(GPUBuffer& buffer) {
@@ -1362,7 +1373,7 @@ void Renderer::renderShadowMap(
         setMatrixUniform(
             shadowProgram_,
             "uModel",
-            makeModelMatrix(object.transform)
+            (object.hasWorldMatrix ? object.worldMatrix : makeModelMatrix(object.transform))
         );
 
         glBindVertexArray(buffer.vao);
@@ -1487,7 +1498,7 @@ void Renderer::renderObject(
         setMatrixUniform(
             shadowProgram_,
             "uModel",
-            makeModelMatrix(object.transform)
+            (object.hasWorldMatrix ? object.worldMatrix : makeModelMatrix(object.transform))
         );
     } else if (selectionPass) {
         selectionMaskProgram_.use();
@@ -1495,7 +1506,7 @@ void Renderer::renderObject(
         setMatrixUniform(
             selectionMaskProgram_,
             "uModel",
-            makeModelMatrix(object.transform)
+            (object.hasWorldMatrix ? object.worldMatrix : makeModelMatrix(object.transform))
         );
     } else {
         sceneProgram_.use();
@@ -1760,9 +1771,10 @@ void Renderer::addBoundingBoxLines(
     const SceneObject& object,
     std::vector<RenderLine>& output
 ) {
-    const float hx = std::fabs(object.transform.scale.x) * 0.5f;
-    const float hy = std::fabs(object.transform.scale.y) * 0.5f;
-    const float hz = std::fabs(object.transform.scale.z) * 0.5f;
+    // The selected matrix already contains both local and inherited scale.
+    const float hx = 0.5f;
+    const float hy = 0.5f;
+    const float hz = 0.5f;
 
     nova::Vec3 corners[8] = {
         {-hx, -hy, -hz},
@@ -1775,7 +1787,7 @@ void Renderer::addBoundingBoxLines(
         {-hx,  hy,  hz}
     };
 
-    Mat4 model = makeModelMatrix(object.transform);
+    Mat4 model = (object.hasWorldMatrix ? object.worldMatrix : makeModelMatrix(object.transform));
 
     auto transformPoint = [&](const nova::Vec3& point) {
         nova::Vec3 result;

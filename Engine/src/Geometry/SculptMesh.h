@@ -300,13 +300,19 @@ public:
         return changed;
     }
 
-    void setFaceSetOverlay(bool enabled){
-        if(showFaceSets==enabled)return;showFaceSets=enabled;
-        for(auto& chunk:chunks)chunk.dirty=true;
+    void setFaceSetOverlay(bool enabled) {
+        if (showFaceSets == enabled) return;
+        showFaceSets = enabled;
+        for (auto& chunk : chunks) {
+            chunk.dirty = true;
+        }
     }
 
-    void buildChunks(){
-        for(auto& c:chunks)c.release(); chunks.clear();
+    void buildChunks() {
+        for (auto& chunk : chunks) {
+            chunk.release();
+        }
+        chunks.clear();
         if(indices.empty())return;
         // Spatial 3D bins keep chunk bounds local; cap at approximately 4k tris.
         struct CellKey { int x,y,z; bool operator==(const CellKey& b)const{return x==b.x&&y==b.y&&z==b.z;} };
