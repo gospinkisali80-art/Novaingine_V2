@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Core/Subsystem.h"
+#include "../Core/TransformHierarchy.h"
 #include "Scene.h"
 #include "../Camera/Camera.h"
 #include "../Geometry/Mesh.h"
@@ -26,37 +27,31 @@ struct SceneObjectLinkComponent {
     bool selected = false;
 };
 
-struct TransformComponent {
-    nova::Transform value;
+struct MaterialResourceHandle {
+    std::uint32_t assetId = 0;
+    std::uint64_t revision = 0;
+    bool valid() const noexcept { return assetId != 0 && revision != 0; }
 };
-
 struct MaterialComponent {
+    MaterialResourceHandle resource;
     nova::Color color;
     nova::Material material;
 };
-
-// A resource handle resolves against the engine's existing custom-mesh store.
-// It deliberately does not duplicate large CPU/GPU mesh buffers.
 struct MeshResourceHandle {
     std::uint32_t assetId = 0;
-    bool valid() const noexcept { return assetId != 0; }
+    std::uint64_t revision = 0;
+    std::uint64_t topologyRevision = 0;
+    bool valid() const noexcept { return assetId != 0 && revision != 0; }
 };
-
 struct MeshComponent {
     MeshResourceHandle resource;
     bool customGeometry = false;
     std::size_t vertexCount = 0;
     std::size_t indexCount = 0;
 };
-
 struct CameraComponent {
     nova::Camera value;
     bool active = true;
-};
-
-struct HierarchyComponent {
-    Entity parent;
-    std::vector<Entity> children;
 };
 
 class SceneCompatibilityAdapter {
@@ -96,7 +91,10 @@ public:
                 record.entity = world.create();
                 const Entity entity = record.entity;
                 copyLegacyToEcs(object, selectedId == object.id, order,
-                                custom, vertexCount, indexCount, world, entity);
+                                custom, vertexCount, indexCount,
+                                custom ? mesh->second.revision() : 0,
+                                custom ? mesh->second.topologyRevision() : 0,
+                                world, entity);
                 record.legacyFingerprint = legacyHash;
                 record.ecsFingerprint = fingerprintEcs(world, entity);
                 entities_.emplace(object.id, record);
@@ -118,7 +116,10 @@ public:
                 ++stats.updated;
             } else if (legacyChanged) {
                 copyLegacyToEcs(object, selectedId == object.id, order,
-                                custom, vertexCount, indexCount, world, record.entity);
+                                custom, vertexCount, indexCount,
+                                custom ? mesh->second.revision() : 0,
+                                custom ? mesh->second.topologyRevision() : 0,
+                                world, record.entity);
                 ++stats.updated;
             } else {
                 ++stats.unchanged;
@@ -126,7 +127,11 @@ public:
                 // not change (for example, a GLB mesh was replaced in-place).
                 MeshComponent* meshComponent = world.get<MeshComponent>(record.entity);
                 if (meshComponent) {
-                    meshComponent->resource.assetId = custom ? object.id : 0;
+                    meshComponent->resource = {
+                        custom ? object.id : 0,
+                        custom ? mesh->second.revision() : 0,
+                        custom ? mesh->second.topologyRevision() : 0
+                    };
                     meshComponent->customGeometry = custom;
                     meshComponent->vertexCount = vertexCount;
                     meshComponent->indexCount = indexCount;
@@ -154,6 +159,7 @@ public:
         }
 
         synchronizeCamera(camera, world);
+        lastHierarchyUpdateSucceeded_ = TransformHierarchySystem::update(world);
         return stats;
     }
 
@@ -164,6 +170,33 @@ public:
 
     Entity cameraEntity() const noexcept { return cameraEntity_; }
 
+    std::uint32_t legacyIdForEntity(Entity entity) const noexcept {
+        for (const auto& entry : entities_) if (entry.second.entity == entity) return entry.first;
+        return 0;
+    }
+
+    const WorldTransformComponent* worldTransformForLegacyId(
+        const World& world, std::uint32_t legacyId) const noexcept {
+        return world.get<WorldTransformComponent>(entityForLegacyId(legacyId));
+    }
+
+    nova::Vec3 worldPositionForLegacyId(const World& world, std::uint32_t legacyId) const noexcept {
+        const auto* worldTransform = worldTransformForLegacyId(world, legacyId);
+        if (worldTransform) return transformPoint(worldTransform->matrix, nova::Vec3());
+        const auto* local = world.get<TransformComponent>(entityForLegacyId(legacyId));
+        return local ? local->value.position : nova::Vec3();
+    }
+
+    const MaterialComponent* resolveMaterial(
+        Entity entity, const World& world, std::uint32_t expectedAssetId) const noexcept {
+        const auto* link = world.get<SceneObjectLinkComponent>(entity);
+        const auto* material = world.get<MaterialComponent>(entity);
+        if (!link || !material || link->legacyId != expectedAssetId ||
+            material->resource.assetId != expectedAssetId ||
+            material->resource.revision != fingerprintMaterialData(material->color, material->material)) return nullptr;
+        return material;
+    }
+
     const nova::Mesh* resolveMesh(
         Entity entity,
         const World& world,
@@ -171,8 +204,10 @@ public:
         const MeshComponent* component = world.get<MeshComponent>(entity);
         if (!component || !component->customGeometry || !component->resource.valid()) return nullptr;
         const auto found = resources.find(component->resource.assetId);
-        if (found == resources.end()) return nullptr;
-        if (found->second.vertexCount() != component->vertexCount ||
+        if (found == resources.end() || !found->second.isValid()) return nullptr;
+        if (found->second.revision() != component->resource.revision ||
+            found->second.topologyRevision() != component->resource.topologyRevision ||
+            found->second.vertexCount() != component->vertexCount ||
             found->second.indexCount() != component->indexCount) return nullptr;
         return &found->second;
     }
@@ -197,8 +232,9 @@ public:
     }
 
     bool setParent(World& world, Entity child, Entity newParent) {
-        if (!world.valid(child) || (newParent && !world.valid(newParent)) || child == newParent)
-            return false;
+        if (!world.valid(child) || !world.has<TransformComponent>(child) ||
+            (newParent && (!world.valid(newParent) || !world.has<TransformComponent>(newParent))) ||
+            child == newParent) return false;
 
         if (newParent && !world.has<HierarchyComponent>(newParent)) {
             world.emplace<HierarchyComponent>(newParent);
@@ -279,7 +315,8 @@ public:
                 return false;
             }
         }
-        return true;
+        lastHierarchyUpdateSucceeded_ = TransformHierarchySystem::update(world);
+        return lastHierarchyUpdateSucceeded_;
     }
 
     bool buildRenderScene(
@@ -293,13 +330,15 @@ public:
         std::vector<OrderedObject> objects;
         objects.reserve(entities_.size());
         std::uint32_t selectedId = 0;
+        if (!lastHierarchyUpdateSucceeded_) return false;
 
         world.each<SceneObjectLinkComponent>([&](Entity entity, SceneObjectLinkComponent& link) {
             if (entities_.find(link.legacyId) == entities_.end()) return;
             const TransformComponent* transform = world.get<TransformComponent>(entity);
-            const MaterialComponent* material = world.get<MaterialComponent>(entity);
+            const MaterialComponent* material = resolveMaterial(entity, world, link.legacyId);
             const MeshComponent* mesh = world.get<MeshComponent>(entity);
-            if (!transform || !material || !mesh) return;
+            const WorldTransformComponent* worldTransform = world.get<WorldTransformComponent>(entity);
+            if (!transform || !material || !mesh || !worldTransform) return;
             if (mesh->customGeometry && !resolveMesh(entity, world, resources)) return;
 
             nova::SceneObject object;
@@ -307,6 +346,11 @@ public:
             object.name = link.name;
             object.primitive = link.primitive;
             object.transform = transform->value;
+            object.worldMatrix = worldTransform->matrix;
+            object.hasWorldMatrix = true;
+            object.hasCustomMesh = mesh->customGeometry;
+            object.meshResourceRevision = mesh->resource.revision;
+            object.meshTopologyRevision = mesh->resource.topologyRevision;
             object.color = material->color;
             object.material = material->material;
             object.visible = link.visible;
@@ -335,6 +379,7 @@ public:
         entities_.clear();
         if (world.valid(cameraEntity_)) world.destroy(cameraEntity_);
         cameraEntity_ = Entity{};
+        lastHierarchyUpdateSucceeded_ = true;
         lastCameraFingerprint_ = 0;
         lastCameraEcsFingerprint_ = 0;
     }
@@ -393,10 +438,21 @@ private:
         mix(hash, material->color.r); mix(hash, material->color.g); mix(hash, material->color.b); mix(hash, material->color.a);
         mix(hash, material->material.baseColor.x); mix(hash, material->material.baseColor.y); mix(hash, material->material.baseColor.z);
         mix(hash, material->material.roughness); mix(hash, material->material.metallic);
+        mix(hash, material->resource.assetId); mix(hash, material->resource.revision);
         mix(hash, link->visible); mix(hash, link->castsShadow); mix(hash, link->isStatic); mix(hash, link->selected);
-        mix(hash, mesh->resource.assetId); mix(hash, mesh->customGeometry);
+        mix(hash, mesh->resource.assetId); mix(hash, mesh->resource.revision);
+        mix(hash, mesh->resource.topologyRevision); mix(hash, mesh->customGeometry);
         mix(hash, mesh->vertexCount); mix(hash, mesh->indexCount);
         return hash;
+    }
+
+    static std::uint64_t fingerprintMaterialData(
+        const nova::Color& color, const nova::Material& material) noexcept {
+        std::uint64_t hash = 1469598103934665603ULL;
+        mix(hash, color.r); mix(hash, color.g); mix(hash, color.b); mix(hash, color.a);
+        mix(hash, material.baseColor.x); mix(hash, material.baseColor.y); mix(hash, material.baseColor.z);
+        mix(hash, material.roughness); mix(hash, material.metallic);
+        return hash == 0 ? 1 : hash;
     }
 
     static std::uint64_t fingerprintCamera(const nova::Camera& camera) noexcept {
@@ -410,25 +466,33 @@ private:
 
     static void copyLegacyToEcs(const nova::SceneObject& object, bool selected,
         std::size_t order, bool custom, std::size_t vertices, std::size_t indices,
+        std::uint64_t meshRevision, std::uint64_t meshTopologyRevision,
         World& world, Entity entity) {
         world.set<SceneObjectLinkComponent>(entity, {object.id, object.name, object.primitive,
             order, object.visible, object.castsShadow, object.isStatic, selected});
         world.set<TransformComponent>(entity, {object.transform});
-        world.set<MaterialComponent>(entity, {object.color, object.material});
-        world.set<MeshComponent>(entity, {{custom ? object.id : 0}, custom, vertices, indices});
+        world.set<MaterialComponent>(entity, {
+            {object.id, fingerprintMaterialData(object.color, object.material)},
+            object.color, object.material
+        });
+        world.set<MeshComponent>(entity, {
+            {custom ? object.id : 0, custom ? meshRevision : 0, custom ? meshTopologyRevision : 0},
+            custom, vertices, indices
+        });
         if (!world.has<HierarchyComponent>(entity)) world.emplace<HierarchyComponent>(entity);
     }
 
-    static void copyEcsToLegacy(const World& world, Entity entity, nova::SceneObject& object) {
+    static void copyEcsToLegacy(World& world, Entity entity, nova::SceneObject& object) {
         const auto* link = world.get<SceneObjectLinkComponent>(entity);
         const auto* transform = world.get<TransformComponent>(entity);
-        const auto* material = world.get<MaterialComponent>(entity);
+        auto* material = world.get<MaterialComponent>(entity);
         if (!link || !transform || !material) return;
         object.name = link->name;
         object.primitive = link->primitive;
         object.transform = transform->value;
         object.color = material->color;
         object.material = material->material;
+        material->resource = {link->legacyId, fingerprintMaterialData(material->color, material->material)};
         object.visible = link->visible;
         object.castsShadow = link->castsShadow;
         object.isStatic = link->isStatic;
@@ -478,6 +542,7 @@ private:
 
     std::unordered_map<std::uint32_t, Record> entities_;
     Entity cameraEntity_;
+    bool lastHierarchyUpdateSucceeded_ = true;
     std::uint64_t lastCameraFingerprint_ = 0;
     std::uint64_t lastCameraEcsFingerprint_ = 0;
 };

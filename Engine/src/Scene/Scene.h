@@ -80,6 +80,13 @@ struct SceneObject {
     Color color;
     Material material;
 
+    // Runtime-only data derived from ECS; project files retain local TRS values.
+    Mat4 worldMatrix;
+    bool hasWorldMatrix = false;
+    bool hasCustomMesh = false;
+    std::uint64_t meshResourceRevision = 0;
+    std::uint64_t meshTopologyRevision = 0;
+
     bool visible = true;
 
     bool castsShadow = true;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <atomic>
 
 #include "../Camera/Camera.h"
 
@@ -132,11 +133,16 @@ class Mesh {
 
 private:
 
+    static std::uint64_t nextRevision() noexcept {
+        static std::atomic<std::uint64_t> next{1};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
+
     std::vector<Vertex> vertices;
-
     std::vector<uint32_t> indices;
-
     Bounds bounds;
+    std::uint64_t revision_ = nextRevision();
+    std::uint64_t topologyRevision_ = nextRevision();
 
 public:
 
@@ -146,7 +152,9 @@ public:
         std::vector<Vertex> vertexData,
         std::vector<uint32_t> indexData)
         : vertices(std::move(vertexData)),
-          indices(std::move(indexData)) {
+          indices(std::move(indexData)),
+          revision_(nextRevision()),
+          topologyRevision_(nextRevision()) {
 
         calculateBounds();
     }
@@ -157,6 +165,8 @@ public:
 
         vertices = std::move(vertexData);
         indices = std::move(indexData);
+        revision_ = nextRevision();
+        topologyRevision_ = nextRevision();
 
         calculateBounds();
     }
@@ -164,6 +174,8 @@ public:
     void addVertex(const Vertex& vertex) {
 
         vertices.push_back(vertex);
+        revision_ = nextRevision();
+        topologyRevision_ = nextRevision();
 
         bounds.expand(vertex.position);
     }
@@ -182,6 +194,8 @@ public:
         indices.push_back(a);
         indices.push_back(b);
         indices.push_back(c);
+        revision_ = nextRevision();
+        topologyRevision_ = nextRevision();
     }
 
     void calculateBounds() {
@@ -230,6 +244,9 @@ public:
         return bounds;
     }
 
+    std::uint64_t revision() const noexcept { return revision_; }
+    std::uint64_t topologyRevision() const noexcept { return topologyRevision_; }
+
     size_t vertexCount() const {
         return vertices.size();
     }
@@ -256,6 +273,8 @@ public:
 
         vertices.clear();
         indices.clear();
+        revision_ = nextRevision();
+        topologyRevision_ = nextRevision();
 
         bounds.reset();
     }
@@ -319,6 +338,7 @@ public:
                 );
             }
         }
+        revision_ = nextRevision();
     }
 
 };

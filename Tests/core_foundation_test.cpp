@@ -82,6 +82,17 @@ static void testSceneEcsBridge() {
     assert(world.get<nova::core::TransformComponent>(parent));
     assert(world.get<nova::core::MaterialComponent>(parent));
     assert(world.get<nova::core::MeshComponent>(child)->customGeometry);
+    assert(world.get<nova::core::MeshComponent>(child)->resource.valid());
+    assert(adapter.resolveMesh(child, world, meshes) == &meshes.at(childId));
+    assert(adapter.resolveMaterial(child, world, childId) != nullptr);
+    const auto oldMeshRevision = world.get<nova::core::MeshComponent>(child)->resource.revision;
+
+    // Replacing a mesh under the same object ID must refresh the resource handle.
+    nova::Mesh replacement = makeTriangleMesh();
+    replacement.addVertex(nova::Vertex(nova::Vec3(2,2,0), nova::Vec3(0,1,0), 1,1));
+    meshes[childId] = replacement;
+    adapter.synchronize(scene, meshes, camera, world);
+    assert(world.get<nova::core::MeshComponent>(child)->resource.revision != oldMeshRevision);
     assert(adapter.resolveMesh(child, world, meshes) == &meshes.at(childId));
 
     const auto noChanges = adapter.synchronize(scene, meshes, camera, world);
@@ -150,6 +161,49 @@ static void testSceneEcsBridge() {
     assert(adapter.resolveMesh(child, world, meshes) == &meshes.at(childId));
 }
 
+static void testHierarchyWorldTransforms() {
+    nova::core::World world;
+    const auto parent = world.create();
+    const auto child = world.create();
+    const auto grandchild = world.create();
+
+    nova::Transform parentLocal;
+    parentLocal.position = nova::Vec3(10,0,0);
+    parentLocal.rotation = nova::Vec3(0,90,0);
+    parentLocal.scale = nova::Vec3(2,2,2);
+    nova::Transform childLocal;
+    childLocal.position = nova::Vec3(1,0,0);
+    nova::Transform grandchildLocal;
+    grandchildLocal.position = nova::Vec3(0,0,1);
+
+    world.emplace<nova::core::TransformComponent>(parent, nova::core::TransformComponent{parentLocal});
+    world.emplace<nova::core::TransformComponent>(child, nova::core::TransformComponent{childLocal});
+    world.emplace<nova::core::TransformComponent>(grandchild, nova::core::TransformComponent{grandchildLocal});
+    world.emplace<nova::core::HierarchyComponent>(parent);
+    world.emplace<nova::core::HierarchyComponent>(child, nova::core::HierarchyComponent{parent, {grandchild}});
+    world.emplace<nova::core::HierarchyComponent>(grandchild, nova::core::HierarchyComponent{child, {}});
+
+    assert(nova::core::TransformHierarchySystem::update(world));
+    const auto* childWorld = world.get<nova::core::WorldTransformComponent>(child);
+    const auto* grandchildWorld = world.get<nova::core::WorldTransformComponent>(grandchild);
+    assert(childWorld && grandchildWorld);
+    const nova::Vec3 childPosition = nova::core::transformPoint(childWorld->matrix, nova::Vec3());
+    assert(std::fabs(childPosition.x - 10.0f) < 0.001f);
+    assert(std::fabs(childPosition.z + 2.0f) < 0.001f);
+
+    // Moving a parent must update every descendant on the next hierarchy pass.
+    world.get<nova::core::TransformComponent>(parent)->value.position.x = 20.0f;
+    assert(nova::core::TransformHierarchySystem::update(world));
+    childWorld = world.get<nova::core::WorldTransformComponent>(child);
+    const nova::Vec3 movedChild = nova::core::transformPoint(childWorld->matrix, nova::Vec3());
+    assert(std::fabs(movedChild.x - 20.0f) < 0.001f);
+    assert(std::fabs(movedChild.z + 2.0f) < 0.001f);
+
+    // A manually corrupted cycle must be rejected rather than recurse indefinitely.
+    world.get<nova::core::HierarchyComponent>(parent)->parent = grandchild;
+    assert(!nova::core::TransformHierarchySystem::update(world));
+}
+
 static void testEventsAndJobs() {
     nova::core::EventBus events;
     int received = 0;
@@ -187,6 +241,7 @@ static void testEngineLifecycle() {
 int main() {
     testReflection();
     testSceneEcsBridge();
+    testHierarchyWorldTransforms();
     testEventsAndJobs();
     testEngineLifecycle();
     std::cout << "Novaingine ECS integration tests passed\n";
