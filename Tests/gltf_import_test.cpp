@@ -99,7 +99,7 @@ int main() {
     assert(cgltf_accessor_unpack_floats(
         data->skins[0].inverse_bind_matrices, inverseBind, 16) == 16);
     assert(std::fabs(basePositions[3] - 1.0f) < 0.0001f);
-    assert(std::fabs(morphDeltas[7] - 0.2f) < 0.0001f);
+    assert(std::fabs(morphDeltas[5] - 0.2f) < 0.0001f);
     assert(std::fabs(inverseBind[0] - 1.0f) < 0.0001f);
     assert(std::fabs(inverseBind[5] - 1.0f) < 0.0001f);
     assert(std::fabs(inverseBind[10] - 1.0f) < 0.0001f);
