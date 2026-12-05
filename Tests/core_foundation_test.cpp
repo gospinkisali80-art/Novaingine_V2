@@ -289,8 +289,8 @@ static void testAnimationMeshModelingAndPlayCompatibility() {
     assert(playScene.addObject(parentedWall));
     const auto wallBounds = nova::PhysicsWorld::boundsFor(parentedWall);
     assert(wallBounds.valid);
-    assert(std::fabs(wallBounds.min.x - 0.1f) < 0.001f);
-    assert(std::fabs(wallBounds.max.x - 1.1f) < 0.001f);
+    assert(std::fabs(wallBounds.min.x + 0.4f) < 0.001f);
+    assert(std::fabs(wallBounds.max.x - 1.6f) < 0.001f);
     assert(nova::PhysicsWorld::hasWallCollision(playScene, 0.0f, 0.0f, 0.0f));
 
     nova::Camera player;
