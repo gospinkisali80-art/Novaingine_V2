@@ -4,6 +4,7 @@
 #include "Animation/GLBAnimation.h"
 #include "Geometry/MeshModeling.h"
 #include "Physics/PhysicsWorld.h"
+#include "Geometry/SculptMesh.h"
 
 #include <any>
 #include <cassert>
@@ -304,6 +305,58 @@ static void testAnimationMeshModelingAndPlayCompatibility() {
     assert(std::fabs(player.position.y - (nova::PhysicsWorld::PLAYER_HEIGHT + 0.025f)) < 0.001f);
 }
 
+static void testSculptCpuCompatibility() {
+    // The host test shim replaces only GLES entry points. Sculpt topology,
+    // brush falloff, masks, adjacency and mesh conversion run unchanged.
+    nova::SculptMesh sculpt = nova::SculptMesh::cubeSphere(4, 1.0f);
+    assert(!sculpt.positions.empty());
+    assert(!sculpt.indices.empty());
+    assert(sculpt.mask.size() == sculpt.positions.size());
+
+    const auto beforePositions = sculpt.positions;
+    nova::SculptMesh::Brush draw;
+    draw.radius = 0.8f;
+    draw.strength = 0.55f;
+    draw.hardness = 0.1f;
+    draw.pressure = 1.0f;
+    draw.type = 0;
+    draw.symmetryAxis = -1;
+    draw.radialCount = 1;
+    sculpt.beginStroke();
+    assert(sculpt.applyDab(nova::Vec3(0.0f,0.0f,1.0f),
+                           nova::Vec3(0.0f,0.0f,1.0f),
+                           nova::Vec3(), draw));
+    bool movedVertex = false;
+    for (std::size_t i=0;i<sculpt.positions.size();++i) {
+        if (nova::length(sculpt.positions[i]-beforePositions[i]) > 0.000001f) {
+            movedVertex = true;
+            break;
+        }
+    }
+    assert(movedVertex);
+
+    nova::SculptMesh::Brush maskBrush;
+    maskBrush.radius = 0.8f;
+    maskBrush.strength = 0.6f;
+    maskBrush.hardness = 0.1f;
+    maskBrush.pressure = 1.0f;
+    maskBrush.type = 7;
+    maskBrush.symmetryAxis = -1;
+    maskBrush.radialCount = 1;
+    assert(sculpt.applyDab(nova::Vec3(0.0f,0.0f,1.0f),
+                           nova::Vec3(0.0f,0.0f,1.0f),
+                           nova::Vec3(), maskBrush));
+    float maximumMask = 0.0f;
+    for (float value : sculpt.mask) maximumMask = std::max(maximumMask, value);
+    assert(maximumMask > 0.0f);
+
+    sculpt.endStroke();
+    nova::Mesh converted;
+    assert(sculpt.toMesh(converted));
+    assert(converted.isValid());
+    assert(converted.vertexCount() == sculpt.positions.size());
+}
+
 static void testEventsAndJobs() {
     nova::core::EventBus events;
     int received = 0;
@@ -343,6 +396,7 @@ int main() {
     testSceneEcsBridge();
     testHierarchyWorldTransforms();
     testAnimationMeshModelingAndPlayCompatibility();
+    testSculptCpuCompatibility();
     testEventsAndJobs();
     testEngineLifecycle();
     std::cout << "Novaingine ECS integration tests passed\n";

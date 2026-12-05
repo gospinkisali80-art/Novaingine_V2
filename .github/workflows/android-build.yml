@@ -30,7 +30,7 @@ jobs:
       - name: Run native core foundation tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread \
-            -I Engine/src Tests/core_foundation_test.cpp Engine/src/Core/Engine.cpp \
+            -I Tests/stubs -I Engine/src Tests/core_foundation_test.cpp Engine/src/Core/Engine.cpp \
             -o "$RUNNER_TEMP/nova_core_foundation_tests"
           "$RUNNER_TEMP/nova_core_foundation_tests"
       - name: Set up Android SDK
