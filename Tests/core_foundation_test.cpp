@@ -5,11 +5,13 @@
 #include "Geometry/MeshModeling.h"
 #include "Physics/PhysicsWorld.h"
 #include "Geometry/SculptMesh.h"
+#include "Scene/ProjectHierarchyIO.h"
 
 #include <any>
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <sstream>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -373,6 +375,26 @@ static void testSculptCpuCompatibility() {
     assert(converted.vertexCount() == sculpt.positions.size());
 }
 
+static void testProjectHierarchyFileRoundTrip() {
+    const nova::ProjectHierarchyLinks expected{{2,1},{3,2}};
+    std::stringstream saved;
+    assert(nova::writeProjectHierarchy(saved, expected));
+    const std::unordered_set<std::uint32_t> validIds{1,2,3};
+    nova::ProjectHierarchyLinks loaded;
+    assert(nova::readProjectHierarchy(saved, 3, validIds, loaded));
+    assert(loaded == expected);
+
+    std::stringstream cyclic("2\\n1 2\\n2 1\\n");
+    assert(!nova::readProjectHierarchy(cyclic, 3, validIds, loaded));
+    assert(loaded.empty());
+    std::stringstream duplicateChild("2\\n2 1\\n2 3\\n");
+    assert(!nova::readProjectHierarchy(duplicateChild, 3, validIds, loaded));
+    std::stringstream missingObject("1\\n3 9\\n");
+    assert(!nova::readProjectHierarchy(missingObject, 3, validIds, loaded));
+    std::stringstream selfParent("1\\n2 2\\n");
+    assert(!nova::readProjectHierarchy(selfParent, 3, validIds, loaded));
+}
+
 static void testEventsAndJobs() {
     nova::core::EventBus events;
     int received = 0;
@@ -413,6 +435,7 @@ int main() {
     testHierarchyWorldTransforms();
     testAnimationMeshModelingAndPlayCompatibility();
     testSculptCpuCompatibility();
+    testProjectHierarchyFileRoundTrip();
     testEventsAndJobs();
     testEngineLifecycle();
     std::cout << "Novaingine ECS integration tests passed\n";

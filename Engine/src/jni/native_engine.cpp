@@ -35,6 +35,7 @@
 #include "../Core/NativeTypeRegistration.h"
 #include "../Renderer/RendererSubsystem.h"
 #include "../Scene/SceneCompatibilitySubsystem.h"
+#include "../Scene/ProjectHierarchyIO.h"
 #define CGLTF_IMPLEMENTATION
 #include "../ThirdParty/cgltf.h"
 
@@ -1776,10 +1777,7 @@ Java_com_novaingine_v2_NativeBridge_nativeSaveScene(
     const auto hierarchyLinks = gCoreEngine.running()
         ? gSceneAdapter.serializeHierarchy(gCoreEngine.world())
         : std::vector<std::pair<uint32_t, uint32_t>>{};
-    file << hierarchyLinks.size() << "\n";
-    for (const auto& link : hierarchyLinks) {
-        file << link.first << " " << link.second << "\n";
-    }
+    if (!nova::writeProjectHierarchy(file, hierarchyLinks)) return JNI_FALSE;
 
     file << gCustomMeshes.size() << "\n";
     for (const auto& entry : gCustomMeshes) {
@@ -1940,30 +1938,16 @@ Java_com_novaingine_v2_NativeBridge_nativeLoadScene(
         if (!loadedScene.addObject(o)) return JNI_FALSE;
     }
 
-    std::vector<std::pair<uint32_t, uint32_t>> loadedHierarchy;
+    nova::ProjectHierarchyLinks loadedHierarchy;
     if (projectV6) {
-        size_t hierarchyCount = 0;
-        if (!(file >> hierarchyCount) || hierarchyCount > objectCount) return JNI_FALSE;
-        std::unordered_set<uint32_t> children;
-        std::unordered_map<uint32_t, uint32_t> parents;
-        loadedHierarchy.reserve(hierarchyCount);
-        for (size_t i = 0; i < hierarchyCount; ++i) {
-            uint32_t childId = 0, parentId = 0;
-            if (!(file >> childId >> parentId) || childId == 0 || parentId == 0 ||
-                childId == parentId || loadedScene.find(childId) == nullptr ||
-                loadedScene.find(parentId) == nullptr || !children.insert(childId).second) {
-                return JNI_FALSE;
-            }
-            parents.emplace(childId, parentId);
-            loadedHierarchy.emplace_back(childId, parentId);
+        std::unordered_set<uint32_t> validObjectIds;
+        validObjectIds.reserve(loadedScene.objectCount());
+        for (const nova::SceneObject& object : loadedScene.getObjects()) {
+            validObjectIds.insert(object.id);
         }
-        for (const auto& relation : parents) {
-            std::unordered_set<uint32_t> visited;
-            uint32_t cursor = relation.first;
-            while (parents.find(cursor) != parents.end()) {
-                if (!visited.insert(cursor).second) return JNI_FALSE;
-                cursor = parents.at(cursor);
-            }
+        if (!nova::readProjectHierarchy(
+                file, loadedScene.objectCount(), validObjectIds, loadedHierarchy)) {
+            return JNI_FALSE;
         }
     }
 
