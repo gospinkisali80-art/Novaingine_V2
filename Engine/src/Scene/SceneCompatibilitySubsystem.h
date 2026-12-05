@@ -246,8 +246,9 @@ public:
 
         if (newParent) {
             Entity cursor = newParent;
+            std::unordered_set<Entity, EntityHash> visited;
             while (cursor) {
-                if (cursor == child) return false;
+                if (cursor == child || !visited.insert(cursor).second) return false;
                 const HierarchyComponent* parentHierarchy = world.get<HierarchyComponent>(cursor);
                 if (!parentHierarchy) break;
                 cursor = parentHierarchy->parent;

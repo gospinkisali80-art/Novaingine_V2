@@ -203,6 +203,22 @@ static void testHierarchyWorldTransforms() {
     assert(std::fabs(movedChild.x - 20.0f) < 0.001f);
     assert(std::fabs(movedChild.z + 2.0f) < 0.001f);
 
+    nova::Mat4 parentLinear;
+    parentLinear.m[0] = 2.0f;
+    parentLinear.m[5] = 3.0f;
+    parentLinear.m[10] = 4.0f;
+    nova::Vec3 localDelta;
+    assert(nova::core::inverseTransformVector(
+        parentLinear, nova::Vec3(4.0f,6.0f,8.0f), localDelta));
+    assert(std::fabs(localDelta.x - 2.0f) < 0.001f);
+    assert(std::fabs(localDelta.y - 2.0f) < 0.001f);
+    assert(std::fabs(localDelta.z - 2.0f) < 0.001f);
+
+    nova::Mat4 singularParent;
+    singularParent.m[0] = 0.0f;
+    assert(!nova::core::inverseTransformVector(
+        singularParent, nova::Vec3(1.0f,0.0f,0.0f), localDelta));
+
     // A manually corrupted cycle must be rejected rather than recurse indefinitely.
     world.get<nova::core::HierarchyComponent>(parent)->parent = grandchild;
     assert(!nova::core::TransformHierarchySystem::update(world));

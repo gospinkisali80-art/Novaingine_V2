@@ -38,6 +38,22 @@ inline nova::Vec3 transformAxisScale(const nova::Mat4& m) {
  auto length=[&](int c){float x=m.m[c*4],y=m.m[c*4+1],z=m.m[c*4+2];return std::sqrt(x*x+y*y+z*z);};
  return nova::Vec3(length(0),length(1),length(2));
 }
+
+// Convert a world-space direction/translation delta into the local coordinate
+// system defined by an affine parent matrix. Translation is deliberately ignored.
+inline bool inverseTransformVector(
+    const nova::Mat4& matrix, const nova::Vec3& value, nova::Vec3& local) noexcept {
+ const float a=matrix.m[0], b=matrix.m[4], c=matrix.m[8];
+ const float d=matrix.m[1], e=matrix.m[5], f=matrix.m[9];
+ const float g=matrix.m[2], h=matrix.m[6], i=matrix.m[10];
+ const float determinant=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
+ if(!std::isfinite(determinant)||std::fabs(determinant)<1e-8f)return false;
+ const float inv=1.0f/determinant;
+ local.x=((e*i-f*h)*value.x+(c*h-b*i)*value.y+(b*f-c*e)*value.z)*inv;
+ local.y=((f*g-d*i)*value.x+(a*i-c*g)*value.y+(c*d-a*f)*value.z)*inv;
+ local.z=((d*h-e*g)*value.x+(b*g-a*h)*value.y+(a*e-b*d)*value.z)*inv;
+ return std::isfinite(local.x)&&std::isfinite(local.y)&&std::isfinite(local.z);
+}
 class TransformHierarchySystem {
 public:
  static bool update(World& world) {

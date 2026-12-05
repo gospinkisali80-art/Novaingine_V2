@@ -1134,6 +1134,7 @@ void moveSelected(
     float deltaY,
     float deltaZ
 ) {
+    synchronizeCoreScene();
     nova::Transform* selected = selectedTransformForEdit();
     if (!selected) return;
     nova::Transform& transform = *selected;
@@ -1185,6 +1186,23 @@ void moveSelected(
     }
 
     nova::Vec3 movement(deltaX, deltaY, deltaZ);
+
+    if (gWorldSpace && gCoreEngine.running()) {
+        const nova::core::Entity entity =
+            gSceneAdapter.entityForLegacyId(gScene.selectedId());
+        const auto* hierarchy = gCoreEngine.world().get<nova::core::HierarchyComponent>(entity);
+        if (hierarchy && hierarchy->parent) {
+            const auto* parentWorld =
+                gCoreEngine.world().get<nova::core::WorldTransformComponent>(hierarchy->parent);
+            nova::Vec3 localMovement;
+            if (!parentWorld ||
+                !nova::core::inverseTransformVector(parentWorld->matrix, movement, localMovement)) {
+                NOVA_LOG("Cannot apply world-space translation under a singular parent transform");
+                return;
+            }
+            movement = localMovement;
+        }
+    }
 
     if (!gWorldSpace) {
         float angle = radians(gCamera.yaw);
