@@ -384,14 +384,14 @@ static void testProjectHierarchyFileRoundTrip() {
     assert(nova::readProjectHierarchy(saved, 3, validIds, loaded));
     assert(loaded == expected);
 
-    std::stringstream cyclic("2\\n1 2\\n2 1\\n");
+    std::stringstream cyclic("2\n1 2\n2 1\n");
     assert(!nova::readProjectHierarchy(cyclic, 3, validIds, loaded));
     assert(loaded.empty());
-    std::stringstream duplicateChild("2\\n2 1\\n2 3\\n");
+    std::stringstream duplicateChild("2\n2 1\n2 3\n");
     assert(!nova::readProjectHierarchy(duplicateChild, 3, validIds, loaded));
-    std::stringstream missingObject("1\\n3 9\\n");
+    std::stringstream missingObject("1\n3 9\n");
     assert(!nova::readProjectHierarchy(missingObject, 3, validIds, loaded));
-    std::stringstream selfParent("1\\n2 2\\n");
+    std::stringstream selfParent("1\n2 2\n");
     assert(!nova::readProjectHierarchy(selfParent, 3, validIds, loaded));
 }
 
