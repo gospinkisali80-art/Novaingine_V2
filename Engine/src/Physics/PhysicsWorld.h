@@ -55,6 +55,50 @@ public:
             std::fabs(object.transform.scale.z) * 0.5f
         );
 
+        if (object.hasWorldMatrix) {
+            // ECS world matrices already contain inherited translation,
+            // rotation and scale. Transform local unit bounds by all eight
+            // corners to obtain a conservative world-space AABB.
+            const Vec3 localHalf = object.primitive == PrimitiveType::Plane
+                ? Vec3(0.5f, 0.025f, 0.5f)
+                : Vec3(0.5f, 0.5f, 0.5f);
+            const float maxFloat = 3.402823466e+38F;
+            result.min = Vec3(maxFloat, maxFloat, maxFloat);
+            result.max = Vec3(-maxFloat, -maxFloat, -maxFloat);
+            for (int ix=-1; ix<=1; ix+=2) {
+                for (int iy=-1; iy<=1; iy+=2) {
+                    for (int iz=-1; iz<=1; iz+=2) {
+                        const Vec3 local(
+                            localHalf.x * static_cast<float>(ix),
+                            localHalf.y * static_cast<float>(iy),
+                            localHalf.z * static_cast<float>(iz));
+                        const float x = object.worldMatrix.m[0]*local.x +
+                            object.worldMatrix.m[4]*local.y + object.worldMatrix.m[8]*local.z +
+                            object.worldMatrix.m[12];
+                        const float y = object.worldMatrix.m[1]*local.x +
+                            object.worldMatrix.m[5]*local.y + object.worldMatrix.m[9]*local.z +
+                            object.worldMatrix.m[13];
+                        const float z = object.worldMatrix.m[2]*local.x +
+                            object.worldMatrix.m[6]*local.y + object.worldMatrix.m[10]*local.z +
+                            object.worldMatrix.m[14];
+                        const float w = object.worldMatrix.m[3]*local.x +
+                            object.worldMatrix.m[7]*local.y + object.worldMatrix.m[11]*local.z +
+                            object.worldMatrix.m[15];
+                        const float invW = std::fabs(w) > 0.000001f ? 1.0f/w : 1.0f;
+                        const Vec3 world(x*invW,y*invW,z*invW);
+                        result.min.x=std::min(result.min.x,world.x);
+                        result.min.y=std::min(result.min.y,world.y);
+                        result.min.z=std::min(result.min.z,world.z);
+                        result.max.x=std::max(result.max.x,world.x);
+                        result.max.y=std::max(result.max.y,world.y);
+                        result.max.z=std::max(result.max.z,world.z);
+                    }
+                }
+            }
+            result.valid = true;
+            return result;
+        }
+
         if (object.primitive == PrimitiveType::Plane) {
             result.min = Vec3(
                 object.transform.position.x - half.x,

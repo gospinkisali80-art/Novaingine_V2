@@ -1,6 +1,9 @@
 #include "Core/Engine.h"
 #include "Core/NativeTypeRegistration.h"
 #include "Scene/SceneCompatibilitySubsystem.h"
+#include "Animation/GLBAnimation.h"
+#include "Geometry/MeshModeling.h"
+#include "Physics/PhysicsWorld.h"
 
 #include <any>
 #include <cassert>
@@ -204,6 +207,103 @@ static void testHierarchyWorldTransforms() {
     assert(!nova::core::TransformHierarchySystem::update(world));
 }
 
+static void testAnimationMeshModelingAndPlayCompatibility() {
+    // glTF node hierarchy is independent of the ECS scene hierarchy but must
+    // preserve the same parent-before-child world-space transform semantics.
+    nova::glb::NodePose root;
+    root.name = "Root";
+    root.translation = nova::Vec3(4.0f, 0.0f, 0.0f);
+    nova::glb::NodePose child;
+    child.name = "Child";
+    child.parent = 0;
+    child.translation = nova::Vec3(0.0f, 2.0f, 0.0f);
+    std::vector<nova::glb::NodePose> nodes{root, child};
+    std::vector<nova::Mat4> nodeWorld;
+    nova::glb::computeWorldMatrices(nodes, nodeWorld);
+    const nova::Vec3 childWorld = nova::glb::transformPoint(nodeWorld[1], nova::Vec3());
+    assert(std::fabs(childWorld.x - 4.0f) < 0.001f);
+    assert(std::fabs(childWorld.y - 2.0f) < 0.001f);
+
+    nova::glb::AnimationTrack translationTrack;
+    translationTrack.node = 0;
+    translationTrack.path = 1;
+    translationTrack.components = 3;
+    translationTrack.times = {0.0f, 1.0f};
+    translationTrack.values = {0.0f,0.0f,0.0f, 4.0f,2.0f,0.0f};
+    const auto sampled = nova::glb::sampleTrack(translationTrack, 0.25f);
+    assert(sampled.size() == 3);
+    assert(std::fabs(sampled[0] - 1.0f) < 0.001f);
+    assert(std::fabs(sampled[1] - 0.5f) < 0.001f);
+
+    nova::glb::AnimationTrack rotationTrack;
+    rotationTrack.path = 2;
+    rotationTrack.components = 4;
+    rotationTrack.times = {0.0f, 1.0f};
+    rotationTrack.values = {
+        0.0f,0.0f,0.0f,1.0f,
+        0.0f,0.0f,0.70710678f,0.70710678f
+    };
+    const auto sampledRotation = nova::glb::sampleQuaternionLinear(rotationTrack, 0.5f);
+    float quaternionLength = 0.0f;
+    for (float value : sampledRotation) quaternionLength += value * value;
+    assert(std::fabs(quaternionLength - 1.0f) < 0.001f);
+
+    // Meshy3D's native mesh operations must preserve valid topology and advance
+    // resource versions so the GPU cache can detect a replacement.
+    nova::Mesh editable = makeTriangleMesh();
+    const auto beforeTopology = editable.topologyRevision();
+    assert(nova::MeshModeling::extrudeFace(editable, 0, 0.25f));
+    assert(editable.isValid());
+    assert(editable.triangleCount() >= 7);
+    assert(editable.topologyRevision() != beforeTopology);
+
+    nova::Mesh knifeMesh = makeTriangleMesh();
+    assert(nova::MeshModeling::knifeTriangle(knifeMesh, 0));
+    assert(knifeMesh.isValid() && knifeMesh.triangleCount() == 4);
+
+    // Play-mode physics uses ECS-computed world matrices for parented props.
+    nova::Scene playScene;
+    nova::SceneObject floor;
+    floor.id = 1;
+    floor.name = "Floor";
+    floor.primitive = nova::PrimitiveType::Plane;
+    floor.hasWorldMatrix = true;
+    floor.worldMatrix.m[0] = 10.0f;
+    floor.worldMatrix.m[5] = 1.0f;
+    floor.worldMatrix.m[10] = 10.0f;
+    floor.worldMatrix.m[13] = 0.0f;
+    floor.isStatic = true;
+    assert(playScene.addObject(floor));
+
+    nova::SceneObject parentedWall;
+    parentedWall.id = 2;
+    parentedWall.name = "Parented Wall";
+    parentedWall.primitive = nova::PrimitiveType::Cube;
+    parentedWall.hasWorldMatrix = true;
+    parentedWall.worldMatrix.m[0] = 2.0f;
+    parentedWall.worldMatrix.m[5] = 2.0f;
+    parentedWall.worldMatrix.m[10] = 2.0f;
+    parentedWall.worldMatrix.m[12] = 0.6f;
+    parentedWall.worldMatrix.m[13] = 0.9f;
+    parentedWall.isStatic = true;
+    assert(playScene.addObject(parentedWall));
+    const auto wallBounds = nova::PhysicsWorld::boundsFor(parentedWall);
+    assert(wallBounds.valid);
+    assert(std::fabs(wallBounds.min.x - 0.1f) < 0.001f);
+    assert(std::fabs(wallBounds.max.x - 1.1f) < 0.001f);
+    assert(nova::PhysicsWorld::hasWallCollision(playScene, 0.0f, 0.0f, 0.0f));
+
+    nova::Camera player;
+    player.position = nova::Vec3(5.0f, 1.77f, 5.0f);
+    float verticalVelocity = 0.0f;
+    bool grounded = false;
+    bool jumpWasPressed = false;
+    nova::PhysicsWorld::step(playScene, player, 0.0f, 0.0f, 0.0f, 0.05f,
+        3.0f, verticalVelocity, grounded, jumpWasPressed);
+    assert(grounded);
+    assert(std::fabs(player.position.y - (nova::PhysicsWorld::PLAYER_HEIGHT + 0.025f)) < 0.001f);
+}
+
 static void testEventsAndJobs() {
     nova::core::EventBus events;
     int received = 0;
@@ -242,6 +342,7 @@ int main() {
     testReflection();
     testSceneEcsBridge();
     testHierarchyWorldTransforms();
+    testAnimationMeshModelingAndPlayCompatibility();
     testEventsAndJobs();
     testEngineLifecycle();
     std::cout << "Novaingine ECS integration tests passed\n";

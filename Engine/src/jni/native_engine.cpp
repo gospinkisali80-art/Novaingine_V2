@@ -1339,8 +1339,8 @@ Java_com_novaingine_v2_NativeBridge_nativeRender(
     }
 
     if (!gSceneAdapter.buildRenderScene(gCoreEngine.world(), gCustomMeshes, gRenderScene)) {
-        NOVA_LOG("ECS render-scene snapshot failed; retaining the previous frame data");
-        gRenderScene = gScene;
+        NOVA_LOG("ECS render-scene snapshot failed; skipping this frame to avoid rendering stale or legacy-only data");
+        return;
     }
 
     gRenderer.beginFrame();
@@ -1455,8 +1455,16 @@ Java_com_novaingine_v2_NativeBridge_nativeFly(
     );
 
     if (gPhysicsEnabled) {
+        // nativeFly runs before nativeRender on Android. Refresh ECS hierarchy
+        // first so Play-mode collision uses the same propagated transforms as
+        // the renderer, even when a parent moved earlier in this frame.
+        if (!gCoreEngine.update(0.0f) ||
+            !gSceneAdapter.buildRenderScene(gCoreEngine.world(), gCustomMeshes, gRenderScene)) {
+            NOVA_LOG("Could not refresh ECS collision scene for Play mode");
+            return;
+        }
         nova::PhysicsWorld::step(
-            gScene,
+            gRenderScene,
             gCamera,
             static_cast<float>(forward),
             static_cast<float>(right),
@@ -2364,6 +2372,7 @@ Java_com_novaingine_v2_NativeBridge_nativeProjectSelectedPosition(
 JNIEXPORT jfloatArray JNICALL
 Java_com_novaingine_v2_NativeBridge_nativeProjectSelectedGizmo(JNIEnv* env, jclass) {
     std::lock_guard<std::mutex> lock(engineMutex);
+    synchronizeCoreScene();
     jfloat values[16] = {};
     const nova::SceneObject* object = gScene.selected();
     if (gInitialized && object && gViewportWidth > 0 && gViewportHeight > 0) {
